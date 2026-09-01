@@ -1,0 +1,39 @@
+from fastapi.testclient import TestClient
+
+from app.main import app
+
+
+client = TestClient(app)
+
+
+def test_health_check():
+    response = client.get("/health")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "healthy"}
+
+
+def test_csv_upload():
+    csv_content = b"gene,variant,p_value\nBRCA1,rs123,0.01\n"
+
+    response = client.post(
+        "/api/files/upload",
+        files={
+            "file": (
+                "test_data.csv",
+                csv_content,
+                "text/csv"
+            )
+        }
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["filename"] == "test_data.csv"
+    assert data["status"] == "received"
+    assert data["total_records"] == 0
+    assert data["accepted_records"] == 0
+    assert data["rejected_records"] == 0
+    assert "job_id" in data
