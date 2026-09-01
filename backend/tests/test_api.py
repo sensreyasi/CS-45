@@ -37,3 +37,23 @@ def test_csv_upload():
     assert data["accepted_records"] == 0
     assert data["rejected_records"] == 0
     assert "job_id" in data
+
+
+def test_reject_non_csv_file():
+    file_content = b"This is not a CSV file"
+
+    response = client.post(
+        "/api/files/upload",
+        files={
+            "file": (
+                "test_data.txt",
+                file_content,
+                "text/plain"
+            )
+        }
+    )
+
+    assert response.status_code == 400
+    assert response.json() == {
+        "detail": "Only CSV files are allowed"
+    }
