@@ -19,7 +19,7 @@ async def upload_file(file: UploadFile = File(...)):
     """
     Upload a CSV file.
 
-    File security validation is performed before the file
+    Security validation is performed before the file
     is sent to the ingestion service.
     """
 
@@ -29,27 +29,27 @@ async def upload_file(file: UploadFile = File(...)):
     except FileSecurityError as exc:
         error_message = str(exc)
 
-        # File too large
         if error_message.startswith("UPLOAD-005"):
             raise HTTPException(
                 status_code=413,
                 detail=error_message,
             ) from exc
 
-        # Unsupported extension or MIME/content type
-        if error_message.startswith(("UPLOAD-002", "UPLOAD-003")):
+        if error_message.startswith("UPLOAD-002"):
+            raise HTTPException(
+                status_code=400,
+                detail="Only CSV files are allowed",
+            ) from exc
+
+        if error_message.startswith("UPLOAD-003"):
             raise HTTPException(
                 status_code=415,
                 detail=error_message,
             ) from exc
 
-        # All other malformed or unsafe uploads
         raise HTTPException(
             status_code=400,
             detail=error_message,
         ) from exc
 
-    # Security validation passed.
-    # validate_uploaded_file() resets the file pointer,
-    # so process_upload() can read the file normally.
     return await process_upload(file)
