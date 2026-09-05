@@ -14,7 +14,10 @@ def test_health_check():
 
 
 def test_csv_upload():
-    csv_content = b"gene,variant,p_value\nBRCA1,rs123,0.01\n"
+    csv_content = (
+        b"variant_id,chromosome,position,p_value\n"
+        b"rs123,1,12345,0.01\n"
+    )
 
     response = client.post(
         "/api/files/upload",
@@ -22,9 +25,9 @@ def test_csv_upload():
             "file": (
                 "test_data.csv",
                 csv_content,
-                "text/csv"
+                "text/csv",
             )
-        }
+        },
     )
 
     assert response.status_code == 200
@@ -39,18 +42,44 @@ def test_csv_upload():
     assert "job_id" in data
 
 
-def test_reject_non_csv_file():
-    file_content = b"This is not a CSV file"
+def test_csv_upload_with_rejected_record():
+    csv_content = (
+        b"variant_id,chromosome,position,p_value\n"
+        b"rs1001,1,12345,0.05\n"
+        b"rs1002,2,hello,1.2\n"
+    )
 
     response = client.post(
         "/api/files/upload",
         files={
             "file": (
-                "test_data.txt",
-                file_content,
-                "text/plain"
+                "mixed.csv",
+                csv_content,
+                "text/csv",
             )
-        }
+        },
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["status"] == "completed"
+    assert data["total_records"] == 2
+    assert data["accepted_records"] == 1
+    assert data["rejected_records"] == 1
+
+
+def test_reject_non_csv_file():
+    response = client.post(
+        "/api/files/upload",
+        files={
+            "file": (
+                "test_data.txt",
+                b"This is not a CSV file",
+                "text/plain",
+            )
+        },
     )
 
     assert response.status_code == 400
@@ -66,9 +95,9 @@ def test_reject_empty_csv():
             "file": (
                 "empty.csv",
                 b"",
-                "text/csv"
+                "text/csv",
             )
-        }
+        },
     )
 
     assert response.status_code == 400
@@ -77,10 +106,33 @@ def test_reject_empty_csv():
     }
 
 
+def test_reject_missing_required_column():
+    csv_content = (
+        b"variant_id,chromosome,p_value\n"
+        b"rs1001,1,0.05\n"
+    )
+
+    response = client.post(
+        "/api/files/upload",
+        files={
+            "file": (
+                "missing_column.csv",
+                csv_content,
+                "text/csv",
+            )
+        },
+    )
+
+    assert response.status_code == 400
+    assert response.json() == {
+        "detail": "CSV is missing required columns: position"
+    }
+
+
 def test_reject_inconsistent_csv_columns():
     csv_content = (
-        b"gene,variant,p_value\n"
-        b"BRCA1,rs123\n"
+        b"variant_id,chromosome,position,p_value\n"
+        b"rs1001,1,12345\n"
     )
 
     response = client.post(
@@ -89,9 +141,9 @@ def test_reject_inconsistent_csv_columns():
             "file": (
                 "invalid.csv",
                 csv_content,
-                "text/csv"
+                "text/csv",
             )
-        }
+        },
     )
 
     assert response.status_code == 400

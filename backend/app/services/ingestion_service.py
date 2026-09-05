@@ -4,6 +4,10 @@ from fastapi import UploadFile
 
 from app.schemas.ingestion import IngestionResponse
 from app.services.csv_parser import process_csv
+from app.services.record_validator import (
+    validate_record,
+    validate_required_columns,
+)
 
 
 async def process_upload(file: UploadFile) -> IngestionResponse:
@@ -14,7 +18,12 @@ async def process_upload(file: UploadFile) -> IngestionResponse:
 
     result = process_csv(
         content=content,
-        filename=filename
+        filename=filename,
+        validator=validate_record,
+    )
+
+    validate_required_columns(
+        result["metadata"]["columns"]
     )
 
     return IngestionResponse(
@@ -23,5 +32,5 @@ async def process_upload(file: UploadFile) -> IngestionResponse:
         status="completed",
         total_records=result["total_records"],
         accepted_records=result["accepted_count"],
-        rejected_records=result["rejected_count"]
+        rejected_records=result["rejected_count"],
     )
