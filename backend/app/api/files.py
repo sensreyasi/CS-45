@@ -1,6 +1,7 @@
 from fastapi import APIRouter, File, HTTPException, UploadFile
 
 from app.schemas.ingestion import IngestionResponse
+from app.services.csv_parser import CSVParseError
 from app.services.ingestion_service import process_upload
 
 
@@ -24,4 +25,10 @@ async def upload_file(file: UploadFile = File(...)):
             detail="Only CSV files are allowed"
         )
 
-    return await process_upload(file)
+    try:
+        return await process_upload(file)
+    except CSVParseError as error:
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        ) from error
