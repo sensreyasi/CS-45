@@ -1,5 +1,13 @@
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    HTTPException,
+    UploadFile,
+)
+from sqlalchemy.orm import Session
 
+from app.database.connection import get_db
 from app.schemas.ingestion import IngestionResponse
 from app.services.csv_parser import CSVParseError
 from app.services.ingestion_service import process_upload
@@ -13,7 +21,10 @@ router = APIRouter(
 
 
 @router.post("/upload", response_model=IngestionResponse)
-async def upload_file(file: UploadFile = File(...)):
+async def upload_file(
+    file: UploadFile = File(...),
+    database_session: Session = Depends(get_db),
+):
     if not file.filename:
         raise HTTPException(
             status_code=400,
@@ -27,7 +38,10 @@ async def upload_file(file: UploadFile = File(...)):
         )
 
     try:
-        return await process_upload(file)
+        return await process_upload(
+            file=file,
+            database_session=database_session,
+        )
     except (CSVParseError, CSVValidationError) as error:
         raise HTTPException(
             status_code=400,
