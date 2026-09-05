@@ -1,18 +1,36 @@
+from hashlib import sha256
+from pathlib import Path
 from uuid import uuid4
 
 from fastapi import UploadFile
+from sqlalchemy.orm import Session
 
 from app.schemas.ingestion import IngestionResponse
 from app.services.csv_parser import process_csv
+from app.services.database_service import (
+    complete_job,
+    create_dataset,
+    create_file_asset,
+    create_ingestion_job,
+    fail_job,
+    save_accepted_records,
+    save_rejected_records,
+    start_job,
+)
 from app.services.record_validator import (
     validate_record,
     validate_required_columns,
 )
 
 
-async def process_upload(file: UploadFile) -> IngestionResponse:
+async def process_upload(
+    file: UploadFile,
+    database_session: Session,
+) -> IngestionResponse:
     job_id = str(uuid4())
-    filename = file.filename or "uploaded.csv"
+    filename = Path(
+        file.filename or "uploaded.csv"
+    ).name
 
     content = await file.read()
 
@@ -25,6 +43,78 @@ async def process_upload(file: UploadFile) -> IngestionResponse:
     validate_required_columns(
         result["metadata"]["columns"]
     )
+
+    dataset_name = (
+        Path(filename).stem.strip()
+        or "Uploaded CSV Dataset"
+    )
+
+    dataset = create_dataset(
+        database_session=database_session,
+        name=dataset_name,
+        description=(
+            "Automatically created from an uploaded CSV file"
+        ),
+    )
+
+    file_asset = create_file_asset(
+        database_session=database_session,
+        dataset_id=dataset.id,
+        original_filename=filename,
+        stored_filename=f"{job_id}_{filename}",
+        file_size=len(content),
+        checksum_sha256=sha256(content).hexdigest(),
+    )
+
+    create_ingestion_job(
+        database_session=database_session,
+        job_id=job_id,
+        file_id=file_asset.id,
+        status="received",
+    )
+
+    try:
+        start_job(
+            database_session=database_session,
+            job_id=job_id,
+        )
+
+        save_accepted_records(
+            database_session=database_session,
+            job_id=job_id,
+            records=result["accepted_records"],
+        )
+
+        save_rejected_records(
+            database_session=database_session,
+            job_id=job_id,
+            records=result["rejected_records"],
+        )
+
+        complete_job(
+            database_session=database_session,
+            job_id=job_id,
+            total_records=result["total_records"],
+            accepted_count=result["accepted_count"],
+            rejected_count=result["rejected_count"],
+        )
+
+    except Exception as error:
+        error_message = (
+            str(error).strip()
+            or error.__class__.__name__
+        )
+
+        try:
+            fail_job(
+                database_session=database_session,
+                job_id=job_id,
+                error_message=error_message,
+            )
+        except Exception:
+            pass
+
+        raise
 
     return IngestionResponse(
         job_id=job_id,

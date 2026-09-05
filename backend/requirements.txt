@@ -26,3 +26,6 @@ uvicorn==0.52.4
 uvloop==0.22.1
 watchfiles==1.2.0
 websockets==17.1
+alembic==1.19.1
+psycopg2-binary==2.9.12
+SQLAlchemy==2.0.52
