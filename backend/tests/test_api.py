@@ -12,6 +12,16 @@ def test_health_check():
     assert response.status_code == 200
     assert response.json() == {"status": "healthy"}
 
+def test_reject_missing_file_upload():
+    response = client.post("/api/files/upload")
+
+    assert response.status_code == 422
+
+    errors = response.json()["detail"]
+    assert any(
+        error["loc"][-1] == "file"
+        for error in errors
+    )
 
 def test_csv_upload():
     csv_content = (

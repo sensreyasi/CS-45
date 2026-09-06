@@ -152,7 +152,7 @@ python -m pytest -q
 Current verified result:
 
 ```text
-62 passed
+63 passed
 ```
 
 A non-blocking Starlette `TestClient` deprecation warning may also be displayed.
