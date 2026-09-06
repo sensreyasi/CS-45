@@ -1,13 +1,35 @@
+from pathlib import Path
+
 from fastapi import FastAPI
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.api.files import router as files_router
 
+
+STATIC_DIRECTORY = (
+    Path(__file__).resolve().parent / "static"
+)
+
 app = FastAPI(
     title="CS-45 Scientific Data Ingestion API",
-    version="0.1.0"
+    version="0.1.0",
+)
+
+app.mount(
+    "/static",
+    StaticFiles(directory=STATIC_DIRECTORY),
+    name="static",
 )
 
 app.include_router(files_router)
+
+
+@app.get("/", include_in_schema=False)
+def demo_ui():
+    return FileResponse(
+        STATIC_DIRECTORY / "index.html"
+    )
 
 
 @app.get("/health")
