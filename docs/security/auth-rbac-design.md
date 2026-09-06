@@ -35,6 +35,26 @@ A Viewer role may be introduced later for users who only need read-only access t
 
 The System Service role is intended for trusted backend services that need to communicate with the API or database.
 
+## Endpoint Authorisation Plan
+
+Authentication and RBAC are not yet enforced in the current MVP. When the
+authorisation layer is implemented, the following access rules will apply.
+
+### Protected Administrator Endpoints
+
+- `POST /api/files/upload` — Administrator only
+- `POST /api/datasets` — Administrator only when implemented
+- `POST /api/jobs/{job_id}/retry` — Administrator only when implemented
+- `GET /api/jobs/{job_id}` — Administrator or Viewer when implemented
+
+Access decisions will be enforced by the backend using authenticated identity,
+role checks and endpoint permissions. Frontend visibility alone will not be
+treated as an authorisation control.
+
+### Public Endpoints
+
+- `GET /health` — No authentication required
+
 ## Authorisation
 
 After authentication, the user's role will be checked before allowing access to protected endpoints.
