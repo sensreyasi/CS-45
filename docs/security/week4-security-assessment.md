@@ -288,5 +288,14 @@ Malformed CSV files must not crash the ingestion service.
 
 ## 6. Jira Security Findings
 
-Security findings from this assessment will be converted into Jira tickets
-and assigned to the relevant development owners.
+The following security findings were converted into Jira tasks for implementation and tracking.
+
+| Jira ID | Security Finding | Related Threats | Related Requirements | Owner |
+|---|---|---|---|---|
+| SEC-01 | Secure file type validation | TR-002, TR-011 | SEC-002, SEC-003 | Ankush |
+| SEC-02 | Safe filename handling | TR-003 | SEC-004 | Ankush |
+| SEC-03 | Protect application and database secrets | TR-007 | SEC-006 | Diksha / Mayur |
+| SEC-04 | Secure PostgreSQL access and queries | TR-005, TR-009, TR-014 | SEC-007, SEC-008 | Mayur / Diksha |
+| SEC-05 | Configurable upload size limit | TR-010 | SEC-005 | Ankush / Sreyasi |
+| SEC-06 | Authentication and RBAC architecture | TR-001, TR-013 | SEC-011 | Diksha |
+
