@@ -24,7 +24,27 @@ router = APIRouter(
 )
 
 
-@router.post("/upload", response_model=IngestionResponse)
+@router.post(
+    "/upload",
+    response_model=IngestionResponse,
+    summary="Upload and ingest a CSV file",
+    description=(
+        "Validates a CSV upload, parses and validates its records, "
+        "persists the ingestion result in PostgreSQL, and returns "
+        "the completed ingestion summary."
+    ),
+    responses={
+        400: {
+            "description": "Invalid CSV filename, content, or structure"
+        },
+        413: {
+            "description": "Uploaded file exceeds the 10 MiB limit"
+        },
+        415: {
+            "description": "Unsupported upload content type"
+        },
+    },
+)
 async def upload_file(
     file: UploadFile = File(...),
     database_session: Session = Depends(get_db),

@@ -145,7 +145,7 @@ python -m pytest -v
 Current expected result:
 
 ```text
-30 passed
+59 passed
 ```
 
 The database container must be running for the database integration tests.

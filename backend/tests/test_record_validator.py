@@ -44,6 +44,7 @@ def test_reject_missing_variant_id_and_chromosome():
 @pytest.mark.parametrize(
     ("position", "expected_error"),
     [
+        ("", "position is required"),
         ("hello", "position must be integer"),
         ("0", "position must be greater than 0"),
         ("-10", "position must be greater than 0"),
@@ -62,6 +63,7 @@ def test_reject_invalid_position(
 @pytest.mark.parametrize(
     ("p_value", "expected_error"),
     [
+        ("", "p_value is required"),
         ("hello", "p_value must be numeric"),
         ("1.2", "p_value must be between 0 and 1"),
         ("-0.1", "p_value must be between 0 and 1"),
