@@ -2,74 +2,215 @@
 
 ## Scalable Scientific Data Ingestion and Provenance Platform for Drug Discovery
 
-This repository contains the prototype backend foundation for the CS-45 capstone project.
+This repository contains the integrated local MVP for the CS-45 capstone project. It provides a browser-based CSV upload interface backed by FastAPI, validation services and PostgreSQL persistence.
 
-## Backend/API Foundation
-
-### Note by Sreya
-
-- Set up the FastAPI backend structure
-- Created the FastAPI application
-- Implemented `GET /health`
-- Implemented `POST /api/files/upload`
-- Added basic CSV file extension validation
-- Created a structured ingestion response model
-- Added unique ingestion `job_id` generation
-- Created an ingestion service layer
-- Added Swagger/OpenAPI documentation
-- Added automated API tests
-
-Current API Endpoints
+## Current MVP Workflow
 
 ```text
-GET  /health
-POST /api/files/upload
+CSV upload
+→ file security validation
+→ CSV parsing
+→ record validation
+→ accepted and rejected record separation
+→ PostgreSQL persistence
+→ ingestion summary
 ```
+
+## Implemented Features
+
+### Browser UI and API
+
+* Local browser-based CSV upload interface
+* FastAPI health endpoint
+* CSV upload endpoint
+* Swagger/OpenAPI documentation
+* Ingestion summary containing:
+
+  * Job ID
+  * Filename
+  * Processing status
+  * Total records
+  * Accepted records
+  * Rejected records
+
+### CSV Processing
+
+* CSV metadata extraction
+* Required-column validation
+* Record-level validation for:
+
+  * `variant_id`
+  * `chromosome`
+  * `position`
+  * `p_value`
+* Accepted and rejected record separation
+* Clear rejection reasons
+
+### PostgreSQL Persistence
+
+* Dataset records
+* File metadata
+* SHA-256 file checksums
+* Ingestion jobs
+* Accepted records
+* Rejected records
+* Alembic schema migration
+* Transaction rollback and session management
+
+### File Security
+
+* CSV extension validation
+* Content-type validation
+* Empty-file rejection
+* Binary-content detection
+* UTF-8 and CSV structure validation
+* Filename sanitisation and randomised server-side names
+* Fixed 10 MiB upload limit
+
+### Local Operations
+
+* Dockerized FastAPI and PostgreSQL services
+* Container health checks
+* Services restricted to `127.0.0.1`
+* Backend container runs as a non-root user
+* Environment-based database configuration
+
+## Run the Local MVP
+
+Copy the environment template:
+
+```bash
+cp .env.example .env
+```
+
+Set a private PostgreSQL password in `.env`. Do not commit this file.
+
+Build and start the services:
+
+```bash
+docker compose up -d --build --wait
+docker compose ps
+```
+
+Both containers should report as healthy.
+
+## Access the Application
+
+| Component                 | Address                        |
+| ------------------------- | ------------------------------ |
+| Browser demonstration UI  | `http://127.0.0.1:8000/`       |
+| Swagger API documentation | `http://127.0.0.1:8000/docs`   |
+| Health endpoint           | `http://127.0.0.1:8000/health` |
+
+## Demonstrate CSV Ingestion
+
+Open the browser UI and select:
+
+```text
+backend/tests/sample_data/mixed_sample.csv
+```
+
+Alternatively, upload it with curl:
+
+```bash
+curl -X POST \
+  -F "file=@backend/tests/sample_data/mixed_sample.csv;type=text/csv" \
+  http://127.0.0.1:8000/api/files/upload
+```
+
+Expected ingestion summary:
+
+```text
+Status: completed
+Total records: 8
+Accepted records: 4
+Rejected records: 4
+```
+
+The response also returns a unique ingestion job ID, which can be verified in PostgreSQL.
 
 ## Automated Testing
 
-Automated tests have been added for:
+The automated suite covers:
 
-- Health endpoint
-- Valid CSV file upload
-- Rejection of non-CSV file uploads
+* API behaviour
+* File-upload security
+* CSV parsing
+* Record validation
+* Database services
+* End-to-end PostgreSQL persistence
+* Browser UI and static assets
 
-Current test result:
+Run the complete suite:
 
-```text
-3 passed
+```bash
+cd backend
+python -m pip install -r requirements.txt
+python -m pytest -q
 ```
 
-## Current Backend Structure
+Current verified result:
+
+```text
+62 passed
+```
+
+A non-blocking Starlette `TestClient` deprecation warning may also be displayed.
+
+## API Endpoints
+
+| Method | Endpoint            | Purpose                                    |
+| ------ | ------------------- | ------------------------------------------ |
+| `GET`  | `/`                 | Serve the local demonstration UI           |
+| `GET`  | `/health`           | Report backend health                      |
+| `POST` | `/api/files/upload` | Validate, process and persist a CSV upload |
+| `GET`  | `/docs`             | Display Swagger documentation              |
+
+## Project Structure
 
 ```text
 backend/
+├── alembic/
 ├── app/
 │   ├── api/
 │   ├── database/
 │   ├── models/
 │   ├── schemas/
 │   ├── services/
+│   ├── static/
 │   └── main.py
 ├── tests/
-├── requirements.txt
-└── Dockerfile
+├── Dockerfile
+└── requirements.txt
+
+docs/
+├── database/
+└── security/
 ```
 
-## Integration Status
+## Documentation
 
-The backend/API foundation is prepared for integration with the other team components.
+* [Database Design](docs/database/database-design.md)
+* [Local MVP Runbook](docs/database/mvp-runbook.md)
+* [Security Documentation](docs/security/README.md)
+* [Week 4 Security Assessment](docs/security/week4-security-assessment.md)
+* [API Security Review](docs/security/api-security-review.md)
+* [Database Security Review](docs/security/database-security-review.md)
+* [Authentication and RBAC Design](docs/security/auth-rbac-design.md)
 
-```text
-Upload API
-    ↓
-Ingestion Service
-    ↓
-CSV Parser
-    ↓
-Validation
-    ↓
-Database
-```
+## Current Security Position
 
-CSV parsing, validation, and database components will be connected during team integration with the components developed by the respective team members. Further integration will be completed once those components are available.
+The implemented controls are appropriate for an isolated local MVP demonstration. The application must not be described as publicly deployable or production-ready.
+
+The current PostgreSQL `app_user` has excessive privileges and must be replaced with a restricted application role before shared or production deployment.
+
+## Known MVP Limitations
+
+* Only CSV files are currently supported.
+* Validation uses the prototype scientific schema.
+* Processing is synchronous.
+* One dataset is created automatically for each upload.
+* The browser interface is a local demonstration UI.
+* Authentication and RBAC are not implemented.
+* Asynchronous workers and cloud deployment are not implemented.
+* Rate limiting, TLS and production network controls remain pending.
