@@ -1,6 +1,7 @@
 from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
+from typing import Any
 
 from fastapi import UploadFile
 from sqlalchemy.orm import Session
@@ -26,10 +27,12 @@ from app.services.record_validator import (
 async def process_upload(
     file: UploadFile,
     database_session: Session,
+    upload_metadata: dict[str, Any] | None = None,
 ) -> IngestionResponse:
     job_id = str(uuid4())
+    raw_filename = file.filename or "uploaded.csv"
     filename = Path(
-        file.filename or "uploaded.csv"
+        raw_filename.replace("\\", "/")
     ).name
 
     content = await file.read()
@@ -57,13 +60,26 @@ async def process_upload(
         ),
     )
 
+    stored_filename = f"{job_id}_{filename}"
+    checksum_sha256 = sha256(content).hexdigest()
+
+    if upload_metadata is not None:
+        stored_filename = str(
+            upload_metadata.get("safe_filename")
+            or stored_filename
+        )
+        checksum_sha256 = str(
+            upload_metadata.get("sha256")
+            or checksum_sha256
+        )
+
     file_asset = create_file_asset(
         database_session=database_session,
         dataset_id=dataset.id,
         original_filename=filename,
-        stored_filename=f"{job_id}_{filename}",
+        stored_filename=stored_filename,
         file_size=len(content),
-        checksum_sha256=sha256(content).hexdigest(),
+        checksum_sha256=checksum_sha256,
     )
 
     create_ingestion_job(

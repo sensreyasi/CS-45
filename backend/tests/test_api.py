@@ -102,7 +102,7 @@ def test_reject_empty_csv():
 
     assert response.status_code == 400
     assert response.json() == {
-        "detail": "CSV file is empty"
+        "detail": "UPLOAD-004: Empty files are not allowed."
     }
 
 
@@ -152,3 +152,64 @@ def test_reject_inconsistent_csv_columns():
             "CSV row 2 has an unexpected number of columns"
         )
     }
+
+def test_reject_unsupported_content_type():
+    csv_content = (
+        b"variant_id,chromosome,position,p_value\n"
+        b"rs1001,1,12345,0.05\n"
+    )
+
+    response = client.post(
+        "/api/files/upload",
+        files={
+            "file": (
+                "sample.csv",
+                csv_content,
+                "application/zip",
+            )
+        },
+    )
+
+    assert response.status_code == 415
+    assert "UPLOAD-003" in response.json()["detail"]
+
+
+def test_reject_binary_file_renamed_as_csv():
+    response = client.post(
+        "/api/files/upload",
+        files={
+            "file": (
+                "malware.csv",
+                b"MZ\x00\x00\x01\x02binary-program",
+                "text/csv",
+            )
+        },
+    )
+
+    assert response.status_code == 400
+    assert response.json() == {
+        "detail": (
+            "UPLOAD-006: Binary content detected. "
+            "File is not a valid CSV."
+        )
+    }
+
+
+def test_reject_file_larger_than_ten_megabytes():
+    oversized_content = b"a" * (
+        10 * 1024 * 1024 + 1
+    )
+
+    response = client.post(
+        "/api/files/upload",
+        files={
+            "file": (
+                "large.csv",
+                oversized_content,
+                "text/csv",
+            )
+        },
+    )
+
+    assert response.status_code == 413
+    assert "UPLOAD-005" in response.json()["detail"]
