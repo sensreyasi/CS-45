@@ -2,6 +2,7 @@
 
 ## 1. Security Architecture
 
+![CS-45 Security Architecture](security-architecture.png)
 This document records the initial security architecture, trust boundaries,
 STRIDE analysis, threat register, and security requirements for the CS-45
 scientific data ingestion prototype.
@@ -23,6 +24,7 @@ and define controls that can be implemented by the relevant development teams.
 
 ## 2. Trust Boundaries
 
+![CS-45 Trust Boundaries](trust-boundaries.png)
 ### TB-01: External User → Application
 
 The external user is considered untrusted. HTTP requests, uploaded files,
