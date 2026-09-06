@@ -55,13 +55,20 @@ Safe server-side filename:
 
 This helps protect against path traversal attacks.
 
-### 4. File Size Restriction
 
-The current development upload limit is:
+### 4. Configurable Upload Size
 
-`10 MB`
+The maximum upload size is configurable using the environment variable:
 
-Files larger than the configured limit are rejected.
+`MAX_UPLOAD_SIZE_MB`
+
+The default development limit is 10 MB.
+
+Example for a 1 GB upload limit:
+
+`MAX_UPLOAD_SIZE_MB=1024`
+
+Larger limits can also be configured depending on the deployment environment and available resources.
 
 ### 5. Empty and Malformed File Detection
 

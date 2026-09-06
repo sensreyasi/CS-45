@@ -18,7 +18,8 @@ ALLOWED_CONTENT_TYPES = {
     "text/plain",
 }
 
-MAX_FILE_SIZE = 10 * 1024 * 1024  # 10 MB
+MAX_FILE_SIZE_MB  = int(os.getenv("MAX_UPLOAD_SIZE_MB" , "10" ))
+MAX_FILE_SIZE = MAX_FILE_SIZE_MB * 1024 * 1024
 
 
 class FileSecurityError(Exception):
@@ -80,7 +81,7 @@ def validate_file_size(content: bytes) -> None:
 
     if size > MAX_FILE_SIZE:
         raise FileSecurityError(
-            "UPLOAD-005: File exceeds the maximum allowed size of 10 MB."
+		f"UPLOAD-005: File exceeds the maximum allowed size of {MAX_FILE_SIZE_MB} MB."
         )
 
 
