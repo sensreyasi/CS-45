@@ -119,7 +119,171 @@ Main controls:
 
 ## 5. Security Requirements
 
-To be completed as part of the next security activity.
+The following initial security requirements are derived from the Week 4 STRIDE analysis and threat register.
+
+### SEC-001 — API Input Validation
+All externally supplied API input must be validated before processing.
+
+**Related threats:** TR-001, TR-015
+
+**Acceptance criteria:**
+- Invalid API input returns a controlled 4xx response.
+- Unexpected values do not crash the application.
+- Input validation is enforced on the backend.
+
+---
+
+### SEC-002 — Restrict Initial Upload Type
+During the current prototype sprint, only CSV files shall be accepted by the upload endpoint.
+
+**Related threats:** TR-002
+
+**Acceptance criteria:**
+- `.csv` files are accepted.
+- `.exe`, `.py`, `.zip`, and other unsupported formats are rejected.
+- Rejection returns a clear controlled response.
+
+---
+
+### SEC-003 — Validate File Content
+The system must not rely only on the file extension. Uploaded file content should be checked before parsing.
+
+**Related threats:** TR-002, TR-011
+
+**Acceptance criteria:**
+- Binary files renamed as `.csv` are rejected.
+- Empty files are rejected.
+- Missing or malformed headers are handled safely.
+
+---
+
+### SEC-004 — Filename Sanitisation
+User-supplied filenames must not directly determine server filesystem paths.
+
+**Related threats:** TR-003
+
+**Acceptance criteria:**
+- Path traversal strings such as `../../../` are not used directly.
+- Filenames are sanitised.
+- Server-generated filenames or UUIDs are used where appropriate.
+
+---
+
+### SEC-005 — Configurable Upload Size Limit
+The upload endpoint must enforce a configurable maximum file size for the prototype.
+
+**Related threats:** TR-010
+
+**Acceptance criteria:**
+- Oversized files are rejected.
+- Rejection does not crash the backend.
+- Maximum size can be changed through configuration.
+
+---
+
+### SEC-006 — Protect Secrets
+Database credentials, API keys, and other secrets must not be hard-coded in source code.
+
+**Related threats:** TR-007
+
+**Acceptance criteria:**
+- Local secrets are stored in `.env`.
+- `.env` is included in `.gitignore`.
+- `.env.example` contains placeholders only.
+- No real secrets are committed to GitHub.
+
+---
+
+### SEC-007 — Safe Database Queries
+Database queries must use SQLAlchemy ORM or parameterised queries.
+
+**Related threats:** TR-005
+
+**Acceptance criteria:**
+- User input is not directly concatenated into SQL statements.
+- Database operations use ORM or parameterised queries.
+
+---
+
+### SEC-008 — Least-Privilege Database Access
+The application database account should only have the privileges required by the prototype.
+
+**Related threats:** TR-009, TR-014
+
+**Acceptance criteria:**
+- The application does not use an unnecessarily privileged database account.
+- PostgreSQL is not exposed publicly unless explicitly required.
+- Database access is restricted to required services.
+
+---
+
+### SEC-009 — Safe Error Handling
+The API must not expose internal stack traces, credentials, database connection details, or local file paths to users.
+
+**Related threats:** TR-008
+
+**Acceptance criteria:**
+- Users receive controlled error messages.
+- Sensitive internal details remain in server logs only.
+
+---
+
+### SEC-010 — Data Integrity Check
+Uploaded files should support integrity verification using a cryptographic checksum such as SHA-256.
+
+**Related threats:** TR-004
+
+**Acceptance criteria:**
+- A checksum can be generated for uploaded files.
+- Checksum metadata can be stored with file information.
+
+---
+
+### SEC-011 — Authentication for Administrative Functions
+Administrative endpoints should require authenticated access in the future secured prototype.
+
+**Related threats:** TR-001, TR-013
+
+**Acceptance criteria:**
+- Authentication design is documented.
+- Administrative operations are identified as protected operations.
+- Backend authorisation is planned rather than relying on frontend controls only.
+
+---
+
+### SEC-012 — Audit Security-Relevant Actions
+Important administrator and ingestion actions should be auditable.
+
+**Related threats:** TR-006
+
+**Acceptance criteria:**
+- Security-relevant events identify the action performed.
+- Where authentication exists, the acting user is recorded.
+- Event timestamps and results are recorded.
+
+---
+
+### SEC-013 — Invalid Records Must Not Enter Accepted Results
+Records that fail configured validation rules must not be stored as accepted records.
+
+**Related threats:** TR-015
+
+**Acceptance criteria:**
+- Failed rows are separated from accepted rows.
+- Rejected rows include an explainable rejection reason.
+- Accepted and rejected counts are testable.
+
+---
+
+### SEC-014 — Malformed Files Must Fail Safely
+Malformed CSV files must not crash the ingestion service.
+
+**Related threats:** TR-011
+
+**Acceptance criteria:**
+- Parser errors are caught.
+- The API returns a controlled failure response.
+- The application remains available after malformed input.
 
 
 ## 6. Jira Security Findings
