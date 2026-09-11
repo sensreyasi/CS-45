@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 from app.models.database_models import (
     Dataset,
     FileAsset,
+    IngestionJob,
 )
 from app.services.dataset_version_service import (
     StoredDatasetVersion,
@@ -16,8 +17,11 @@ class PostgresDatasetVersionRepository:
     PostgreSQL implementation of the dataset
     version repository.
 
-    Existing FileAsset records are ordered and
-    interpreted as versions of the logical dataset.
+    Only files that have a completed ingestion job
+    are considered established dataset versions.
+
+    Failed or incomplete uploads are ignored so
+    they can be safely retried.
     """
 
     def __init__(
@@ -53,6 +57,12 @@ class PostgresDatasetVersionRepository:
         if not matching_dataset_ids:
             return []
 
+        completed_file_ids = select(
+            IngestionJob.file_id
+        ).where(
+            IngestionJob.status == "completed"
+        )
+
         file_assets = (
             self.database_session
             .scalars(
@@ -60,7 +70,10 @@ class PostgresDatasetVersionRepository:
                 .where(
                     FileAsset.dataset_id.in_(
                         matching_dataset_ids
-                    )
+                    ),
+                    FileAsset.id.in_(
+                        completed_file_ids
+                    ),
                 )
                 .order_by(
                     FileAsset.uploaded_at.asc(),
