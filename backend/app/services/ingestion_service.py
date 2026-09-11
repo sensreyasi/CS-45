@@ -8,6 +8,10 @@ from sqlalchemy.orm import Session
 
 from app.schemas.ingestion import IngestionResponse
 from app.services.csv_parser import process_csv
+from app.services.json_ndjson_parser import (
+    process_json,
+    process_ndjson,
+)
 from app.services.database_service import (
     complete_job,
     create_dataset,
@@ -37,11 +41,47 @@ async def process_upload(
 
     content = await file.read()
 
-    result = process_csv(
-        content=content,
-        filename=filename,
-        validator=validate_record,
-    )
+    source_format = ""
+
+    if upload_metadata is not None:
+        source_format = str(
+            upload_metadata.get("source_format") or ""
+        ).lower()
+
+    if not source_format:
+        extension = Path(filename).suffix.lower()
+
+        source_format = {
+            ".csv": "csv",
+            ".json": "json",
+            ".ndjson": "ndjson",
+        }.get(extension, "")
+
+    if source_format == "csv":
+        result = process_csv(
+            content=content,
+            filename=filename,
+            validator=validate_record,
+        )
+
+    elif source_format == "json":
+        result = process_json(
+            content=content,
+            filename=filename,
+            validator=validate_record,
+        )
+
+    elif source_format == "ndjson":
+        result = process_ndjson(
+            content=content,
+            filename=filename,
+            validator=validate_record,
+        )
+
+    else:
+        raise ValueError(
+            "Unsupported ingestion source format."
+        )
 
     validate_required_columns(
         result["metadata"]["columns"]
