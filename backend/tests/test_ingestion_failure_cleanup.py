@@ -126,3 +126,206 @@ def test_fatal_failure_removes_partial_output(
                 if dataset is not None:
                     database_session.delete(dataset)
                     database_session.commit()
+
+
+def test_same_file_can_retry_after_fatal_failure(
+    monkeypatch,
+):
+    unique_name = (
+        f"e2e_retry_{uuid4().hex}"
+    )
+
+    filename = f"{unique_name}.csv"
+
+    csv_content = (
+        b"variant_id,chromosome,position,p_value\n"
+        b"rs-retry,1,100,0.05\n"
+    )
+
+    def force_fatal_failure(*args, **kwargs):
+        raise RuntimeError(
+            "forced first-attempt failure"
+        )
+
+    monkeypatch.setattr(
+        "app.services.ingestion_service."
+        "save_rejected_records",
+        force_fatal_failure,
+    )
+
+    first_response = client.post(
+        "/api/files/upload",
+        files={
+            "file": (
+                filename,
+                csv_content,
+                "text/csv",
+            )
+        },
+    )
+
+    assert first_response.status_code == 500
+
+    failed_job_id = None
+
+    try:
+        with SessionLocal() as database_session:
+            first_dataset = database_session.scalars(
+                select(Dataset).where(
+                    Dataset.name == unique_name
+                )
+            ).one()
+
+            first_file = database_session.scalars(
+                select(FileAsset).where(
+                    FileAsset.dataset_id
+                    == first_dataset.id
+                )
+            ).one()
+
+            failed_job = database_session.scalars(
+                select(IngestionJob).where(
+                    IngestionJob.file_id
+                    == first_file.id
+                )
+            ).one()
+
+            failed_job_id = str(
+                failed_job.job_id
+            )
+
+            assert failed_job.status == "failed"
+
+            failed_accepted = (
+                database_session.scalars(
+                    select(AcceptedRecord).where(
+                        AcceptedRecord.job_id
+                        == failed_job.job_id
+                    )
+                ).all()
+            )
+
+            failed_rejected = (
+                database_session.scalars(
+                    select(RejectedRecord).where(
+                        RejectedRecord.job_id
+                        == failed_job.job_id
+                    )
+                ).all()
+            )
+
+            assert failed_accepted == []
+            assert failed_rejected == []
+
+        # Restore the real save_rejected_records()
+        # before retrying the same upload.
+        monkeypatch.undo()
+
+        second_response = client.post(
+            "/api/files/upload",
+            files={
+                "file": (
+                    filename,
+                    csv_content,
+                    "text/csv",
+                )
+            },
+        )
+
+        assert second_response.status_code == 200
+
+        second_data = second_response.json()
+
+        completed_job_id = second_data[
+            "job_id"
+        ]
+
+        assert completed_job_id != failed_job_id
+        assert second_data["status"] == "completed"
+        assert second_data["total_records"] == 1
+        assert second_data["accepted_records"] == 1
+        assert second_data["rejected_records"] == 0
+
+        with SessionLocal() as database_session:
+            datasets = database_session.scalars(
+                select(Dataset).where(
+                    Dataset.name == unique_name
+                )
+            ).all()
+
+            assert len(datasets) == 2
+
+            dataset_ids = [
+                dataset.id
+                for dataset in datasets
+            ]
+
+            file_assets = database_session.scalars(
+                select(FileAsset).where(
+                    FileAsset.dataset_id.in_(
+                        dataset_ids
+                    )
+                )
+            ).all()
+
+            assert len(file_assets) == 2
+
+            jobs = database_session.scalars(
+                select(IngestionJob).where(
+                    IngestionJob.file_id.in_(
+                        [
+                            file_asset.id
+                            for file_asset
+                            in file_assets
+                        ]
+                    )
+                )
+            ).all()
+
+            assert len(jobs) == 2
+
+            statuses = sorted(
+                job.status
+                for job in jobs
+            )
+
+            assert statuses == [
+                "completed",
+                "failed",
+            ]
+
+            completed_job = next(
+                job
+                for job in jobs
+                if job.status == "completed"
+            )
+
+            completed_rows = (
+                database_session.scalars(
+                    select(AcceptedRecord).where(
+                        AcceptedRecord.job_id
+                        == completed_job.job_id
+                    )
+                ).all()
+            )
+
+            assert len(completed_rows) == 1
+
+            assert (
+                completed_rows[0]
+                .record_data["variant_id"]
+                == "rs-retry"
+            )
+
+    finally:
+        with SessionLocal() as database_session:
+            datasets = database_session.scalars(
+                select(Dataset).where(
+                    Dataset.name == unique_name
+                )
+            ).all()
+
+            for dataset in datasets:
+                database_session.delete(dataset)
+
+            database_session.commit()
