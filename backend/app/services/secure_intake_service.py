@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, BinaryIO, Protocol
 
 from fastapi import UploadFile
 
@@ -8,15 +8,26 @@ from app.services.file_security import (
     validate_extension,
 )
 from app.services.storage_service import (
-    LocalStorageService,
     calculate_sha256_stream,
     generate_storage_key,
 )
 
 
+class StorageBackend(Protocol):
+    """Storage contract supported by local and S3 backends."""
+
+    def store_stream(
+        self,
+        stream: BinaryIO,
+        storage_key: str,
+        chunk_size: int = 1024 * 1024,
+    ) -> str:
+        ...
+
+
 async def store_secure_raw_upload(
     file: UploadFile,
-    storage_service: LocalStorageService,
+    storage_service: StorageBackend,
 ) -> dict[str, Any]:
     """
     Securely store a raw CSV, JSON or NDJSON upload.
