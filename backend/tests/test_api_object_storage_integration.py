@@ -32,6 +32,15 @@ class FakeStorageService:
 
         return f"s3://test-bucket/{storage_key}"
 
+    def delete_object(
+        self,
+        storage_key,
+    ):
+        self.objects.pop(
+            storage_key,
+            None,
+        )
+
 
 def test_api_stores_raw_upload_in_object_storage():
     storage = FakeStorageService()
@@ -118,3 +127,64 @@ def test_api_stores_raw_upload_in_object_storage():
                 if dataset is not None:
                     database_session.delete(dataset)
                     database_session.commit()
+
+
+def test_database_failure_removes_raw_storage_object(
+    monkeypatch,
+):
+    storage = FakeStorageService()
+
+    app.dependency_overrides[
+        get_storage_service
+    ] = lambda: storage
+
+    unique_name = (
+        f"e2e_orphan_{uuid4().hex}"
+    )
+
+    content = b"""{
+        "variant_id": "rs-orphan-1",
+        "chromosome": "1",
+        "position": 12345,
+        "p_value": 0.05
+    }"""
+
+    def force_database_failure(*args, **kwargs):
+        raise RuntimeError(
+            "forced database failure"
+        )
+
+    monkeypatch.setattr(
+        "app.services.ingestion_service."
+        "create_dataset",
+        force_database_failure,
+    )
+
+    failure_client = TestClient(
+        app,
+        raise_server_exceptions=False,
+    )
+
+    try:
+        response = failure_client.post(
+            "/api/files/upload",
+            files={
+                "file": (
+                    f"{unique_name}.json",
+                    content,
+                    "application/json",
+                )
+            },
+        )
+
+        assert response.status_code == 500
+
+        # Raw upload was stored first but must
+        # be removed after database failure.
+        assert storage.objects == {}
+
+    finally:
+        app.dependency_overrides.pop(
+            get_storage_service,
+            None,
+        )

@@ -24,6 +24,12 @@ class StorageBackend(Protocol):
     ) -> str:
         ...
 
+    def delete_object(
+        self,
+        storage_key: str,
+    ) -> None:
+        ...
+
 
 async def store_secure_raw_upload(
     file: UploadFile,

@@ -244,30 +244,71 @@ async def process_upload(
             or stored_filename
         )
 
-    dataset = create_dataset(
-        database_session=database_session,
-        name=dataset_name,
-        description=(
-            "Automatically created from an uploaded "
-            f"{source_format.upper()} file"
-        ),
-    )
+    dataset = None
 
-    file_asset = create_file_asset(
-        database_session=database_session,
-        dataset_id=dataset.id,
-        original_filename=filename,
-        stored_filename=stored_filename,
-        file_size=len(content),
-        checksum_sha256=checksum_sha256,
-    )
+    try:
+        dataset = create_dataset(
+            database_session=database_session,
+            name=dataset_name,
+            description=(
+                "Automatically created from an uploaded "
+                f"{source_format.upper()} file"
+            ),
+        )
 
-    create_ingestion_job(
-        database_session=database_session,
-        job_id=job_id,
-        file_id=file_asset.id,
-        status="received",
-    )
+        file_asset = create_file_asset(
+            database_session=database_session,
+            dataset_id=dataset.id,
+            original_filename=filename,
+            stored_filename=stored_filename,
+            file_size=len(content),
+            checksum_sha256=checksum_sha256,
+        )
+
+        create_ingestion_job(
+            database_session=database_session,
+            job_id=job_id,
+            file_id=file_asset.id,
+            status="received",
+        )
+
+    except Exception:
+        metadata_cleaned = dataset is None
+
+        if dataset is not None:
+            try:
+                database_session.rollback()
+
+                stored_dataset = database_session.get(
+                    Dataset,
+                    dataset.id,
+                )
+
+                if stored_dataset is not None:
+                    database_session.delete(
+                        stored_dataset
+                    )
+                    database_session.commit()
+
+                metadata_cleaned = True
+
+            except Exception:
+                database_session.rollback()
+
+        if (
+            metadata_cleaned
+            and storage_service is not None
+            and stored_filename.startswith("raw/")
+        ):
+            try:
+                storage_service.delete_object(
+                    stored_filename
+                )
+            except Exception:
+                # Preserve the original database failure.
+                pass
+
+        raise
 
     try:
         start_job(

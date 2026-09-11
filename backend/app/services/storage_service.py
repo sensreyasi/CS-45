@@ -128,6 +128,33 @@ class LocalStorageService:
             exist_ok=True,
         )
 
+    def delete_object(
+        self,
+        storage_key: str,
+    ) -> None:
+        destination = (
+            self.base_directory / storage_key
+        ).resolve()
+
+        try:
+            destination.relative_to(
+                self.base_directory
+            )
+        except ValueError as exc:
+            raise StorageError(
+                "Unsafe storage key."
+            ) from exc
+
+        try:
+            destination.unlink(
+                missing_ok=True
+            )
+        except Exception as exc:
+            raise StorageError(
+                "Stored object cleanup failed."
+            ) from exc
+
+
     def store_stream(
         self,
         stream: BinaryIO,

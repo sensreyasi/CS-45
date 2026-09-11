@@ -209,6 +209,29 @@ class S3StorageService:
             )
 
 
+    def delete_object(
+        self,
+        storage_key: str,
+    ) -> None:
+        """
+        Delete an object created by this storage service.
+        Used to clean up orphaned uploads when a later
+        ingestion/database operation fails.
+        """
+
+        self._validate_storage_key(storage_key)
+
+        try:
+            self.client.delete_object(
+                Bucket=self.bucket_name,
+                Key=storage_key,
+            )
+        except Exception as exc:
+            raise StorageError(
+                "Object storage cleanup failed."
+            ) from exc
+
+
     def store_stream(
         self,
         stream: BinaryIO,

@@ -207,3 +207,26 @@ def test_missing_secret_key_rejected():
             bucket_name="cs45-raw",
             client=client,
         )
+
+
+def test_delete_object_removes_stored_key():
+    client = FakeS3Client()
+    client.deletes = []
+
+    def delete_object(**kwargs):
+        client.deletes.append(kwargs)
+
+    client.delete_object = delete_object
+
+    service = make_service(client)
+
+    service.delete_object(
+        "raw/delete-test.json"
+    )
+
+    assert client.deletes == [
+        {
+            "Bucket": "cs45-raw",
+            "Key": "raw/delete-test.json",
+        }
+    ]
