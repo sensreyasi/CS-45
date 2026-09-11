@@ -337,3 +337,119 @@ def test_completed_duplicate_upload_reuses_existing_job():
 
     finally:
         cleanup_job(job_id)
+
+
+def test_changed_file_content_creates_new_dataset_version():
+    first_content = b"""{
+        "variant_id": "rs-version-1001",
+        "chromosome": "1",
+        "position": 100,
+        "p_value": 0.01
+    }"""
+
+    second_content = b"""{
+        "variant_id": "rs-version-1002",
+        "chromosome": "1",
+        "position": 200,
+        "p_value": 0.02
+    }"""
+
+    first_response = client.post(
+        "/api/files/upload",
+        files={
+            "file": (
+                "e2e_versioned.json",
+                first_content,
+                "application/json",
+            )
+        },
+    )
+
+    assert first_response.status_code == 200
+    first_job_id = first_response.json()["job_id"]
+
+    second_job_id = None
+
+    try:
+        second_response = client.post(
+            "/api/files/upload",
+            files={
+                "file": (
+                    "e2e_versioned.json",
+                    second_content,
+                    "application/json",
+                )
+            },
+        )
+
+        assert second_response.status_code == 200
+
+        second_data = second_response.json()
+        second_job_id = second_data["job_id"]
+
+        # Different content must create a new ingestion.
+        assert second_job_id != first_job_id
+        assert second_data["status"] == "completed"
+        assert second_data["total_records"] == 1
+        assert second_data["accepted_records"] == 1
+        assert second_data["rejected_records"] == 0
+
+        with SessionLocal() as database_session:
+            datasets = database_session.scalars(
+                select(Dataset).where(
+                    Dataset.name == "e2e_versioned"
+                )
+            ).all()
+
+            # Two versions currently correspond to
+            # two dataset/file records with the same
+            # logical dataset name.
+            assert len(datasets) == 2
+
+            dataset_ids = [
+                dataset.id
+                for dataset in datasets
+            ]
+
+            file_assets = database_session.scalars(
+                select(FileAsset).where(
+                    FileAsset.dataset_id.in_(
+                        dataset_ids
+                    )
+                )
+            ).all()
+
+            assert len(file_assets) == 2
+
+            checksums = {
+                file_asset.checksum_sha256
+                for file_asset in file_assets
+            }
+
+            assert checksums == {
+                sha256(first_content).hexdigest(),
+                sha256(second_content).hexdigest(),
+            }
+
+            jobs = database_session.scalars(
+                select(IngestionJob).where(
+                    IngestionJob.file_id.in_(
+                        [
+                            file_asset.id
+                            for file_asset in file_assets
+                        ]
+                    )
+                )
+            ).all()
+
+            assert len(jobs) == 2
+            assert all(
+                job.status == "completed"
+                for job in jobs
+            )
+
+    finally:
+        cleanup_job(first_job_id)
+
+        if second_job_id is not None:
+            cleanup_job(second_job_id)
