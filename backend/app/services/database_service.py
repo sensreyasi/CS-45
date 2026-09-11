@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
+from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
 from app.models.database_models import (
@@ -328,18 +329,58 @@ def fail_job(
     job_id: str,
     error_message: str,
 ) -> IngestionJob:
-    """Mark an ingestion job as failed and save its error."""
+    """
+    Mark an ingestion job as failed and remove any
+    partially persisted accepted/rejected output.
+    """
 
     if not error_message.strip():
-        raise ValueError("error_message cannot be empty")
+        raise ValueError(
+            "error_message cannot be empty"
+        )
 
-    ingestion_job = get_ingestion_job(database_session, job_id)
+    normalised_job_id = _normalise_job_id(
+        job_id
+    )
+
+    ingestion_job = database_session.get(
+        IngestionJob,
+        normalised_job_id,
+    )
 
     if ingestion_job is None:
-        raise ValueError(f"Ingestion job {job_id} does not exist")
+        raise ValueError(
+            f"Ingestion job {job_id} does not exist"
+        )
+
+    database_session.execute(
+        delete(AcceptedRecord).where(
+            AcceptedRecord.job_id
+            == normalised_job_id
+        )
+    )
+
+    database_session.execute(
+        delete(RejectedRecord).where(
+            RejectedRecord.job_id
+            == normalised_job_id
+        )
+    )
 
     ingestion_job.status = "failed"
-    ingestion_job.completed_at = datetime.now(timezone.utc)
-    ingestion_job.error_message = error_message.strip()
+    ingestion_job.completed_at = datetime.now(
+        timezone.utc
+    )
+    ingestion_job.error_message = (
+        error_message.strip()
+    )
 
-    return _commit_and_refresh(database_session, ingestion_job)
+    try:
+        database_session.commit()
+        database_session.refresh(
+            ingestion_job
+        )
+        return ingestion_job
+    except Exception:
+        database_session.rollback()
+        raise
