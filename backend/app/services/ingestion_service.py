@@ -39,6 +39,10 @@ from app.services.record_validator import (
     validate_record,
     validate_required_columns,
 )
+from app.services.secure_intake_service import (
+    StorageBackend,
+    store_secure_raw_upload,
+)
 
 
 def _find_completed_duplicate_job(
@@ -98,6 +102,7 @@ async def process_upload(
     file: UploadFile,
     database_session: Session,
     upload_metadata: dict[str, Any] | None = None,
+    storage_service: StorageBackend | None = None,
 ) -> IngestionResponse:
     job_id = str(uuid4())
 
@@ -211,6 +216,34 @@ async def process_upload(
             ),
         )
 
+    stored_filename = f"{job_id}_{filename}"
+
+    if storage_service is not None:
+        storage_metadata = await store_secure_raw_upload(
+            file=file,
+            storage_service=storage_service,
+        )
+
+        stored_checksum = str(
+            storage_metadata["sha256"]
+        ).lower()
+
+        if stored_checksum != checksum_sha256:
+            raise RuntimeError(
+                "Stored object checksum does not match "
+                "validated upload checksum."
+            )
+
+        stored_filename = str(
+            storage_metadata["storage_key"]
+        )
+
+    elif upload_metadata is not None:
+        stored_filename = str(
+            upload_metadata.get("safe_filename")
+            or stored_filename
+        )
+
     dataset = create_dataset(
         database_session=database_session,
         name=dataset_name,
@@ -219,14 +252,6 @@ async def process_upload(
             f"{source_format.upper()} file"
         ),
     )
-
-    stored_filename = f"{job_id}_{filename}"
-
-    if upload_metadata is not None:
-        stored_filename = str(
-            upload_metadata.get("safe_filename")
-            or stored_filename
-        )
 
     file_asset = create_file_asset(
         database_session=database_session,
