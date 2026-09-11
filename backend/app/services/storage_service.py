@@ -1,0 +1,178 @@
+import hashlib
+import os
+import uuid
+from pathlib import Path
+from typing import BinaryIO
+
+
+DEFAULT_MAX_UPLOAD_SIZE_MB = 10
+
+MAX_UPLOAD_SIZE_MB = int(
+    os.getenv(
+        "MAX_UPLOAD_SIZE_MB",
+        str(DEFAULT_MAX_UPLOAD_SIZE_MB),
+    )
+)
+
+MAX_UPLOAD_SIZE_BYTES = (
+    MAX_UPLOAD_SIZE_MB * 1024 * 1024
+)
+
+ALLOWED_FORMATS = {
+    ".csv": "csv",
+    ".json": "json",
+    ".ndjson": "ndjson",
+}
+
+
+class StorageError(Exception):
+    """Raised when controlled storage fails."""
+    pass
+
+
+class UploadTooLargeError(StorageError):
+    """Raised when an upload exceeds the configured size limit."""
+    pass
+
+
+def detect_source_format(filename: str) -> str:
+    extension = Path(filename).suffix.lower()
+
+    if extension not in ALLOWED_FORMATS:
+        raise StorageError(
+            "Unsupported source format. "
+            "Only CSV, JSON and NDJSON are allowed."
+        )
+
+    return ALLOWED_FORMATS[extension]
+
+
+def generate_storage_key(
+    source_format: str,
+) -> str:
+    if source_format not in {
+        "csv",
+        "json",
+        "ndjson",
+    }:
+        raise StorageError(
+            "Unsupported source format."
+        )
+
+    unique_id = uuid.uuid4().hex
+
+    return (
+        f"raw/"
+        f"{unique_id}."
+        f"{source_format}"
+    )
+
+
+def calculate_sha256_stream(
+    stream: BinaryIO,
+    chunk_size: int = 1024 * 1024,
+) -> tuple[str, int]:
+    """
+    Calculate SHA-256 without loading the whole file
+    into memory.
+    """
+
+    hasher = hashlib.sha256()
+    total_size = 0
+
+    while True:
+        chunk = stream.read(chunk_size)
+
+        if not chunk:
+            break
+
+        total_size += len(chunk)
+
+        if total_size > MAX_UPLOAD_SIZE_BYTES:
+            raise UploadTooLargeError(
+                "Upload exceeds the configured "
+                f"{MAX_UPLOAD_SIZE_MB} MB limit."
+            )
+
+        hasher.update(chunk)
+
+    if total_size == 0:
+        raise StorageError(
+            "Empty uploads are not allowed."
+        )
+
+    stream.seek(0)
+
+    return hasher.hexdigest(), total_size
+
+
+class LocalStorageService:
+    """
+    Local controlled-storage implementation.
+
+    This is used for isolated development/testing.
+    It can later be replaced by the MinIO adapter
+    without changing callers.
+    """
+
+    def __init__(
+        self,
+        base_directory: str | Path,
+    ):
+        self.base_directory = Path(
+            base_directory
+        ).resolve()
+
+        self.base_directory.mkdir(
+            parents=True,
+            exist_ok=True,
+        )
+
+    def store_stream(
+        self,
+        stream: BinaryIO,
+        storage_key: str,
+        chunk_size: int = 1024 * 1024,
+    ) -> str:
+        destination = (
+            self.base_directory / storage_key
+        ).resolve()
+
+        try:
+            destination.relative_to(
+                self.base_directory
+            )
+        except ValueError as exc:
+            raise StorageError(
+                "Unsafe storage key."
+            ) from exc
+
+        destination.parent.mkdir(
+            parents=True,
+            exist_ok=True,
+        )
+
+        try:
+            with destination.open("wb") as output:
+                while True:
+                    chunk = stream.read(
+                        chunk_size
+                    )
+
+                    if not chunk:
+                        break
+
+                    output.write(chunk)
+
+        except Exception:
+            destination.unlink(
+                missing_ok=True
+            )
+            raise
+
+        finally:
+            stream.seek(0)
+
+        # Safe logical reference only.
+        # Never return the host filesystem path.
+        return storage_key
