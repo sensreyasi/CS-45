@@ -1,17 +1,19 @@
 from hashlib import sha256
 from pathlib import Path
-from uuid import uuid4
 from typing import Any
+from uuid import uuid4
 
 from fastapi import UploadFile
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.models.database_models import (
+    Dataset,
+    FileAsset,
+    IngestionJob,
+)
 from app.schemas.ingestion import IngestionResponse
 from app.services.csv_parser import process_csv
-from app.services.json_ndjson_parser import (
-    process_json,
-    process_ndjson,
-)
 from app.services.database_service import (
     complete_job,
     create_dataset,
@@ -22,10 +24,74 @@ from app.services.database_service import (
     save_rejected_records,
     start_job,
 )
+from app.services.dataset_version_service import (
+    decide_dataset_version,
+    normalise_dataset_key,
+)
+from app.services.json_ndjson_parser import (
+    process_json,
+    process_ndjson,
+)
+from app.services.postgres_dataset_version_repository import (
+    PostgresDatasetVersionRepository,
+)
 from app.services.record_validator import (
     validate_record,
     validate_required_columns,
 )
+
+
+def _find_completed_duplicate_job(
+    database_session: Session,
+    dataset_name: str,
+    checksum_sha256: str,
+) -> IngestionJob | None:
+    """
+    Find the existing completed ingestion job for
+    the same logical dataset and SHA-256 checksum.
+    """
+
+    normalised_name = normalise_dataset_key(
+        dataset_name
+    )
+
+    dataset_rows = database_session.execute(
+        select(
+            Dataset.id,
+            Dataset.name,
+        )
+    ).all()
+
+    matching_dataset_ids = [
+        dataset_id
+        for dataset_id, stored_name in dataset_rows
+        if normalise_dataset_key(
+            stored_name
+        ) == normalised_name
+    ]
+
+    if not matching_dataset_ids:
+        return None
+
+    return database_session.scalars(
+        select(IngestionJob)
+        .join(
+            FileAsset,
+            IngestionJob.file_id == FileAsset.id,
+        )
+        .where(
+            FileAsset.dataset_id.in_(
+                matching_dataset_ids
+            ),
+            FileAsset.checksum_sha256
+            == checksum_sha256,
+            IngestionJob.status == "completed",
+        )
+        .order_by(
+            FileAsset.uploaded_at.asc(),
+            FileAsset.id.asc(),
+        )
+    ).first()
 
 
 async def process_upload(
@@ -34,7 +100,9 @@ async def process_upload(
     upload_metadata: dict[str, Any] | None = None,
 ) -> IngestionResponse:
     job_id = str(uuid4())
+
     raw_filename = file.filename or "uploaded.csv"
+
     filename = Path(
         raw_filename.replace("\\", "/")
     ).name
@@ -89,28 +157,75 @@ async def process_upload(
 
     dataset_name = (
         Path(filename).stem.strip()
-        or "Uploaded CSV Dataset"
+        or "Uploaded Dataset"
     )
+
+    checksum_sha256 = sha256(
+        content
+    ).hexdigest()
+
+    if upload_metadata is not None:
+        checksum_sha256 = str(
+            upload_metadata.get("sha256")
+            or checksum_sha256
+        ).lower()
+
+    version_repository = (
+        PostgresDatasetVersionRepository(
+            database_session
+        )
+    )
+
+    version_decision = decide_dataset_version(
+        version_repository,
+        dataset_name,
+        checksum_sha256,
+    )
+
+    if version_decision.duplicate:
+        existing_job = _find_completed_duplicate_job(
+            database_session=database_session,
+            dataset_name=dataset_name,
+            checksum_sha256=checksum_sha256,
+        )
+
+        if existing_job is None:
+            raise RuntimeError(
+                "Duplicate dataset version was detected "
+                "but its completed ingestion job "
+                "could not be found."
+            )
+
+        return IngestionResponse(
+            job_id=str(existing_job.job_id),
+            filename=filename,
+            status="completed",
+            total_records=(
+                existing_job.total_records or 0
+            ),
+            accepted_records=(
+                existing_job.accepted_records or 0
+            ),
+            rejected_records=(
+                existing_job.rejected_records or 0
+            ),
+        )
 
     dataset = create_dataset(
         database_session=database_session,
         name=dataset_name,
         description=(
-            "Automatically created from an uploaded CSV file"
+            "Automatically created from an uploaded "
+            f"{source_format.upper()} file"
         ),
     )
 
     stored_filename = f"{job_id}_{filename}"
-    checksum_sha256 = sha256(content).hexdigest()
 
     if upload_metadata is not None:
         stored_filename = str(
             upload_metadata.get("safe_filename")
             or stored_filename
-        )
-        checksum_sha256 = str(
-            upload_metadata.get("sha256")
-            or checksum_sha256
         )
 
     file_asset = create_file_asset(

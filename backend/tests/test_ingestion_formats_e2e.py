@@ -247,3 +247,93 @@ def test_ndjson_upload_persists_accepted_and_rejected_records():
 
     finally:
         cleanup_job(job_id)
+
+
+def test_completed_duplicate_upload_reuses_existing_job():
+    json_content = b"""{
+        "variant_id": "rs-duplicate-1001",
+        "chromosome": "1",
+        "position": 12345,
+        "p_value": 0.05,
+        "active": true,
+        "note": null
+    }"""
+
+    first_response = client.post(
+        "/api/files/upload",
+        files={
+            "file": (
+                "e2e_duplicate.json",
+                json_content,
+                "application/json",
+            )
+        },
+    )
+
+    assert first_response.status_code == 200
+
+    first_data = first_response.json()
+    job_id = first_data["job_id"]
+
+    try:
+        second_response = client.post(
+            "/api/files/upload",
+            files={
+                "file": (
+                    "e2e_duplicate.json",
+                    json_content,
+                    "application/json",
+                )
+            },
+        )
+
+        assert second_response.status_code == 200
+
+        second_data = second_response.json()
+
+        # A retry of the exact completed upload
+        # must reuse the original completed job.
+        assert second_data["job_id"] == job_id
+        assert second_data["status"] == "completed"
+        assert second_data["total_records"] == 1
+        assert second_data["accepted_records"] == 1
+        assert second_data["rejected_records"] == 0
+
+        with SessionLocal() as database_session:
+            datasets = database_session.scalars(
+                select(Dataset).where(
+                    Dataset.name == "e2e_duplicate"
+                )
+            ).all()
+
+            assert len(datasets) == 1
+
+            file_assets = database_session.scalars(
+                select(FileAsset).where(
+                    FileAsset.dataset_id
+                    == datasets[0].id
+                )
+            ).all()
+
+            assert len(file_assets) == 1
+
+            jobs = database_session.scalars(
+                select(IngestionJob).where(
+                    IngestionJob.file_id
+                    == file_assets[0].id
+                )
+            ).all()
+
+            assert len(jobs) == 1
+            assert str(jobs[0].job_id) == job_id
+
+            accepted_rows = database_session.scalars(
+                select(AcceptedRecord).where(
+                    AcceptedRecord.job_id == job_id
+                )
+            ).all()
+
+            assert len(accepted_rows) == 1
+
+    finally:
+        cleanup_job(job_id)
