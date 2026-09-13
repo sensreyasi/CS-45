@@ -16,6 +16,10 @@ from app.models.database_models import (
 
 client = TestClient(app)
 
+ADMIN_HEADERS = {
+    "Authorization": "Bearer admin-local-test-token"
+}
+
 
 def test_upload_persists_complete_ingestion():
     csv_content = (
@@ -33,6 +37,7 @@ def test_upload_persists_complete_ingestion():
                 "text/csv",
             )
         },
+        headers=ADMIN_HEADERS,
     )
 
     assert response.status_code == 200
