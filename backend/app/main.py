@@ -5,6 +5,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api.files import router as files_router
+from app.api.ingestions import router as ingestions_router
 
 
 STATIC_DIRECTORY = (
@@ -23,6 +24,7 @@ app.mount(
 )
 
 app.include_router(files_router)
+app.include_router(ingestions_router)
 
 
 @app.get("/", include_in_schema=False)
