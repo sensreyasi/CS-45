@@ -64,6 +64,76 @@ def test_csv_upload():
     queue_ingestion.assert_called_once()
 
 
+def test_json_upload():
+    json_content = (
+        b"["
+        b'{"variant_id":"rs123",'
+        b'"chromosome":"1",'
+        b'"position":12345,'
+        b'"p_value":0.01}'
+        b"]"
+    )
+
+    with patch(
+        "app.api.files.create_and_queue_ingestion",
+        return_value=TEST_JOB_ID,
+    ) as queue_ingestion:
+        response = client.post(
+            "/api/files/upload",
+            files={
+                "file": (
+                    "test_data.json",
+                    json_content,
+                    "application/json",
+                )
+            },
+        )
+
+    assert response.status_code == 202
+
+    assert response.json() == {
+        "job_id": TEST_JOB_ID,
+        "status": "queued",
+        "message": "Ingestion queued",
+    }
+
+    queue_ingestion.assert_called_once()
+
+
+def test_ndjson_upload():
+    ndjson_content = (
+        b'{"variant_id":"rs123",'
+        b'"chromosome":"1",'
+        b'"position":12345,'
+        b'"p_value":0.01}\n'
+    )
+
+    with patch(
+        "app.api.files.create_and_queue_ingestion",
+        return_value=TEST_JOB_ID,
+    ) as queue_ingestion:
+        response = client.post(
+            "/api/files/upload",
+            files={
+                "file": (
+                    "test_data.ndjson",
+                    ndjson_content,
+                    "application/x-ndjson",
+                )
+            },
+        )
+
+    assert response.status_code == 202
+
+    assert response.json() == {
+        "job_id": TEST_JOB_ID,
+        "status": "queued",
+        "message": "Ingestion queued",
+    }
+
+    queue_ingestion.assert_called_once()
+
+
 def test_upload_queue_failure_returns_503():
     csv_content = (
         b"variant_id,chromosome,position,p_value\n"
@@ -94,13 +164,13 @@ def test_upload_queue_failure_returns_503():
     }
 
 
-def test_reject_non_csv_file():
+def test_reject_unsupported_file_extension():
     response = client.post(
         "/api/files/upload",
         files={
             "file": (
                 "test_data.txt",
-                b"This is not a CSV file",
+                b"This is not a supported data file",
                 "text/plain",
             )
         },
@@ -109,7 +179,10 @@ def test_reject_non_csv_file():
     assert response.status_code == 400
 
     assert response.json() == {
-        "detail": "Only CSV files are allowed"
+        "detail": (
+            "Only CSV, JSON, and NDJSON "
+            "files are allowed"
+        )
     }
 
 
