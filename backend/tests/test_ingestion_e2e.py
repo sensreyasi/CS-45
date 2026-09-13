@@ -1,4 +1,5 @@
 from hashlib import sha256
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -16,29 +17,41 @@ from app.models.database_models import (
 
 client = TestClient(app)
 
+TEST_JOB_ID = "11111111-1111-1111-1111-111111111111"
 
-def test_upload_persists_complete_ingestion():
+
+def test_upload_persists_queued_ingestion():
     csv_content = (
         b"variant_id,chromosome,position,p_value\n"
         b"rs1001,1,12345,0.05\n"
         b"rs1002,2,hello,1.2\n"
     )
 
-    response = client.post(
-        "/api/files/upload",
-        files={
-            "file": (
-                "e2e_ingestion.csv",
-                csv_content,
-                "text/csv",
-            )
-        },
-    )
+    with patch(
+        "app.services.async_upload_service."
+        "process_ingestion_job.delay"
+    ) as queue_task:
+        response = client.post(
+            "/api/files/upload",
+            files={
+                "file": (
+                    "e2e_ingestion.csv",
+                    csv_content,
+                    "text/csv",
+                )
+            },
+        )
 
-    assert response.status_code == 200
+    assert response.status_code == 202
 
     response_data = response.json()
+
+    assert response_data["status"] == "queued"
+    assert response_data["message"] == "Ingestion queued"
+
     job_id = response_data["job_id"]
+
+    queue_task.assert_called_once_with(job_id)
 
     try:
         with SessionLocal() as database_session:
@@ -48,10 +61,7 @@ def test_upload_persists_complete_ingestion():
             )
 
             assert job is not None
-            assert job.status == "completed"
-            assert job.total_records == 2
-            assert job.accepted_records == 1
-            assert job.rejected_records == 1
+            assert job.status == "received"
 
             file_asset = database_session.get(
                 FileAsset,
@@ -59,14 +69,20 @@ def test_upload_persists_complete_ingestion():
             )
 
             assert file_asset is not None
+
             assert (
                 file_asset.original_filename
                 == "e2e_ingestion.csv"
             )
-            assert file_asset.file_size == len(csv_content)
-            assert file_asset.checksum_sha256 == sha256(
+
+            assert file_asset.file_size == len(
                 csv_content
-            ).hexdigest()
+            )
+
+            assert (
+                file_asset.checksum_sha256
+                == sha256(csv_content).hexdigest()
+            )
 
             dataset = database_session.get(
                 Dataset,
@@ -88,24 +104,8 @@ def test_upload_persists_complete_ingestion():
                 )
             ).all()
 
-            assert len(accepted_rows) == 1
-            assert len(rejected_rows) == 1
-
-            assert (
-                accepted_rows[0].record_data["variant_id"]
-                == "rs1001"
-            )
-            assert (
-                rejected_rows[0].record_data["variant_id"]
-                == "rs1002"
-            )
-            assert (
-                rejected_rows[0].error_reason
-                == (
-                    "position must be integer; "
-                    "p_value must be between 0 and 1"
-                )
-            )
+            assert accepted_rows == []
+            assert rejected_rows == []
 
     finally:
         with SessionLocal() as database_session:

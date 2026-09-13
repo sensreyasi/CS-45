@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 from fastapi.testclient import TestClient
 
 from app.main import app
@@ -5,12 +7,17 @@ from app.main import app
 
 client = TestClient(app)
 
+TEST_JOB_ID = "11111111-1111-1111-1111-111111111111"
+
 
 def test_health_check():
     response = client.get("/health")
 
     assert response.status_code == 200
-    assert response.json() == {"status": "healthy"}
+    assert response.json() == {
+        "status": "healthy"
+    }
+
 
 def test_reject_missing_file_upload():
     response = client.post("/api/files/upload")
@@ -18,10 +25,12 @@ def test_reject_missing_file_upload():
     assert response.status_code == 422
 
     errors = response.json()["detail"]
+
     assert any(
         error["loc"][-1] == "file"
         for error in errors
     )
+
 
 def test_csv_upload():
     csv_content = (
@@ -29,55 +38,60 @@ def test_csv_upload():
         b"rs123,1,12345,0.01\n"
     )
 
-    response = client.post(
-        "/api/files/upload",
-        files={
-            "file": (
-                "test_data.csv",
-                csv_content,
-                "text/csv",
-            )
-        },
-    )
+    with patch(
+        "app.api.files.create_and_queue_ingestion",
+        return_value=TEST_JOB_ID,
+    ) as queue_ingestion:
+        response = client.post(
+            "/api/files/upload",
+            files={
+                "file": (
+                    "test_data.csv",
+                    csv_content,
+                    "text/csv",
+                )
+            },
+        )
 
-    assert response.status_code == 200
+    assert response.status_code == 202
 
-    data = response.json()
+    assert response.json() == {
+        "job_id": TEST_JOB_ID,
+        "status": "queued",
+        "message": "Ingestion queued",
+    }
 
-    assert data["filename"] == "test_data.csv"
-    assert data["status"] == "completed"
-    assert data["total_records"] == 1
-    assert data["accepted_records"] == 1
-    assert data["rejected_records"] == 0
-    assert "job_id" in data
+    queue_ingestion.assert_called_once()
 
 
-def test_csv_upload_with_rejected_record():
+def test_upload_queue_failure_returns_503():
     csv_content = (
         b"variant_id,chromosome,position,p_value\n"
-        b"rs1001,1,12345,0.05\n"
-        b"rs1002,2,hello,1.2\n"
+        b"rs123,1,12345,0.01\n"
     )
 
-    response = client.post(
-        "/api/files/upload",
-        files={
-            "file": (
-                "mixed.csv",
-                csv_content,
-                "text/csv",
-            )
-        },
-    )
+    with patch(
+        "app.api.files.create_and_queue_ingestion",
+        side_effect=RuntimeError(
+            "broker unavailable"
+        ),
+    ):
+        response = client.post(
+            "/api/files/upload",
+            files={
+                "file": (
+                    "test_data.csv",
+                    csv_content,
+                    "text/csv",
+                )
+            },
+        )
 
-    assert response.status_code == 200
+    assert response.status_code == 503
 
-    data = response.json()
-
-    assert data["status"] == "completed"
-    assert data["total_records"] == 2
-    assert data["accepted_records"] == 1
-    assert data["rejected_records"] == 1
+    assert response.json() == {
+        "detail": "Ingestion queue is unavailable"
+    }
 
 
 def test_reject_non_csv_file():
@@ -93,6 +107,7 @@ def test_reject_non_csv_file():
     )
 
     assert response.status_code == 400
+
     assert response.json() == {
         "detail": "Only CSV files are allowed"
     }
@@ -111,57 +126,13 @@ def test_reject_empty_csv():
     )
 
     assert response.status_code == 400
-    assert response.json() == {
-        "detail": "UPLOAD-004: Empty files are not allowed."
-    }
 
-
-def test_reject_missing_required_column():
-    csv_content = (
-        b"variant_id,chromosome,p_value\n"
-        b"rs1001,1,0.05\n"
-    )
-
-    response = client.post(
-        "/api/files/upload",
-        files={
-            "file": (
-                "missing_column.csv",
-                csv_content,
-                "text/csv",
-            )
-        },
-    )
-
-    assert response.status_code == 400
-    assert response.json() == {
-        "detail": "CSV is missing required columns: position"
-    }
-
-
-def test_reject_inconsistent_csv_columns():
-    csv_content = (
-        b"variant_id,chromosome,position,p_value\n"
-        b"rs1001,1,12345\n"
-    )
-
-    response = client.post(
-        "/api/files/upload",
-        files={
-            "file": (
-                "invalid.csv",
-                csv_content,
-                "text/csv",
-            )
-        },
-    )
-
-    assert response.status_code == 400
     assert response.json() == {
         "detail": (
-            "CSV row 2 has an unexpected number of columns"
+            "UPLOAD-004: Empty files are not allowed."
         )
     }
+
 
 def test_reject_unsupported_content_type():
     csv_content = (
@@ -197,6 +168,7 @@ def test_reject_binary_file_renamed_as_csv():
     )
 
     assert response.status_code == 400
+
     assert response.json() == {
         "detail": (
             "UPLOAD-006: Binary content detected. "

@@ -8,14 +8,14 @@ from fastapi import (
 from sqlalchemy.orm import Session
 
 from app.database.connection import get_db
-from app.schemas.ingestion import IngestionResponse
-from app.services.csv_parser import CSVParseError
+from app.schemas.async_ingestion import QueuedIngestionResponse
+from app.services.async_upload_service import (
+    create_and_queue_ingestion,
+)
 from app.services.file_security import (
     FileSecurityError,
     validate_uploaded_file,
 )
-from app.services.ingestion_service import process_upload
-from app.services.record_validator import CSVValidationError
 
 
 router = APIRouter(
@@ -26,24 +26,9 @@ router = APIRouter(
 
 @router.post(
     "/upload",
-    response_model=IngestionResponse,
-    summary="Upload and ingest a CSV file",
-    description=(
-        "Validates a CSV upload, parses and validates its records, "
-        "persists the ingestion result in PostgreSQL, and returns "
-        "the completed ingestion summary."
-    ),
-    responses={
-        400: {
-            "description": "Invalid CSV filename, content, or structure"
-        },
-        413: {
-            "description": "Uploaded file exceeds the 10 MiB limit"
-        },
-        415: {
-            "description": "Unsupported upload content type"
-        },
-    },
+    response_model=QueuedIngestionResponse,
+    status_code=202,
+    summary="Upload and queue a file for ingestion",
 )
 async def upload_file(
     file: UploadFile = File(...),
@@ -77,13 +62,26 @@ async def upload_file(
         ) from error
 
     try:
-        return await process_upload(
-            file=file,
+        job_id = create_and_queue_ingestion(
             database_session=database_session,
-            upload_metadata=upload_metadata,
+            original_filename=upload_metadata[
+                "original_filename"
+            ],
+            stored_filename=upload_metadata[
+                "safe_filename"
+            ],
+            file_size=upload_metadata["size_bytes"],
+            checksum_sha256=upload_metadata["sha256"],
         )
-    except (CSVParseError, CSVValidationError) as error:
+
+    except Exception as error:
         raise HTTPException(
-            status_code=400,
-            detail=str(error),
+            status_code=503,
+            detail="Ingestion queue is unavailable",
         ) from error
+
+    return QueuedIngestionResponse(
+        job_id=job_id,
+        status="queued",
+        message="Ingestion queued",
+    )
