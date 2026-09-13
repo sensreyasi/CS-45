@@ -21,7 +21,6 @@ class RetryIngestionResponse(BaseModel):
     message: str
 
 
-
 class RejectionReason(BaseModel):
     record_index: int
     source_line: int | None = None
@@ -32,4 +31,7 @@ class RejectionReason(BaseModel):
 
 class RejectionListResponse(BaseModel):
     job_id: str
+    total: int
+    limit: int
+    offset: int
     rejections: list[RejectionReason]
