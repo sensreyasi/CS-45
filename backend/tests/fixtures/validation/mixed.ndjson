@@ -1,0 +1,3 @@
+{"variant_id":"rs1001","chromosome":"1","position":"12345","p_value":"0.05"}
+{"variant_id":"rs1002","chromosome":"2","position":"-1","p_value":"0.5"}
+{"variant_id":"rs1003","chromosome":"3","position":"75231","p_value":"1.2"}
