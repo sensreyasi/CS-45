@@ -62,4 +62,13 @@ def require_role(required_role: str) -> Callable:
 
         return current_user
 
+
+
     return role_checker
+
+
+def require_authenticated_user(
+    current_user: dict = Depends(get_current_user),
+) -> dict:
+    """Require a valid authenticated ADMIN or VIEWER user."""
+    return current_user
