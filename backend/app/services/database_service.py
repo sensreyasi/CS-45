@@ -301,30 +301,97 @@ def complete_job(
     total_records: int,
     accepted_count: int,
     rejected_count: int,
+    accepted_output_location: str | None = None,
+    rejected_output_location: str | None = None,
 ) -> IngestionJob:
-    """Mark an ingestion job as completed and store its summary."""
+    """
+    Mark an ingestion job as completed and store its
+    summary and optional result-object locations in one
+    database transaction.
+    """
 
-    if min(total_records, accepted_count, rejected_count) < 0:
-        raise ValueError("Record counts cannot be negative")
-
-    if accepted_count + rejected_count != total_records:
+    if min(
+        total_records,
+        accepted_count,
+        rejected_count,
+    ) < 0:
         raise ValueError(
-            "Accepted and rejected counts must equal total_records"
+            "Record counts cannot be negative"
         )
 
-    ingestion_job = get_ingestion_job(database_session, job_id)
+    if (
+        accepted_count + rejected_count
+        != total_records
+    ):
+        raise ValueError(
+            "Accepted and rejected counts must "
+            "equal total_records"
+        )
+
+    cleaned_accepted_location = None
+
+    if accepted_output_location is not None:
+        cleaned_accepted_location = str(
+            accepted_output_location
+        ).strip()
+
+        if not cleaned_accepted_location:
+            raise ValueError(
+                "accepted_output_location "
+                "cannot be empty"
+            )
+
+    cleaned_rejected_location = None
+
+    if rejected_output_location is not None:
+        cleaned_rejected_location = str(
+            rejected_output_location
+        ).strip()
+
+        if not cleaned_rejected_location:
+            raise ValueError(
+                "rejected_output_location "
+                "cannot be empty"
+            )
+
+    ingestion_job = get_ingestion_job(
+        database_session,
+        job_id,
+    )
 
     if ingestion_job is None:
-        raise ValueError(f"Ingestion job {job_id} does not exist")
+        raise ValueError(
+            f"Ingestion job {job_id} does not exist"
+        )
 
     ingestion_job.status = "completed"
     ingestion_job.total_records = total_records
-    ingestion_job.accepted_records = accepted_count
-    ingestion_job.rejected_records = rejected_count
-    ingestion_job.completed_at = datetime.now(timezone.utc)
+    ingestion_job.accepted_records = (
+        accepted_count
+    )
+    ingestion_job.rejected_records = (
+        rejected_count
+    )
+    ingestion_job.completed_at = datetime.now(
+        timezone.utc
+    )
     ingestion_job.error_message = None
 
-    return _commit_and_refresh(database_session, ingestion_job)
+    if cleaned_accepted_location is not None:
+        ingestion_job.accepted_output_location = (
+            cleaned_accepted_location
+        )
+
+    if cleaned_rejected_location is not None:
+        ingestion_job.rejected_output_location = (
+            cleaned_rejected_location
+        )
+
+    return _commit_and_refresh(
+        database_session,
+        ingestion_job,
+    )
+
 
 
 def fail_job(

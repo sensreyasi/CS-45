@@ -11,6 +11,7 @@ from app.services.storage_service import (
     UploadTooLargeError,
     calculate_sha256_stream,
     detect_source_format,
+    generate_result_storage_key,
     generate_storage_key,
 )
 
@@ -70,6 +71,75 @@ def test_generate_ndjson_storage_key():
     assert key.startswith("raw/")
     assert key.endswith(".ndjson")
 
+def test_generate_accepted_result_storage_key():
+    job_id = (
+        "123e4567-e89b-12d3-a456-426614174000"
+    )
+
+    key = generate_result_storage_key(
+        job_id,
+        "accepted",
+    )
+
+    assert key == (
+        "results/"
+        "123e4567-e89b-12d3-a456-426614174000/"
+        "accepted.ndjson"
+    )
+
+
+def test_generate_rejected_result_storage_key():
+    job_id = (
+        "123e4567-e89b-12d3-a456-426614174000"
+    )
+
+    key = generate_result_storage_key(
+        job_id,
+        "rejected",
+    )
+
+    assert key.endswith(
+        "/rejected.ndjson"
+    )
+
+
+@pytest.mark.parametrize(
+    "result_type",
+    [
+        "",
+        "raw",
+        "successful",
+        "errors",
+    ],
+)
+def test_reject_invalid_result_storage_type(
+    result_type,
+):
+    with pytest.raises(
+        StorageError,
+        match=(
+            "Result type must be accepted "
+            "or rejected"
+        ),
+    ):
+        generate_result_storage_key(
+            (
+                "123e4567-e89b-12d3-"
+                "a456-426614174000"
+            ),
+            result_type,
+        )
+
+
+def test_reject_invalid_result_job_id():
+    with pytest.raises(
+        StorageError,
+        match="job_id must be a valid UUID",
+    ):
+        generate_result_storage_key(
+            "not-a-uuid",
+            "accepted",
+        )
 
 def test_storage_keys_are_unique():
     key_one = generate_storage_key("json")

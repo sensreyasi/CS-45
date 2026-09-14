@@ -36,6 +36,10 @@ from app.services.secure_intake_service import (
     StorageBackend,
     store_secure_raw_upload,
 )
+from app.services.result_storage_service import (
+    append_result_batch,
+    store_result_streams,
+)
 
 
 UPLOAD_CHUNK_SIZE = 1024 * 1024
@@ -360,7 +364,10 @@ def _persist_processor_batch(
     batch_number: int,
     accepted_batch: list[dict[str, Any]],
     rejected_batch: list[dict[str, Any]],
-) -> None:
+) -> tuple[
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+]:
     """
     Adapt one processor batch to Mayur's atomic
     persistence contract.
@@ -371,7 +378,7 @@ def _persist_processor_batch(
     )
 
     if not all_records:
-        return
+        return [], []
 
     last_record_index = max(
         int(record["record_index"])
@@ -453,6 +460,10 @@ def _persist_processor_batch(
         accepted_records=accepted_records,
         rejected_records=rejected_records,
     )
+    return (
+        accepted_records,
+        rejected_records,
+    )
 
 
 async def process_upload(
@@ -507,6 +518,11 @@ async def process_upload(
             suffix=Path(filename).suffix,
         )
     )
+
+    accepted_result_output = None
+    rejected_result_output = None
+
+    stored_result_keys: list[str] = []
 
     try:
         checksum_sha256 = calculated_checksum
@@ -750,6 +766,21 @@ async def process_upload(
                 job_id=job_id,
             )
 
+            if storage_service is not None:
+                accepted_result_output = (
+                    NamedTemporaryFile(
+                        mode="w+b",
+                        suffix=".ndjson",
+                    )
+                )
+
+                rejected_result_output = (
+                    NamedTemporaryFile(
+                        mode="w+b",
+                        suffix=".ndjson",
+                    )
+                )
+
             def batch_writer(
                 callback_job_id: str,
                 batch_number: int,
@@ -760,7 +791,10 @@ async def process_upload(
                     dict[str, Any]
                 ],
             ) -> None:
-                _persist_processor_batch(
+                (
+                    accepted_records,
+                    rejected_records,
+                ) = _persist_processor_batch(
                     database_session=(
                         database_session
                     ),
@@ -769,6 +803,27 @@ async def process_upload(
                     accepted_batch=accepted_batch,
                     rejected_batch=rejected_batch,
                 )
+
+                if (
+                    accepted_result_output
+                    is not None
+                    and rejected_result_output
+                    is not None
+                ):
+                    append_result_batch(
+                        accepted_output=(
+                            accepted_result_output
+                        ),
+                        rejected_output=(
+                            rejected_result_output
+                        ),
+                        accepted_records=(
+                            accepted_records
+                        ),
+                        rejected_records=(
+                            rejected_records
+                        ),
+                    )
 
             result = process_file(
                 file_location=staged_path,
@@ -779,6 +834,52 @@ async def process_upload(
                 batch_writer=batch_writer,
                 batch_size=DEFAULT_BATCH_SIZE,
             )
+
+            accepted_output_location = None
+            rejected_output_location = None
+
+            if storage_service is not None:
+                if (
+                    accepted_result_output is None
+                    or rejected_result_output is None
+                ):
+                    raise RuntimeError(
+                        "Result streams were not created."
+                    )
+
+                result_locations = (
+                    store_result_streams(
+                        storage_service=(
+                            storage_service
+                        ),
+                        job_id=job_id,
+                        accepted_output=(
+                            accepted_result_output
+                        ),
+                        rejected_output=(
+                            rejected_result_output
+                        ),
+                    )
+                )
+
+                accepted_output_location = (
+                    result_locations[
+                        "accepted_output_location"
+                    ]
+                )
+
+                rejected_output_location = (
+                    result_locations[
+                        "rejected_output_location"
+                    ]
+                )
+
+                stored_result_keys.extend(
+                    [
+                        accepted_output_location,
+                        rejected_output_location,
+                    ]
+                )
 
             complete_job(
                 database_session=database_session,
@@ -792,9 +893,27 @@ async def process_upload(
                 rejected_count=(
                     result["rejected_count"]
                 ),
+                accepted_output_location=(
+                    accepted_output_location
+                ),
+                rejected_output_location=(
+                    rejected_output_location
+                ),
             )
 
         except Exception as error:
+            if storage_service is not None:
+                for result_key in reversed(
+                    stored_result_keys
+                ):
+                    try:
+                        storage_service.delete_object(
+                            result_key
+                        )
+                    except Exception:
+                        # Preserve the processing failure.
+                        pass
+
             error_message = (
                 str(error).strip()
                 or error.__class__.__name__
@@ -829,7 +948,14 @@ async def process_upload(
         )
 
     finally:
+        if accepted_result_output is not None:
+            accepted_result_output.close()
+
+        if rejected_result_output is not None:
+            rejected_result_output.close()
+
         staged_path.unlink(
             missing_ok=True
         )
+
         await file.seek(0)

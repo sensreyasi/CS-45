@@ -67,6 +67,46 @@ def generate_storage_key(
         f"{source_format}"
     )
 
+def generate_result_storage_key(
+    job_id: str,
+    result_type: str,
+) -> str:
+    """
+    Generate a controlled NDJSON result-object key.
+
+    Result files are grouped by ingestion job and
+    separated into accepted and rejected outputs.
+    """
+
+    try:
+        normalised_job_id = str(
+            uuid.UUID(str(job_id))
+        )
+    except (
+        TypeError,
+        ValueError,
+        AttributeError,
+    ) as exc:
+        raise StorageError(
+            "job_id must be a valid UUID."
+        ) from exc
+
+    cleaned_result_type = str(
+        result_type
+    ).strip().lower()
+
+    if cleaned_result_type not in {
+        "accepted",
+        "rejected",
+    }:
+        raise StorageError(
+            "Result type must be accepted or rejected."
+        )
+
+    return (
+        f"results/{normalised_job_id}/"
+        f"{cleaned_result_type}.ndjson"
+    )
 
 def calculate_sha256_stream(
     stream: BinaryIO,
