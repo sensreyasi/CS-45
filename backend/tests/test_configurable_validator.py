@@ -30,6 +30,77 @@ def test_default_config_returns_structured_error():
     assert errors[0]["field_path"] == "p_value"
     assert errors[0]["reason_code"] == "MAXIMUM_VALUE"
 
+def test_structured_error_uses_value_preview():
+    config = default_scientific_validation_config()
+
+    errors = validate_record(
+        {
+            "variant_id": "rs1001",
+            "chromosome": "1",
+            "position": "12345",
+            "p_value": "1.2",
+        },
+        config,
+    )
+
+    assert errors == [
+        {
+            "field_path": "p_value",
+            "reason_code": "MAXIMUM_VALUE",
+            "message": (
+                "Value must be less than or equal to 1"
+            ),
+            "value_preview": "1.2",
+        }
+    ]
+
+    assert "value" not in errors[0]
+
+
+def test_sensitive_value_preview_is_redacted():
+    config = ValidationConfig(
+        rules={
+            "api_token": FieldValidationRule(
+                required=True,
+                type="integer",
+            ),
+        },
+    )
+
+    errors = validate_record(
+        {
+            "api_token": "private-token-value",
+        },
+        config,
+    )
+
+    assert len(errors) == 1
+    assert errors[0]["reason_code"] == "INVALID_TYPE"
+    assert errors[0]["value_preview"] == "[REDACTED]"
+
+
+def test_value_preview_is_limited_to_200_characters():
+    config = ValidationConfig(
+        rules={
+            "sample_code": FieldValidationRule(
+                required=True,
+                type="integer",
+            ),
+        },
+    )
+
+    errors = validate_record(
+        {
+            "sample_code": "x" * 250,
+        },
+        config,
+    )
+
+    value_preview = errors[0]["value_preview"]
+
+    assert value_preview is not None
+    assert len(value_preview) == 200
+    assert value_preview.endswith("...")
 
 def test_custom_dataset_rules_are_not_hard_coded():
     config = ValidationConfig(
