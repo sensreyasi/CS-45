@@ -1,3 +1,4 @@
+import codecs
 import csv
 import hashlib
 import io
@@ -55,6 +56,8 @@ MAX_RECORD_SIZE_BYTES = int(
         str(1024 * 1024),
     )
 )
+
+UPLOAD_VALIDATION_CHUNK_SIZE = 1024 * 1024
 
 
 class FileSecurityError(Exception):
@@ -359,10 +362,20 @@ def calculate_sha256(content: bytes) -> str:
 
 async def validate_uploaded_file(
     file: UploadFile,
-) -> dict:
+) -> dict[str, Any]:
+    """
+    Validate upload metadata and text content using
+    bounded reads.
+
+    Detailed CSV, JSON and NDJSON structure validation
+    is delegated to the authoritative streaming readers.
+    """
+
     original_filename = file.filename or ""
 
-    validate_extension(original_filename)
+    validate_extension(
+        original_filename
+    )
 
     validate_content_type(
         file.content_type,
@@ -373,28 +386,88 @@ async def validate_uploaded_file(
         original_filename
     )
 
-    content = await file.read()
+    checksum = hashlib.sha256()
+    size_bytes = 0
+    contains_text = False
+
+    decoder = codecs.getincrementaldecoder(
+        "utf-8-sig"
+    )()
 
     try:
-        validate_file_size(content)
+        await file.seek(0)
 
-        if source_format == "csv":
-            text = decode_csv_content(content)
-            validate_csv_structure(text)
+        while True:
+            chunk = await file.read(
+                UPLOAD_VALIDATION_CHUNK_SIZE
+            )
 
-        elif source_format == "json":
-            text = decode_text_content(content)
-            validate_json_structure(text)
+            if not chunk:
+                break
 
-        elif source_format == "ndjson":
-            text = decode_text_content(content)
-            validate_ndjson_structure(text)
+            size_bytes += len(chunk)
+
+            if size_bytes > MAX_FILE_SIZE:
+                raise FileSecurityError(
+                    "UPLOAD-005: File exceeds the "
+                    "configured maximum size of "
+                    f"{MAX_FILE_SIZE_MB} MB."
+                )
+
+            if b"\x00" in chunk:
+                if source_format == "csv":
+                    raise FileSecurityError(
+                        "UPLOAD-006: Binary content "
+                        "detected. File is not a "
+                        "valid CSV."
+                    )
+
+                raise FileSecurityError(
+                    "UPLOAD-006: Binary content detected."
+                )
+
+            checksum.update(
+                chunk
+            )
+
+            try:
+                decoded_text = decoder.decode(
+                    chunk,
+                    final=False,
+                )
+
+            except UnicodeDecodeError as error:
+                raise FileSecurityError(
+                    "UPLOAD-007: File must contain "
+                    "valid UTF-8 text."
+                ) from error
+
+            if decoded_text.strip():
+                contains_text = True
+
+        try:
+            final_text = decoder.decode(
+                b"",
+                final=True,
+            )
+
+        except UnicodeDecodeError as error:
+            raise FileSecurityError(
+                "UPLOAD-007: File must contain "
+                "valid UTF-8 text."
+            ) from error
+
+        if final_text.strip():
+            contains_text = True
+
+        if size_bytes == 0 or not contains_text:
+            raise FileSecurityError(
+                "UPLOAD-004: Empty files are not allowed."
+            )
 
         safe_filename = sanitise_filename(
             original_filename
         )
-
-        checksum = calculate_sha256(content)
 
         return {
             "valid": True,
@@ -402,8 +475,8 @@ async def validate_uploaded_file(
             "safe_filename": safe_filename,
             "content_type": file.content_type,
             "source_format": source_format,
-            "size_bytes": len(content),
-            "sha256": checksum,
+            "size_bytes": size_bytes,
+            "sha256": checksum.hexdigest(),
         }
 
     finally:

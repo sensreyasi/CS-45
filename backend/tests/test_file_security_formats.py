@@ -1,3 +1,9 @@
+import asyncio
+import io
+
+from fastapi import UploadFile
+from starlette.datastructures import Headers
+
 import pytest
 
 import app.services.file_security as file_security
@@ -9,6 +15,17 @@ from app.services.file_security import (
     validate_json_structure,
     validate_ndjson_structure,
 )
+
+class TrackingStream(io.BytesIO):
+    """Record every requested read size."""
+
+    def __init__(self, content: bytes):
+        super().__init__(content)
+        self.read_sizes: list[int] = []
+
+    def read(self, size: int = -1) -> bytes:
+        self.read_sizes.append(size)
+        return super().read(size)
 
 
 def test_accept_json_extension():
@@ -160,3 +177,50 @@ def test_reject_oversized_ndjson_record(
         validate_ndjson_structure(
             '{"large":"record"}\n'
         )
+
+def test_uploaded_file_validation_uses_bounded_reads(
+    monkeypatch,
+):
+    content = (
+        b"variant_id,chromosome,position,p_value\n"
+        b"rs-bounded,1,100,0.05\n"
+    )
+
+    stream = TrackingStream(
+        content
+    )
+
+    upload = UploadFile(
+        filename="bounded.csv",
+        file=stream,
+        headers=Headers(
+            {
+                "content-type": "text/csv",
+            }
+        ),
+    )
+
+    monkeypatch.setattr(
+        file_security,
+        "UPLOAD_VALIDATION_CHUNK_SIZE",
+        8,
+    )
+
+    result = asyncio.run(
+        file_security.validate_uploaded_file(
+            upload
+        )
+    )
+
+    assert result["size_bytes"] == len(content)
+    assert result["source_format"] == "csv"
+
+    assert stream.read_sizes
+    assert -1 not in stream.read_sizes
+
+    assert all(
+        read_size == 8
+        for read_size in stream.read_sizes
+    )
+
+    assert stream.tell() == 0
