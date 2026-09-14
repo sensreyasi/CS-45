@@ -60,8 +60,6 @@ These boundaries cover both current infrastructure and planned Phase 2 flows. Co
 
 A test task was submitted from the backend container through Redis. Submission from an ingestion API endpoint remains unverified.
 
-FastAPI submits asynchronous job messages to Redis.
-
 **Main risks:**
 - Queue manipulation
 - Unauthorised task submission
@@ -111,8 +109,6 @@ Uploaded files and generated outputs may be stored in MinIO.
 
 Planned background workers will update job state, provenance, accepted/rejected records, and checkpoints. This worker-driven flow remains unverified.
 
-Background workers update job state, provenance, accepted/rejected records, and checkpoints.
-
 **Main risks:**
 - Duplicate writes
 - Inconsistent checkpoint state
@@ -146,8 +142,6 @@ JSON and NDJSON records are considered untrusted input.
 ### TB-09: Rejection Results → Local UI
 
 This boundary covers the planned Phase 2 rejection-results UI. Safe rendering of JSON/NDJSON rejection results remains unverified.
-
-Rejected-record reasons are displayed in the local UI.
 
 **Main risks:**
 - Sensitive internal information shown to the user
