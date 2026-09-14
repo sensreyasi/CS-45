@@ -102,6 +102,46 @@ def test_demo_ui_has_rejection_controls():
     )
 
 
+def test_demo_ui_supports_csv_json_and_ndjson():
+    html_response = client.get("/")
+    javascript_response = client.get(
+        "/static/app.js"
+    )
+
+    assert html_response.status_code == 200
+    assert javascript_response.status_code == 200
+
+    assert (
+        'accept=".csv,.json,.ndjson,'
+        in html_response.text
+    )
+
+    assert (
+        "Choose a CSV, JSON or NDJSON file"
+        in html_response.text
+    )
+
+    assert (
+        '".csv"'
+        in javascript_response.text
+    )
+
+    assert (
+        '".json"'
+        in javascript_response.text
+    )
+
+    assert (
+        '".ndjson"'
+        in javascript_response.text
+    )
+
+    assert (
+        "SUPPORTED_EXTENSIONS"
+        in javascript_response.text
+    )
+
+
 def test_demo_javascript_uses_async_ingestion_apis():
     response = client.get(
         "/static/app.js"

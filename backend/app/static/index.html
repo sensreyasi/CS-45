@@ -83,8 +83,9 @@
       </h1>
 
       <p>
-        Upload a local CSV file, queue an ingestion job,
-        monitor its status and inspect rejected records.
+        Upload a local CSV, JSON or NDJSON file,
+        queue an ingestion job, monitor its status
+        and inspect rejected records.
       </p>
     </section>
 
@@ -97,7 +98,7 @@
             </p>
 
             <h2>
-              Select a CSV file
+              Select a data file
             </h2>
           </div>
 
@@ -122,7 +123,7 @@
               class="file-input"
               name="file"
               type="file"
-              accept=".csv,text/csv"
+              accept=".csv,.json,.ndjson,text/csv,application/json,application/x-ndjson"
             >
 
             <span
@@ -133,7 +134,7 @@
             </span>
 
             <strong>
-              Choose a CSV file
+              Choose a CSV, JSON or NDJSON file
             </strong>
 
             <span>
@@ -213,7 +214,7 @@
               </strong>
 
               <small>
-                Filename, content type and size
+                Format, content type and size
               </small>
             </div>
           </li>

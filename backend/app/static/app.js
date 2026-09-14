@@ -3,6 +3,12 @@
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const REJECTION_PAGE_SIZE = 20;
 
+const SUPPORTED_EXTENSIONS = [
+  ".csv",
+  ".json",
+  ".ndjson",
+];
+
 const form = document.querySelector("#upload-form");
 const fileInput = document.querySelector("#csv-file");
 const dropZone = document.querySelector("#drop-zone");
@@ -166,17 +172,26 @@ function clearSelectedFile(
 }
 
 
+function hasSupportedExtension(filename) {
+  const normalisedFilename = (
+    String(filename || "").toLowerCase()
+  );
+
+  return SUPPORTED_EXTENSIONS.some(
+    (extension) => (
+      normalisedFilename.endsWith(extension)
+    )
+  );
+}
+
+
 function selectFile(file) {
   clearSelectedFile(false);
   hideMessage();
 
-  if (
-    !file.name
-      .toLowerCase()
-      .endsWith(".csv")
-  ) {
+  if (!hasSupportedExtension(file.name)) {
     showMessage(
-      "Only CSV files can currently be uploaded."
+      "Only CSV, JSON, and NDJSON files can be uploaded."
     );
 
     return;
@@ -184,7 +199,7 @@ function selectFile(file) {
 
   if (file.size === 0) {
     showMessage(
-      "The selected CSV file is empty."
+      "The selected file is empty."
     );
 
     return;
@@ -859,7 +874,7 @@ form.addEventListener(
 
     if (!selectedFile) {
       showMessage(
-        "Select a CSV file before queuing ingestion."
+        "Select a CSV, JSON, or NDJSON file before queuing ingestion."
       );
 
       return;
