@@ -14,6 +14,8 @@ Verified: synchronous CSV ingestion, PostgreSQL persistence, Redis/Celery test-t
 
 Planned or unverified: asynchronous ingestion, worker-driven record persistence and checkpointing, authenticated application storage operations, and JSON/NDJSON integration.
 
+![CS-45 Week 6 Security Architecture](week6-security-architecture.png)
+
 ```text
 User / Administrator
         |
