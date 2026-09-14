@@ -293,4 +293,127 @@ def test_checkpoint_runs_after_each_batch():
         (2, 3),
     ]
 
-    
+def test_json_native_values_reach_validator():
+    seen_payloads = []
+
+    def validator(payload):
+        seen_payloads.append(payload)
+
+        errors = []
+
+        position = payload.get("position")
+        p_value = payload.get("p_value")
+
+        if not isinstance(position, int):
+            errors.append(
+                {
+                    "field_path": "position",
+                    "reason_code": "TYPE_MISMATCH",
+                    "message": "position must be an integer",
+                }
+            )
+
+        if not isinstance(
+            p_value,
+            (int, float),
+        ):
+            errors.append(
+                {
+                    "field_path": "p_value",
+                    "reason_code": "TYPE_MISMATCH",
+                    "message": "p_value must be numeric",
+                }
+            )
+
+        return errors
+
+    result = process_file(
+        SAMPLE_DATA_DIRECTORY
+        / "valid_sample.json",
+        source_format="json",
+        validator=validator,
+        batch_size=2,
+    )
+
+    assert result["processed_count"] == 3
+    assert result["accepted_count"] == 3
+    assert result["rejected_count"] == 0
+
+    assert isinstance(
+        seen_payloads[0]["position"],
+        int,
+    )
+
+    assert isinstance(
+        seen_payloads[0]["p_value"],
+        float,
+    )
+
+
+def test_structured_validation_errors_are_preserved():
+    written_batches = []
+
+    def validator(payload):
+        if payload["variant_id"] == "rs1002":
+            return [
+                {
+                    "field_path": "position",
+                    "reason_code": "TYPE_MISMATCH",
+                    "message": (
+                        "position must be an integer"
+                    ),
+                },
+                {
+                    "field_path": "p_value",
+                    "reason_code": "INVALID_VALUE",
+                    "message": (
+                        "p_value is invalid"
+                    ),
+                },
+            ]
+
+        return []
+
+    def fake_writer(
+        batch_number,
+        accepted,
+        rejected,
+    ):
+        written_batches.append(
+            {
+                "batch_number": batch_number,
+                "accepted": accepted,
+                "rejected": rejected,
+            }
+        )
+
+    result = process_file(
+        SAMPLE_DATA_DIRECTORY
+        / "valid_sample.json",
+        source_format="json",
+        validator=validator,
+        batch_writer=fake_writer,
+        batch_size=3,
+    )
+
+    assert result["rejected_count"] == 1
+    assert result["error_count"] == 2
+
+    rejected = (
+        written_batches[0]
+        ["rejected"][0]
+    )
+
+    assert len(rejected["errors"]) == 2
+
+    assert (
+        rejected["errors"][0]
+        ["reason_code"]
+        == "TYPE_MISMATCH"
+    )
+
+    assert (
+        rejected["errors"][1]
+        ["reason_code"]
+        == "INVALID_VALUE"
+    )
