@@ -24,6 +24,15 @@ router = APIRouter(
     "/{job_id}",
     response_model=IngestionJobStatusResponse,
     summary="Get ingestion job status",
+    description=(
+        "Returns the current ingestion status and "
+        "processed, accepted, and rejected record counts."
+    ),
+    responses={
+        404: {
+            "description": "Ingestion job not found"
+        },
+    },
 )
 def get_ingestion_status(
     job_id: str,
@@ -60,6 +69,20 @@ def get_ingestion_status(
     "/{job_id}/rejections",
     response_model=RejectionListResponse,
     summary="Get rejected ingestion records",
+    description=(
+        "Returns rejected records in stable order "
+        "with limit and offset pagination."
+    ),
+    responses={
+        404: {
+            "description": "Ingestion job not found"
+        },
+        422: {
+            "description": (
+                "Invalid pagination parameters"
+            )
+        },
+    },
 )
 def get_ingestion_rejections(
     job_id: str,
@@ -141,6 +164,27 @@ def get_ingestion_rejections(
     "/{job_id}/retry",
     response_model=RetryIngestionResponse,
     summary="Retry a failed ingestion job",
+    description=(
+        "Queues a failed ingestion job for another "
+        "processing attempt. Running or non-failed "
+        "jobs cannot be retried."
+    ),
+    responses={
+        404: {
+            "description": "Ingestion job not found"
+        },
+        409: {
+            "description": (
+                "Ingestion job cannot currently "
+                "be retried"
+            )
+        },
+        503: {
+            "description": (
+                "Ingestion queue is unavailable"
+            )
+        },
+    },
 )
 def retry_ingestion(
     job_id: str,

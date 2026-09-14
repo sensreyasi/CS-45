@@ -1,6 +1,6 @@
-from uuid import uuid4
 from types import SimpleNamespace
 from unittest.mock import patch
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
@@ -70,7 +70,9 @@ def test_get_rejections_with_pagination_and_stable_order():
             dataset = create_dataset(
                 database_session=database_session,
                 name="Rejection API Test",
-                description="Temporary rejection API test data",
+                description=(
+                    "Temporary rejection API test data"
+                ),
             )
 
             dataset_id = dataset.id
@@ -278,3 +280,39 @@ def test_retry_missing_job_returns_404():
     assert response.json() == {
         "detail": "Ingestion job not found"
     }
+
+
+def test_openapi_documents_ingestion_responses():
+    paths = app.openapi()["paths"]
+
+    status_responses = paths[
+        "/api/v1/ingestions/{job_id}"
+    ]["get"]["responses"]
+
+    rejection_responses = paths[
+        "/api/v1/ingestions/{job_id}/rejections"
+    ]["get"]["responses"]
+
+    retry_responses = paths[
+        "/api/v1/ingestions/{job_id}/retry"
+    ]["post"]["responses"]
+
+    assert {
+        "200",
+        "404",
+        "422",
+    }.issubset(status_responses)
+
+    assert {
+        "200",
+        "404",
+        "422",
+    }.issubset(rejection_responses)
+
+    assert {
+        "200",
+        "404",
+        "409",
+        "422",
+        "503",
+    }.issubset(retry_responses)
