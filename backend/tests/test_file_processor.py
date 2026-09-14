@@ -6,6 +6,7 @@ from app.services.file_processor import (
     UnsupportedFileFormatError,
     batch_records,
     iterate_records,
+    process_file,
 )
 
 
@@ -171,3 +172,125 @@ def test_csv_extension_form_is_supported():
     )
 
     assert len(records) == 3
+
+def test_process_file_accepts_valid_json():
+    result = process_file(
+        SAMPLE_DATA_DIRECTORY
+        / "valid_sample.json",
+        source_format="json",
+        validator=lambda payload: [],
+        batch_size=2,
+    )
+
+    assert result["processed_count"] == 3
+    assert result["accepted_count"] == 3
+    assert result["rejected_count"] == 0
+    assert result["error_count"] == 0
+    assert result["completed_batches"] == 2
+
+def test_multiple_errors_count_as_one_rejected_record():
+    def validator(payload):
+        if payload["variant_id"] == "rs1002":
+            return [
+                "position is invalid",
+                "p_value is invalid",
+            ]
+
+        return []
+
+    result = process_file(
+        SAMPLE_DATA_DIRECTORY
+        / "valid_sample.json",
+        source_format="json",
+        validator=validator,
+        batch_size=2,
+    )
+
+    assert result["processed_count"] == 3
+    assert result["accepted_count"] == 2
+    assert result["rejected_count"] == 1
+    assert result["error_count"] == 2
+
+def test_ndjson_parse_error_counts_as_rejection():
+    result = process_file(
+        SAMPLE_DATA_DIRECTORY
+        / "malformed_line_sample.ndjson",
+        source_format="ndjson",
+        validator=lambda payload: [],
+        batch_size=2,
+    )
+
+    assert result["processed_count"] == 3
+    assert result["accepted_count"] == 2
+    assert result["rejected_count"] == 1
+    assert result["error_count"] == 1
+
+def test_process_file_calls_batch_writer():
+    written_batches = []
+
+    def fake_writer(
+        batch_number,
+        accepted,
+        rejected,
+    ):
+        written_batches.append(
+            {
+                "batch_number": batch_number,
+                "accepted": accepted,
+                "rejected": rejected,
+            }
+        )
+
+    process_file(
+        SAMPLE_DATA_DIRECTORY
+        / "valid_sample.json",
+        source_format="json",
+        validator=lambda payload: [],
+        batch_writer=fake_writer,
+        batch_size=2,
+    )
+
+    assert len(written_batches) == 2
+
+    assert (
+        written_batches[0]["batch_number"]
+        == 1
+    )
+
+    assert len(
+        written_batches[0]["accepted"]
+    ) == 2
+
+    assert len(
+        written_batches[1]["accepted"]
+    ) == 1
+
+def test_checkpoint_runs_after_each_batch():
+    checkpoints = []
+
+    def fake_checkpoint(
+        batch_number,
+        processed_count,
+    ):
+        checkpoints.append(
+            (
+                batch_number,
+                processed_count,
+            )
+        )
+
+    process_file(
+        SAMPLE_DATA_DIRECTORY
+        / "valid_sample.json",
+        source_format="json",
+        validator=lambda payload: [],
+        checkpoint_callback=fake_checkpoint,
+        batch_size=2,
+    )
+
+    assert checkpoints == [
+        (1, 2),
+        (2, 3),
+    ]
+
+    

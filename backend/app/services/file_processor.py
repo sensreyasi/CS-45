@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +13,24 @@ from app.services.ndjson_reader import (
     iterate_ndjson_records,
 )
 
+Validator = Callable[
+    [dict[str, Any]],
+    list[Any] | str | None,
+]
+
+BatchWriter = Callable[
+    [
+        int,
+        list[dict[str, Any]],
+        list[dict[str, Any]],
+    ],
+    None,
+]
+
+CheckpointCallback = Callable[
+    [int, int],
+    None,
+]
 
 class UnsupportedFileFormatError(ValueError):
     """Raised when the requested source format is not supported."""
@@ -25,9 +43,8 @@ def iterate_records(
     """
     Select the correct reader for the source format.
 
-    JSON and NDJSON are supported here.
-    CSV will be connected after the existing CSV
-    implementation is refactored for chunked processing.
+    CSV, JSON and NDJSON are supported through
+    one common record-processing interface.
     """
 
     normalised_format = (
@@ -87,3 +104,121 @@ def batch_records(
 
     if batch:
         yield batch
+
+def _normalise_validation_errors(
+    validation_result: list[Any] | str | None,
+) -> list[Any]:
+    """
+    Convert different validator outputs into one error list.
+
+    This lets the processor work with the current validator
+    and with Ravi's future structured validation errors.
+    """
+
+    if validation_result is None:
+        return []
+
+    if isinstance(validation_result, str):
+        cleaned = validation_result.strip()
+
+        return [cleaned] if cleaned else []
+
+    return list(validation_result)
+
+def process_file(
+    file_location: str | Path,
+    source_format: str,
+    validator: Validator | None = None,
+    batch_writer: BatchWriter | None = None,
+    checkpoint_callback: CheckpointCallback | None = None,
+    batch_size: int = 1000,
+) -> dict[str, int]:
+    """
+    Process one file in bounded batches.
+
+    Readers provide a format-neutral record envelope.
+    Each record is either accepted or rejected.
+
+    Only one batch is held for processing at a time.
+    """
+
+    processed_count = 0
+    accepted_count = 0
+    rejected_count = 0
+    error_count = 0
+    completed_batches = 0
+
+    records = iterate_records(
+        file_location=file_location,
+        source_format=source_format,
+    )
+
+    for batch_number, batch in enumerate(
+        batch_records(
+            records,
+            batch_size=batch_size,
+        ),
+        start=1,
+    ):
+        accepted_batch: list[dict[str, Any]] = []
+        rejected_batch: list[dict[str, Any]] = []
+
+        for item in batch:
+            processed_count += 1
+
+            errors = list(
+                item.get("parse_errors") or []
+            )
+
+            if not errors and validator is not None:
+                validation_result = validator(
+                    item["payload"]
+                )
+
+                errors = _normalise_validation_errors(
+                    validation_result
+                )
+
+            if errors:
+                rejected_count += 1
+                error_count += len(errors)
+
+                rejected_batch.append(
+                    {
+                        "record_index": item[
+                            "record_index"
+                        ],
+                        "source_line": item[
+                            "source_line"
+                        ],
+                        "payload": item["payload"],
+                        "errors": errors,
+                    }
+                )
+            else:
+                accepted_count += 1
+
+                accepted_batch.append(item)
+
+        if batch_writer is not None:
+            batch_writer(
+                batch_number,
+                accepted_batch,
+                rejected_batch,
+            )
+
+        completed_batches = batch_number
+
+        if checkpoint_callback is not None:
+            checkpoint_callback(
+                batch_number,
+                processed_count,
+            )
+
+    return {
+        "processed_count": processed_count,
+        "accepted_count": accepted_count,
+        "rejected_count": rejected_count,
+        "error_count": error_count,
+        "completed_batches": completed_batches,
+    }
