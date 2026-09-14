@@ -14,7 +14,10 @@ from app.services.ndjson_reader import (
 )
 
 Validator = Callable[
-    [dict[str, Any]],
+    [
+        dict[str, Any],
+        dict[str, Any] | None,
+    ],
     list[Any] | str | None,
 ]
 
@@ -128,6 +131,7 @@ def _normalise_validation_errors(
 def process_file(
     file_location: str | Path,
     source_format: str,
+    validation_config: dict[str, Any] | None = None,
     validator: Validator | None = None,
     batch_writer: BatchWriter | None = None,
     checkpoint_callback: CheckpointCallback | None = None,
@@ -172,7 +176,8 @@ def process_file(
 
             if not errors and validator is not None:
                 validation_result = validator(
-                    item["payload"]
+                    item["payload"],
+                    validation_config,
                 )
 
                 errors = _normalise_validation_errors(

@@ -178,7 +178,7 @@ def test_process_file_accepts_valid_json():
         SAMPLE_DATA_DIRECTORY
         / "valid_sample.json",
         source_format="json",
-        validator=lambda payload: [],
+        validator=lambda payload, config: [],
         batch_size=2,
     )
 
@@ -189,7 +189,7 @@ def test_process_file_accepts_valid_json():
     assert result["completed_batches"] == 2
 
 def test_multiple_errors_count_as_one_rejected_record():
-    def validator(payload):
+    def validator(payload, config):
         if payload["variant_id"] == "rs1002":
             return [
                 "position is invalid",
@@ -216,7 +216,7 @@ def test_ndjson_parse_error_counts_as_rejection():
         SAMPLE_DATA_DIRECTORY
         / "malformed_line_sample.ndjson",
         source_format="ndjson",
-        validator=lambda payload: [],
+        validator=lambda payload, config: [],
         batch_size=2,
     )
 
@@ -245,7 +245,7 @@ def test_process_file_calls_batch_writer():
         SAMPLE_DATA_DIRECTORY
         / "valid_sample.json",
         source_format="json",
-        validator=lambda payload: [],
+        validator=lambda payload, config: [],
         batch_writer=fake_writer,
         batch_size=2,
     )
@@ -283,7 +283,7 @@ def test_checkpoint_runs_after_each_batch():
         SAMPLE_DATA_DIRECTORY
         / "valid_sample.json",
         source_format="json",
-        validator=lambda payload: [],
+        validator=lambda payload, config: [],
         checkpoint_callback=fake_checkpoint,
         batch_size=2,
     )
@@ -296,7 +296,7 @@ def test_checkpoint_runs_after_each_batch():
 def test_json_native_values_reach_validator():
     seen_payloads = []
 
-    def validator(payload):
+    def validator(payload, config):
         seen_payloads.append(payload)
 
         errors = []
@@ -353,7 +353,7 @@ def test_json_native_values_reach_validator():
 def test_structured_validation_errors_are_preserved():
     written_batches = []
 
-    def validator(payload):
+    def validator(payload, config):
         if payload["variant_id"] == "rs1002":
             return [
                 {
@@ -417,3 +417,78 @@ def test_structured_validation_errors_are_preserved():
         ["reason_code"]
         == "INVALID_VALUE"
     )
+
+def test_validation_config_is_passed_to_validator():
+    seen_configs = []
+
+    validation_config = {
+        "position": {
+            "type": "integer",
+            "minimum": 1,
+        },
+        "p_value": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+        },
+    }
+
+    def validator(payload, config):
+        seen_configs.append(config)
+        return []
+
+    result = process_file(
+        SAMPLE_DATA_DIRECTORY
+        / "valid_sample.json",
+        source_format="json",
+        validation_config=validation_config,
+        validator=validator,
+        batch_size=2,
+    )
+
+    assert result["processed_count"] == 3
+    assert result["accepted_count"] == 3
+
+    assert len(seen_configs) == 3
+    assert seen_configs[0] == validation_config
+    assert seen_configs[1] == validation_config
+    assert seen_configs[2] == validation_config
+
+def test_validator_can_use_validation_config():
+    validation_config = {
+        "minimum_position": 20000,
+    }
+
+    def validator(payload, config):
+        errors = []
+
+        if (
+            payload["position"]
+            < config["minimum_position"]
+        ):
+            errors.append(
+                {
+                    "field_path": "position",
+                    "reason_code": "MINIMUM_VALUE",
+                    "message": (
+                        "position is below the "
+                        "configured minimum"
+                    ),
+                }
+            )
+
+        return errors
+
+    result = process_file(
+        SAMPLE_DATA_DIRECTORY
+        / "valid_sample.json",
+        source_format="json",
+        validation_config=validation_config,
+        validator=validator,
+        batch_size=2,
+    )
+
+    assert result["processed_count"] == 3
+    assert result["accepted_count"] == 2
+    assert result["rejected_count"] == 1
+    assert result["error_count"] == 1
