@@ -47,7 +47,7 @@ MinIO provides local S3-compatible object storage.
 The browser UI is local-only during the current sprint.
 CSV remains supported and JSON/NDJSON are being added as additional ingestion formats.
 
-3. Updated Trust Boundaries
+## 3. Updated Trust Boundaries
 TB-04: FastAPI → Redis Queue
 
 ...
