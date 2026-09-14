@@ -1,17 +1,31 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, select
+from fastapi import (
+    APIRouter,
+    Depends,
+    HTTPException,
+    Query,
+)
 from sqlalchemy.orm import Session
 
 from app.database.connection import get_db
-from app.models.database_models import RejectedRecord
 from app.schemas.async_ingestion import (
     IngestionJobStatusResponse,
     RejectionListResponse,
     RejectionReason,
     RetryIngestionResponse,
 )
-from app.services.database_service import get_ingestion_job
-from app.tasks.ingestion_tasks import process_ingestion_job
+from app.services.checkpoint_service import (
+    prepare_job_retry,
+    update_job_status,
+)
+from app.services.database_service import (
+    get_ingestion_job,
+)
+from app.services.rejection_service import (
+    get_rejection_page,
+)
+from app.tasks.ingestion_tasks import (
+    process_ingestion_job,
+)
 
 
 router = APIRouter(
@@ -26,7 +40,8 @@ router = APIRouter(
     summary="Get ingestion job status",
     description=(
         "Returns the current ingestion status and "
-        "processed, accepted, and rejected record counts."
+        "total, processed, accepted, rejected, "
+        "and error counts."
     ),
     responses={
         404: {
@@ -59,9 +74,17 @@ def get_ingestion_status(
     return IngestionJobStatusResponse(
         job_id=str(job.job_id),
         status=job.status,
-        processed_records=job.total_records or 0,
-        accepted_records=job.accepted_records or 0,
-        rejected_records=job.rejected_records or 0,
+        total_records=job.total_records or 0,
+        processed_records=(
+            job.processed_records or 0
+        ),
+        accepted_records=(
+            job.accepted_records or 0
+        ),
+        rejected_records=(
+            job.rejected_records or 0
+        ),
+        error_count=job.error_count or 0,
     )
 
 
@@ -71,7 +94,8 @@ def get_ingestion_status(
     summary="Get rejected ingestion records",
     description=(
         "Returns rejected records in stable order "
-        "with limit and offset pagination."
+        "with structured rejection reasons and "
+        "limit/offset pagination."
     ),
     responses={
         404: {
@@ -98,9 +122,11 @@ def get_ingestion_rejections(
     database_session: Session = Depends(get_db),
 ):
     try:
-        job = get_ingestion_job(
+        rows, total = get_rejection_page(
             database_session=database_session,
             job_id=job_id,
+            limit=limit,
+            offset=offset,
         )
 
     except ValueError:
@@ -109,51 +135,61 @@ def get_ingestion_rejections(
             detail="Ingestion job not found",
         )
 
-    if job is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Ingestion job not found",
+    rejections: list[RejectionReason] = []
+
+    for row in rows:
+        structured_errors = sorted(
+            list(
+                row.validation_errors
+                or []
+            ),
+            key=lambda error: (
+                error.id or 0
+            ),
         )
 
-    normalised_job_id = str(job.job_id)
+        if structured_errors:
+            for error in structured_errors:
+                rejections.append(
+                    RejectionReason(
+                        record_index=(
+                            row.row_number
+                        ),
+                        source_line=(
+                            error.source_line
+                            if (
+                                error.source_line
+                                is not None
+                            )
+                            else row.source_line
+                        ),
+                        field_path=(
+                            error.field_path
+                        ),
+                        reason_code=(
+                            error.reason_code
+                        ),
+                        message=error.message,
+                    )
+                )
 
-    total = database_session.scalar(
-        select(func.count())
-        .select_from(RejectedRecord)
-        .where(
-            RejectedRecord.job_id
-            == normalised_job_id
-        )
-    )
+            continue
 
-    rows = database_session.scalars(
-        select(RejectedRecord)
-        .where(
-            RejectedRecord.job_id
-            == normalised_job_id
+        rejections.append(
+            RejectionReason(
+                record_index=row.row_number,
+                source_line=row.source_line,
+                field_path=None,
+                reason_code=(
+                    "VALIDATION_ERROR"
+                ),
+                message=row.error_reason,
+            )
         )
-        .order_by(
-            RejectedRecord.row_number.asc(),
-            RejectedRecord.id.asc(),
-        )
-        .offset(offset)
-        .limit(limit)
-    ).all()
-
-    rejections = [
-        RejectionReason(
-            record_index=row.row_number,
-            source_line=None,
-            field_path=None,
-            reason_code="VALIDATION_ERROR",
-            message=row.error_reason,
-        )
-        for row in rows
-    ]
 
     return RejectionListResponse(
-        job_id=normalised_job_id,
-        total=total or 0,
+        job_id=job_id,
+        total=total,
         limit=limit,
         offset=offset,
         rejections=rejections,
@@ -165,9 +201,9 @@ def get_ingestion_rejections(
     response_model=RetryIngestionResponse,
     summary="Retry a failed ingestion job",
     description=(
-        "Queues a failed ingestion job for another "
-        "processing attempt. Running or non-failed "
-        "jobs cannot be retried."
+        "Prepares a failed ingestion job for "
+        "checkpoint-safe retry and queues only "
+        "its job ID."
     ),
     responses={
         404: {
@@ -208,10 +244,15 @@ def retry_ingestion(
             detail="Ingestion job not found",
         )
 
-    if job.status == "running":
+    if job.status in {
+        "running",
+        "processing",
+    }:
         raise HTTPException(
             status_code=409,
-            detail="Ingestion job is already running",
+            detail=(
+                "Ingestion job is already running"
+            ),
         )
 
     if job.status != "failed":
@@ -224,16 +265,54 @@ def retry_ingestion(
         )
 
     try:
-        process_ingestion_job.delay(job_id)
+        queued_job = prepare_job_retry(
+            database_session=database_session,
+            job_id=job_id,
+        )
+
+    except ValueError:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Ingestion job cannot currently "
+                "be retried"
+            ),
+        )
+
+    queued_job_id = str(
+        queued_job.job_id
+    )
+
+    try:
+        process_ingestion_job.delay(
+            queued_job_id
+        )
 
     except Exception:
+        try:
+            update_job_status(
+                database_session=(
+                    database_session
+                ),
+                job_id=queued_job_id,
+                status="failed",
+                error_message=(
+                    "Queue submission failed"
+                ),
+            )
+
+        except Exception:
+            database_session.rollback()
+
         raise HTTPException(
             status_code=503,
-            detail="Ingestion queue is unavailable",
+            detail=(
+                "Ingestion queue is unavailable"
+            ),
         )
 
     return RetryIngestionResponse(
-        job_id=str(job.job_id),
+        job_id=queued_job_id,
         status="queued",
         message="Ingestion retry queued",
     )

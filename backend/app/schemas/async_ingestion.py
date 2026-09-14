@@ -10,9 +10,11 @@ class QueuedIngestionResponse(BaseModel):
 class IngestionJobStatusResponse(BaseModel):
     job_id: str
     status: str
+    total_records: int
     processed_records: int
     accepted_records: int
     rejected_records: int
+    error_count: int
 
 
 class RetryIngestionResponse(BaseModel):
