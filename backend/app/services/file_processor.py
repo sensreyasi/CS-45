@@ -23,6 +23,7 @@ Validator = Callable[
 
 BatchWriter = Callable[
     [
+        str,
         int,
         list[dict[str, Any]],
         list[dict[str, Any]],
@@ -31,7 +32,7 @@ BatchWriter = Callable[
 ]
 
 CheckpointCallback = Callable[
-    [int, int],
+    [str, int, int],
     None,
 ]
 
@@ -131,6 +132,7 @@ def _normalise_validation_errors(
 def process_file(
     file_location: str | Path,
     source_format: str,
+    job_id: str,
     validation_config: dict[str, Any] | None = None,
     validator: Validator | None = None,
     batch_writer: BatchWriter | None = None,
@@ -145,6 +147,10 @@ def process_file(
 
     Only one batch is held for processing at a time.
     """
+    if not job_id or not job_id.strip():
+        raise ValueError(
+            "job_id must not be empty"
+        )
 
     processed_count = 0
     accepted_count = 0
@@ -207,6 +213,7 @@ def process_file(
 
         if batch_writer is not None:
             batch_writer(
+                job_id,
                 batch_number,
                 accepted_batch,
                 rejected_batch,
@@ -216,6 +223,7 @@ def process_file(
 
         if checkpoint_callback is not None:
             checkpoint_callback(
+                job_id,
                 batch_number,
                 processed_count,
             )
