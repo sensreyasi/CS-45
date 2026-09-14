@@ -8,6 +8,7 @@ from app.main import app
 from app.models.database_models import (
     AcceptedRecord,
     Dataset,
+    DatasetVersion,
     FileAsset,
     IngestionJob,
     RejectedRecord,
@@ -366,8 +367,8 @@ def test_changed_file_content_creates_new_dataset_version():
     )
 
     assert first_response.status_code == 200
-    first_job_id = first_response.json()["job_id"]
 
+    first_job_id = first_response.json()["job_id"]
     second_job_id = None
 
     try:
@@ -387,7 +388,8 @@ def test_changed_file_content_creates_new_dataset_version():
         second_data = second_response.json()
         second_job_id = second_data["job_id"]
 
-        # Different content must create a new ingestion.
+        # Different content creates another ingestion
+        # for the same logical dataset.
         assert second_job_id != first_job_id
         assert second_data["status"] == "completed"
         assert second_data["total_records"] == 1
@@ -401,25 +403,73 @@ def test_changed_file_content_creates_new_dataset_version():
                 )
             ).all()
 
-            # Two versions currently correspond to
-            # two dataset/file records with the same
-            # logical dataset name.
-            assert len(datasets) == 2
+            # There must be one logical dataset.
+            assert len(datasets) == 1
 
-            dataset_ids = [
-                dataset.id
-                for dataset in datasets
-            ]
+            dataset = datasets[0]
+
+            # The changed content must create version 2
+            # under the same dataset.
+            versions = database_session.scalars(
+                select(DatasetVersion)
+                .where(
+                    DatasetVersion.dataset_id
+                    == dataset.id
+                )
+                .order_by(
+                    DatasetVersion.version_number.asc()
+                )
+            ).all()
+
+            assert [
+                version.version_number
+                for version in versions
+            ] == [1, 2]
+
+            assert {
+                version.checksum_sha256
+                for version in versions
+            } == {
+                sha256(first_content).hexdigest(),
+                sha256(second_content).hexdigest(),
+            }
 
             file_assets = database_session.scalars(
                 select(FileAsset).where(
-                    FileAsset.dataset_id.in_(
-                        dataset_ids
-                    )
+                    FileAsset.dataset_id
+                    == dataset.id
                 )
             ).all()
 
             assert len(file_assets) == 2
+
+            # Each file must be connected to its
+            # corresponding persisted dataset version.
+            assert {
+                file_asset.dataset_version_id
+                for file_asset in file_assets
+            } == {
+                version.id
+                for version in versions
+            }
+
+            assert all(
+                file_asset.dataset_version_id
+                is not None
+                for file_asset in file_assets
+            )
+
+            # Provenance must describe the actual
+            # uploaded format and parser.
+            assert all(
+                file_asset.source_format == "json"
+                for file_asset in file_assets
+            )
+
+            assert all(
+                file_asset.parser_version == "json-v1"
+                for file_asset in file_assets
+            )
 
             checksums = {
                 file_asset.checksum_sha256
@@ -443,6 +493,7 @@ def test_changed_file_content_creates_new_dataset_version():
             ).all()
 
             assert len(jobs) == 2
+
             assert all(
                 job.status == "completed"
                 for job in jobs

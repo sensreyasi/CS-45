@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.models.database_models import (
     Dataset,
+    DatasetVersion,
     FileAsset,
     IngestionJob,
 )
@@ -24,16 +25,13 @@ from app.services.database_service import (
     save_rejected_records,
     start_job,
 )
-from app.services.dataset_version_service import (
-    decide_dataset_version,
-    normalise_dataset_key,
-)
 from app.services.json_ndjson_parser import (
     process_json,
     process_ndjson,
 )
-from app.services.postgres_dataset_version_repository import (
-    PostgresDatasetVersionRepository,
+from app.services.provenance_service import (
+    attach_file_provenance,
+    create_dataset_version,
 )
 from app.services.record_validator import (
     validate_record,
@@ -45,37 +43,51 @@ from app.services.secure_intake_service import (
 )
 
 
-def _find_completed_duplicate_job(
+def _normalise_dataset_name(
+    dataset_name: str,
+) -> str:
+    """Normalise a logical dataset name for comparison."""
+
+    return " ".join(
+        dataset_name.strip().lower().split()
+    )
+
+
+def _find_existing_dataset(
     database_session: Session,
     dataset_name: str,
-    checksum_sha256: str,
-) -> IngestionJob | None:
-    """
-    Find the existing completed ingestion job for
-    the same logical dataset and SHA-256 checksum.
-    """
+) -> Dataset | None:
+    """Find an existing logical dataset by normalised name."""
 
-    normalised_name = normalise_dataset_key(
+    normalised_name = _normalise_dataset_name(
         dataset_name
     )
 
-    dataset_rows = database_session.execute(
-        select(
-            Dataset.id,
-            Dataset.name,
+    datasets = database_session.scalars(
+        select(Dataset).order_by(
+            Dataset.id.asc()
         )
     ).all()
 
-    matching_dataset_ids = [
-        dataset_id
-        for dataset_id, stored_name in dataset_rows
-        if normalise_dataset_key(
-            stored_name
-        ) == normalised_name
-    ]
+    for dataset in datasets:
+        if (
+            _normalise_dataset_name(dataset.name)
+            == normalised_name
+        ):
+            return dataset
 
-    if not matching_dataset_ids:
-        return None
+    return None
+
+
+def _find_completed_duplicate_job(
+    database_session: Session,
+    dataset_id: int,
+    checksum_sha256: str,
+) -> IngestionJob | None:
+    """
+    Find a completed ingestion job for the same
+    logical dataset and checksum.
+    """
 
     return database_session.scalars(
         select(IngestionJob)
@@ -84,18 +96,100 @@ def _find_completed_duplicate_job(
             IngestionJob.file_id == FileAsset.id,
         )
         .where(
-            FileAsset.dataset_id.in_(
-                matching_dataset_ids
-            ),
+            FileAsset.dataset_id == dataset_id,
             FileAsset.checksum_sha256
             == checksum_sha256,
-            IngestionJob.status == "completed",
+            IngestionJob.status.in_(
+                (
+                    "completed",
+                    "completed_with_errors",
+                )
+            ),
         )
         .order_by(
             FileAsset.uploaded_at.asc(),
             FileAsset.id.asc(),
         )
     ).first()
+
+
+def _find_dataset_version(
+    database_session: Session,
+    dataset_id: int,
+    checksum_sha256: str,
+) -> DatasetVersion | None:
+    """Find a persisted version with the same checksum."""
+
+    return database_session.scalar(
+        select(DatasetVersion).where(
+            DatasetVersion.dataset_id == dataset_id,
+            DatasetVersion.checksum_sha256
+            == checksum_sha256,
+        )
+    )
+
+
+def _cleanup_created_metadata(
+    database_session: Session,
+    dataset_id: int | None,
+    dataset_created: bool,
+    dataset_version_id: int | None,
+    dataset_version_created: bool,
+    file_asset_id: int | None,
+) -> bool:
+    """
+    Remove metadata created by an unsuccessful setup.
+
+    Existing datasets and existing versions are preserved.
+    """
+
+    try:
+        database_session.rollback()
+
+        if dataset_created and dataset_id is not None:
+            stored_dataset = database_session.get(
+                Dataset,
+                dataset_id,
+            )
+
+            if stored_dataset is not None:
+                database_session.delete(
+                    stored_dataset
+                )
+
+        else:
+            if file_asset_id is not None:
+                stored_file = database_session.get(
+                    FileAsset,
+                    file_asset_id,
+                )
+
+                if stored_file is not None:
+                    database_session.delete(
+                        stored_file
+                    )
+                    database_session.flush()
+
+            if (
+                dataset_version_created
+                and dataset_version_id is not None
+            ):
+                stored_version = database_session.get(
+                    DatasetVersion,
+                    dataset_version_id,
+                )
+
+                if stored_version is not None:
+                    database_session.delete(
+                        stored_version
+                    )
+
+        database_session.commit()
+        return True
+
+    except Exception:
+        database_session.rollback()
+        return False
 
 
 async def process_upload(
@@ -175,46 +269,33 @@ async def process_upload(
             or checksum_sha256
         ).lower()
 
-    version_repository = (
-        PostgresDatasetVersionRepository(
-            database_session
-        )
+    dataset = _find_existing_dataset(
+        database_session=database_session,
+        dataset_name=dataset_name,
     )
 
-    version_decision = decide_dataset_version(
-        version_repository,
-        dataset_name,
-        checksum_sha256,
-    )
-
-    if version_decision.duplicate:
+    if dataset is not None:
         existing_job = _find_completed_duplicate_job(
             database_session=database_session,
-            dataset_name=dataset_name,
+            dataset_id=dataset.id,
             checksum_sha256=checksum_sha256,
         )
 
-        if existing_job is None:
-            raise RuntimeError(
-                "Duplicate dataset version was detected "
-                "but its completed ingestion job "
-                "could not be found."
+        if existing_job is not None:
+            return IngestionResponse(
+                job_id=str(existing_job.job_id),
+                filename=filename,
+                status=existing_job.status,
+                total_records=(
+                    existing_job.total_records or 0
+                ),
+                accepted_records=(
+                    existing_job.accepted_records or 0
+                ),
+                rejected_records=(
+                    existing_job.rejected_records or 0
+                ),
             )
-
-        return IngestionResponse(
-            job_id=str(existing_job.job_id),
-            filename=filename,
-            status="completed",
-            total_records=(
-                existing_job.total_records or 0
-            ),
-            accepted_records=(
-                existing_job.accepted_records or 0
-            ),
-            rejected_records=(
-                existing_job.rejected_records or 0
-            ),
-        )
 
     stored_filename = f"{job_id}_{filename}"
 
@@ -244,16 +325,46 @@ async def process_upload(
             or stored_filename
         )
 
-    dataset = None
+    dataset_created = False
+    dataset_id = (
+        dataset.id
+        if dataset is not None
+        else None
+    )
+
+    dataset_version_id = None
+    dataset_version_created = False
+    file_asset_id = None
 
     try:
-        dataset = create_dataset(
+        if dataset is None:
+            dataset = create_dataset(
+                database_session=database_session,
+                name=dataset_name,
+                description=(
+                    "Automatically created from an uploaded "
+                    f"{source_format.upper()} file"
+                ),
+            )
+
+            dataset_created = True
+            dataset_id = dataset.id
+
+        existing_version = _find_dataset_version(
             database_session=database_session,
-            name=dataset_name,
-            description=(
-                "Automatically created from an uploaded "
-                f"{source_format.upper()} file"
-            ),
+            dataset_id=dataset.id,
+            checksum_sha256=checksum_sha256,
+        )
+
+        dataset_version = create_dataset_version(
+            database_session=database_session,
+            dataset_id=dataset.id,
+            checksum_sha256=checksum_sha256,
+        )
+
+        dataset_version_id = dataset_version.id
+        dataset_version_created = (
+            existing_version is None
         )
 
         file_asset = create_file_asset(
@@ -265,6 +376,17 @@ async def process_upload(
             checksum_sha256=checksum_sha256,
         )
 
+        file_asset_id = file_asset.id
+
+        file_asset = attach_file_provenance(
+            database_session=database_session,
+            file_id=file_asset.id,
+            dataset_version_id=dataset_version.id,
+            source_format=source_format,
+            parser_version=f"{source_format}-v1",
+            storage_reference=stored_filename,
+        )
+
         create_ingestion_job(
             database_session=database_session,
             job_id=job_id,
@@ -273,27 +395,16 @@ async def process_upload(
         )
 
     except Exception:
-        metadata_cleaned = dataset is None
-
-        if dataset is not None:
-            try:
-                database_session.rollback()
-
-                stored_dataset = database_session.get(
-                    Dataset,
-                    dataset.id,
-                )
-
-                if stored_dataset is not None:
-                    database_session.delete(
-                        stored_dataset
-                    )
-                    database_session.commit()
-
-                metadata_cleaned = True
-
-            except Exception:
-                database_session.rollback()
+        metadata_cleaned = _cleanup_created_metadata(
+            database_session=database_session,
+            dataset_id=dataset_id,
+            dataset_created=dataset_created,
+            dataset_version_id=dataset_version_id,
+            dataset_version_created=(
+                dataset_version_created
+            ),
+            file_asset_id=file_asset_id,
+        )
 
         if (
             metadata_cleaned

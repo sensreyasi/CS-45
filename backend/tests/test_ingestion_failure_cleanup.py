@@ -8,6 +8,7 @@ from app.main import app
 from app.models.database_models import (
     AcceptedRecord,
     Dataset,
+    DatasetVersion,
     FileAsset,
     IngestionJob,
     RejectedRecord,
@@ -253,22 +254,39 @@ def test_same_file_can_retry_after_fatal_failure(
                 )
             ).all()
 
-            assert len(datasets) == 2
+            # A retry remains under the same logical dataset.
+            assert len(datasets) == 1
 
-            dataset_ids = [
-                dataset.id
-                for dataset in datasets
-            ]
+            dataset = datasets[0]
+
+            versions = database_session.scalars(
+                select(DatasetVersion)
+                .where(
+                    DatasetVersion.dataset_id == dataset.id
+                )
+                .order_by(
+                    DatasetVersion.version_number.asc()
+                )
+            ).all()
+
+            # Both attempts have identical content, so they
+            # refer to the same persisted dataset version.
+            assert len(versions) == 1
+            assert versions[0].version_number == 1
 
             file_assets = database_session.scalars(
                 select(FileAsset).where(
-                    FileAsset.dataset_id.in_(
-                        dataset_ids
-                    )
+                    FileAsset.dataset_id == dataset.id
                 )
             ).all()
 
             assert len(file_assets) == 2
+
+            assert all(
+                file_asset.dataset_version_id
+                == versions[0].id
+                for file_asset in file_assets
+            )
 
             jobs = database_session.scalars(
                 select(IngestionJob).where(
