@@ -37,7 +37,7 @@ def test_create_and_queue_ingestion_queues_only_job_id():
         database_session=database_session,
         job_id=job_id,
         file_id=20,
-        status="received",
+        status="queued",
     )
 
     queue_task.assert_called_once_with(job_id)

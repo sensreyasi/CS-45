@@ -45,7 +45,7 @@ def create_and_queue_ingestion(
         database_session=database_session,
         job_id=job_id,
         file_id=file_asset.id,
-        status="received",
+        status="queued",
     )
 
     try:

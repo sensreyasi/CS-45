@@ -61,7 +61,7 @@ def test_upload_persists_queued_ingestion():
             )
 
             assert job is not None
-            assert job.status == "received"
+            assert job.status == "queued"
 
             file_asset = database_session.get(
                 FileAsset,
