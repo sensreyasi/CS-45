@@ -251,3 +251,79 @@ def test_multiple_errors_are_one_rejected_record():
     assert result["accepted_count"] == 0
     assert result["rejected_count"] == 1
     assert result["error_count"] == 3
+
+
+def test_equivalent_data_has_same_outcome_across_formats():
+    fixtures = [
+        ("equivalent.csv", "csv"),
+        ("equivalent.json", "json"),
+        ("equivalent.ndjson", "ndjson"),
+    ]
+
+    outcomes = {}
+
+    for fixture_name, source_format in fixtures:
+        rejected_records = []
+
+        def batch_writer(
+            batch_number,
+            accepted,
+            rejected,
+        ):
+            del batch_number
+            del accepted
+
+            rejected_records.extend(
+                rejected
+            )
+
+        result = process_file(
+            file_location=(
+                FIXTURE_DIR
+                / fixture_name
+            ),
+            source_format=source_format,
+            validator=build_validator(
+                default_scientific_validation_config()
+            ),
+            batch_writer=batch_writer,
+            batch_size=2,
+        )
+
+        outcomes[source_format] = {
+            "processed": result[
+                "processed_count"
+            ],
+            "accepted": result[
+                "accepted_count"
+            ],
+            "rejected": result[
+                "rejected_count"
+            ],
+            "error_count": result[
+                "error_count"
+            ],
+            "reason_codes": sorted(
+                collect_reason_codes(
+                    rejected_records
+                )
+            ),
+        }
+
+    assert (
+        outcomes["csv"]
+        == outcomes["json"]
+        == outcomes["ndjson"]
+    )
+
+    assert outcomes["csv"] == {
+        "processed": 2,
+        "accepted": 1,
+        "rejected": 1,
+        "error_count": 3,
+        "reason_codes": [
+            "MAXIMUM_VALUE",
+            "MINIMUM_VALUE",
+            "NULL_NOT_ALLOWED",
+        ],
+    }
