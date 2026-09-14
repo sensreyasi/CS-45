@@ -8,6 +8,22 @@ from app.services.s3_storage_service import (
 )
 from app.services.storage_service import StorageError
 
+class TrackingBody(io.BytesIO):
+    """Track bounded reads and resource cleanup."""
+
+    def __init__(self, content: bytes):
+        super().__init__(content)
+        self.read_sizes: list[int] = []
+        self.was_closed = False
+
+    def read(self, size: int = -1) -> bytes:
+        self.read_sizes.append(size)
+        return super().read(size)
+
+    def close(self) -> None:
+        self.was_closed = True
+        super().close()
+
 
 class FakeS3Client:
     def __init__(
@@ -230,3 +246,83 @@ def test_delete_object_removes_stored_key():
             "Key": "raw/delete-test.json",
         }
     ]
+
+def test_download_to_stream_reads_s3_object():
+    client = FakeS3Client()
+    service = make_service(client)
+
+    content = b"bounded-s3-download"
+    response_body = TrackingBody(content)
+    requests = []
+
+    def get_object(**kwargs):
+        requests.append(kwargs)
+
+        return {
+            "Body": response_body,
+        }
+
+    client.get_object = get_object
+
+    output = io.BytesIO()
+
+    service.download_to_stream(
+        "raw/download.json",
+        output,
+        chunk_size=4,
+    )
+
+    assert requests == [
+        {
+            "Bucket": "cs45-raw",
+            "Key": "raw/download.json",
+        }
+    ]
+
+    assert output.getvalue() == content
+    assert output.tell() == 0
+
+    assert response_body.read_sizes
+    assert -1 not in response_body.read_sizes
+    assert all(
+        read_size == 4
+        for read_size in response_body.read_sizes
+    )
+
+    assert response_body.was_closed is True
+
+
+def test_s3_download_rejects_unsafe_key():
+    client = FakeS3Client()
+    service = make_service(client)
+
+    with pytest.raises(
+        StorageError,
+        match="Unsafe storage key",
+    ):
+        service.download_to_stream(
+            "../secret.json",
+            io.BytesIO(),
+        )
+
+
+def test_s3_download_failure_is_wrapped():
+    client = FakeS3Client()
+    service = make_service(client)
+
+    def get_object(**kwargs):
+        del kwargs
+        raise RuntimeError(
+            "forced download failure"
+        )
+
+    client.get_object = get_object
+
+    with pytest.raises(
+        StorageError,
+        match="Object storage download failed",
+    ):
+        service.download_to_stream(
+            "raw/missing.json",
+            io.BytesIO(),
+        )

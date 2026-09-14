@@ -24,6 +24,18 @@ class StorageBackend(Protocol):
     ) -> str:
         ...
 
+    def download_to_stream(
+        self,
+        storage_key: str,
+        output_stream: BinaryIO,
+        chunk_size: int = 1024 * 1024,
+    ) -> None:
+        """
+        Download an object into a caller-owned stream
+        without loading the complete object into memory.
+        """
+        ...
+
     def delete_object(
         self,
         storage_key: str,

@@ -208,6 +208,63 @@ class S3StorageService:
                 "Unsafe storage key."
             )
 
+    def download_to_stream(
+        self,
+        storage_key: str,
+        output_stream: BinaryIO,
+        chunk_size: int = 1024 * 1024,
+    ) -> None:
+        """
+        Download an object from MinIO/S3 into a
+        caller-owned stream using bounded chunks.
+        """
+
+        self._validate_storage_key(
+            storage_key
+        )
+
+        if chunk_size < 1:
+            raise StorageError(
+                "Download chunk size must be positive."
+            )
+
+        response_body = None
+
+        try:
+            response = self.client.get_object(
+                Bucket=self.bucket_name,
+                Key=storage_key,
+            )
+
+            response_body = response["Body"]
+
+            while True:
+                chunk = response_body.read(
+                    chunk_size
+                )
+
+                if not chunk:
+                    break
+
+                output_stream.write(chunk)
+
+            output_stream.seek(0)
+
+        except Exception as exc:
+            raise StorageError(
+                "Object storage download failed."
+            ) from exc
+
+        finally:
+            if response_body is not None:
+                close = getattr(
+                    response_body,
+                    "close",
+                    None,
+                )
+
+                if callable(close):
+                    close()
 
     def delete_object(
         self,

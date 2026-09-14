@@ -154,6 +154,61 @@ class LocalStorageService:
                 "Stored object cleanup failed."
             ) from exc
 
+    def download_to_stream(
+        self,
+        storage_key: str,
+        output_stream: BinaryIO,
+        chunk_size: int = 1024 * 1024,
+    ) -> None:
+        """
+        Copy a stored object into a caller-owned stream
+        using bounded chunks.
+        """
+
+        if chunk_size < 1:
+            raise StorageError(
+                "Download chunk size must be positive."
+            )
+
+        source = (
+            self.base_directory / storage_key
+        ).resolve()
+
+        try:
+            source.relative_to(
+                self.base_directory
+            )
+        except ValueError as exc:
+            raise StorageError(
+                "Unsafe storage key."
+            ) from exc
+
+        if not source.is_file():
+            raise StorageError(
+                "Stored object does not exist."
+            )
+
+        try:
+            with source.open("rb") as input_stream:
+                while True:
+                    chunk = input_stream.read(
+                        chunk_size
+                    )
+
+                    if not chunk:
+                        break
+
+                    output_stream.write(chunk)
+
+            output_stream.seek(0)
+
+        except StorageError:
+            raise
+
+        except Exception as exc:
+            raise StorageError(
+                "Stored object download failed."
+            ) from exc
 
     def store_stream(
         self,

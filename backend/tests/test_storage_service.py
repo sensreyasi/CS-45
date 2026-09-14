@@ -14,6 +14,19 @@ from app.services.storage_service import (
     generate_storage_key,
 )
 
+class TrackingOutput(io.BytesIO):
+    """Record the size of every downloaded chunk."""
+
+    def __init__(self):
+        super().__init__()
+        self.write_sizes: list[int] = []
+
+    def write(self, content: bytes) -> int:
+        self.write_sizes.append(
+            len(content)
+        )
+        return super().write(content)
+
 
 def test_detect_csv_format():
     assert detect_source_format("dataset.csv") == "csv"
@@ -168,4 +181,86 @@ def test_reject_path_traversal_storage_key(tmp_path):
         service.store_stream(
             stream,
             "../../../unsafe.json",
+        )
+
+def test_download_to_stream_uses_bounded_chunks(
+    tmp_path,
+):
+    service = LocalStorageService(
+        tmp_path
+    )
+
+    content = b"bounded-local-download"
+
+    service.store_stream(
+        io.BytesIO(content),
+        "raw/download.json",
+    )
+
+    output = TrackingOutput()
+
+    service.download_to_stream(
+        "raw/download.json",
+        output,
+        chunk_size=4,
+    )
+
+    assert output.getvalue() == content
+    assert output.write_sizes
+    assert all(
+        write_size <= 4
+        for write_size in output.write_sizes
+    )
+    assert output.tell() == 0
+
+
+def test_download_rejects_path_traversal(
+    tmp_path,
+):
+    service = LocalStorageService(
+        tmp_path
+    )
+
+    with pytest.raises(
+        StorageError,
+        match="Unsafe storage key",
+    ):
+        service.download_to_stream(
+            "../../../unsafe.json",
+            io.BytesIO(),
+        )
+
+
+def test_download_rejects_missing_object(
+    tmp_path,
+):
+    service = LocalStorageService(
+        tmp_path
+    )
+
+    with pytest.raises(
+        StorageError,
+        match="does not exist",
+    ):
+        service.download_to_stream(
+            "raw/missing.json",
+            io.BytesIO(),
+        )
+
+
+def test_download_rejects_invalid_chunk_size(
+    tmp_path,
+):
+    service = LocalStorageService(
+        tmp_path
+    )
+
+    with pytest.raises(
+        StorageError,
+        match="chunk size must be positive",
+    ):
+        service.download_to_stream(
+            "raw/file.json",
+            io.BytesIO(),
+            chunk_size=0,
         )
