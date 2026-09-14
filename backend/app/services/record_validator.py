@@ -511,3 +511,24 @@ def default_validation_config() -> ValidationConfig:
     return (
         default_scientific_validation_config()
     )
+
+
+def build_validator(config: ValidationConfig):
+    """
+    Build a validator compatible with the format-neutral file processor.
+
+    The processor passes one payload dictionary at a time.
+    This adapter applies configured rules and returns structured errors.
+    """
+
+    def _validator(
+        payload: dict[str, Any],
+    ) -> list[dict[str, Any]]:
+        result = validate_record_with_config(
+            payload,
+            config,
+        )
+
+        return result["errors"]
+
+    return _validator
