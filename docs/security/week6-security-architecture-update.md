@@ -2,7 +2,9 @@
 
 ## 1. Purpose
 
-...your purpose text...
+This document extends the Week 4 security assessment for the Week 6 asynchronous ingestion architecture.
+
+The Week 4 assessment remains the original security baseline. This update records the additional services, trust boundaries, threats, and controls introduced by Redis, Celery, MinIO, asynchronous processing, JSON/NDJSON ingestion, checkpointing, and local rejection-result display.
 
 ## 2. Updated Local Architecture
 
@@ -34,33 +36,240 @@ PostgreSQL Redis    MinIO
          \         /
           v       v
           PostgreSQL
+```
 
+### Main Components
 
-
-
-Main components
-FastAPI provides upload and API endpoints.
-PostgreSQL stores ingestion metadata, records, provenance, versions, and checkpoints.
-Redis acts as the Celery broker and result backend.
-Celery executes ingestion work asynchronously.
-MinIO provides local S3-compatible object storage.
-The browser UI is local-only during the current sprint.
-CSV remains supported and JSON/NDJSON are being added as additional ingestion formats.
+- FastAPI provides upload and API endpoints.
+- PostgreSQL stores ingestion metadata, records, provenance, versions, and checkpoints.
+- Redis acts as the Celery broker and result backend.
+- Celery executes ingestion work asynchronously.
+- MinIO provides local S3-compatible object storage.
+- The browser UI is local-only during the current sprint.
+- CSV remains supported and JSON/NDJSON are being added as additional ingestion formats.
 
 ## 3. Updated Trust Boundaries
-TB-04: FastAPI → Redis Queue
 
-...
+### TB-04: FastAPI → Redis Queue
 
+FastAPI submits asynchronous job messages to Redis.
 
-So yes, **Main components belongs under Section 2: Updated Local Architecture**.
+**Main risks:**
+- Queue manipulation
+- Unauthorised task submission
+- Malformed task messages
+- Denial of service through excessive queued jobs
 
-After that, continue the rest of the sections in the same file:
+**Main controls:**
+- Redis is not exposed through a host port.
+- Redis communication remains inside the Docker Compose network.
+- Only application services should submit Celery tasks.
+- Task payloads should contain identifiers rather than sensitive raw data where possible.
 
-```text
-## 3. Updated Trust Boundaries
+### TB-05: Redis → Celery Worker
+
+Celery workers consume queued tasks from Redis.
+
+**Main risks:**
+- Duplicate task execution
+- Malicious or manipulated jobs reaching the worker
+- Worker resource exhaustion
+- Worker acting with excessive privileges
+
+**Main controls:**
+- Idempotent processing should be used where possible.
+- Job status and checkpoint state should prevent unsafe duplicate processing.
+- Worker access should be limited to required services.
+- Resource limits should be defined for large-file processing.
+
+### TB-06: Application / Worker → MinIO
+
+Uploaded files and generated outputs may be stored in MinIO.
+
+**Main risks:**
+- Storage credential exposure
+- Unauthorised object access
+- Object overwrite or tampering
+- Sensitive results exposed through incorrect bucket permissions
+
+**Main controls:**
+- MinIO is bound only to localhost for the current local MVP.
+- Credentials are stored in `.env`.
+- `.env.example` contains placeholders only.
+- Application-level storage credentials should use least privilege before shared deployment.
+- Object names should not directly trust user-supplied paths.
+
+### TB-07: Worker → PostgreSQL Checkpoint and Provenance Data
+
+Background workers update job state, provenance, accepted/rejected records, and checkpoints.
+
+**Main risks:**
+- Duplicate writes
+- Inconsistent checkpoint state
+- Corrupted provenance
+- Over-privileged database access
+
+**Main controls:**
+- Transaction-safe database operations
+- Job identifiers and version metadata
+- Checkpoint validation
+- Database least privilege before production deployment
+
+### TB-08: Untrusted JSON / NDJSON → Processing Pipeline
+
+JSON and NDJSON records are considered untrusted input.
+
+**Main risks:**
+- Deeply nested objects
+- Oversized individual records
+- Malformed JSON
+- Excessive memory or CPU usage
+- Unexpected field structures
+
+**Main controls:**
+- Streaming or bounded-memory parsing
+- Record-size limits
+- Controlled parser failures
+- Format-specific validation
+- Schema and field validation before accepted storage
+
+### TB-09: Rejection Results → Local UI
+
+Rejected-record reasons are displayed in the local UI.
+
+**Main risks:**
+- Sensitive internal information shown to the user
+- Script-like values rendered unsafely
+- Raw exception messages exposed
+- Untrusted record values displayed without escaping
+
+**Main controls:**
+- Use controlled rejection messages.
+- Do not return stack traces or credentials.
+- Escape or safely render user-controlled values.
+- Avoid rendering raw HTML from uploaded data.
+
 ## 4. Week 6 Threat Register Additions
+
+| ID | Asset / Component | Threat | Likelihood | Impact | Risk | Proposed Control | Status |
+|---|---|---|---|---|---|---|---|
+| TR-016 | Redis | Queue manipulation or unauthorised task submission | Medium | High | High | Internal-only Docker network and restricted service access | Partially implemented |
+| TR-017 | Celery Worker | Duplicate task execution causes duplicate writes | Medium | High | High | Idempotency, job-state checks, checkpoints | In progress |
+| TR-018 | Celery Worker | Worker has excessive service privileges | Medium | High | High | Least-privilege service credentials | Open |
+| TR-019 | MinIO | Storage credentials exposed | Medium | High | High | `.env`, ignored secrets, placeholder-only `.env.example` | Implemented for local MVP |
+| TR-020 | MinIO | Unauthorised object access or overwrite | Medium | High | High | Restricted access and least-privilege storage account | In progress |
+| TR-021 | JSON / NDJSON | Malicious or malformed structured input | High | High | High | Streaming parser, validation, controlled errors | In progress |
+| TR-022 | JSON / NDJSON | Deep nesting or oversized record causes resource exhaustion | Medium | High | High | Record-size and resource limits | Open |
+| TR-023 | Rejection UI | Sensitive rejection information exposed | Medium | High | High | Safe error messages and output filtering | In progress |
+| TR-024 | Rejection UI | Script-like uploaded values rendered unsafely | Medium | High | High | Output escaping and safe rendering | In progress |
+| TR-025 | Background processing | Sensitive data written to logs | Medium | Medium | Medium | Log filtering and no credential/raw-sensitive logging | Open |
+| TR-026 | PostgreSQL checkpoints | Corrupted or inconsistent checkpoint state | Medium | High | High | Transactions and checkpoint validation | In progress |
+| TR-027 | Async processing | Queue flooding causes denial of service | Medium | High | High | Rate limiting, queue controls, worker resource limits | Backlog |
+
 ## 5. Week 6 Security Requirements
+
+### SEC-015 — Protect Queue Infrastructure
+
+Redis must not be unnecessarily exposed outside the local application network.
+
+**Acceptance criteria:**
+- Redis has no host port mapping.
+- Only required application services connect to Redis.
+- Queue configuration does not contain real secrets in source code.
+
+### SEC-016 — Safe Background Task Execution
+
+Background ingestion tasks should tolerate retries and duplicate delivery safely.
+
+**Acceptance criteria:**
+- Duplicate task execution does not create duplicate accepted results.
+- Existing job status is checked before unsafe repeated processing.
+- Retry behaviour is controlled.
+
+### SEC-017 — Protect Object Storage Credentials
+
+MinIO credentials must not be committed to source control.
+
+**Acceptance criteria:**
+- Real credentials remain in `.env`.
+- `.env` remains ignored by Git.
+- `.env.example` contains placeholders only.
+
+### SEC-018 — Validate JSON and NDJSON Safely
+
+JSON and NDJSON must be treated as untrusted input.
+
+**Acceptance criteria:**
+- Malformed documents fail with controlled errors.
+- Oversized records are rejected or bounded.
+- Deeply nested input cannot consume unbounded resources.
+- Invalid records do not enter accepted results.
+
+### SEC-019 — Safe Rejection Reason Display
+
+Rejection reasons shown in the UI must not expose sensitive internal details.
+
+**Acceptance criteria:**
+- No stack traces or credentials are shown.
+- Rejection messages are controlled and human-readable.
+- Uploaded values are safely escaped before browser rendering.
+
+### SEC-020 — Worker Least Privilege
+
+The Celery worker should only access services required for ingestion.
+
+**Acceptance criteria:**
+- Worker credentials are scoped to required resources.
+- Worker does not receive unnecessary administrative access.
+- Production deployment must use restricted database and storage credentials.
+
+### SEC-021 — Security Checks in CI
+
+Security and quality checks should run automatically on repository changes.
+
+**Acceptance criteria:**
+- Pytest runs in GitHub Actions.
+- Bandit security scanning runs in CI.
+- Dependency vulnerability scanning runs in CI.
+- Secret scanning runs in CI.
+- Code-quality findings are reported.
+
 ## 6. Week 6 Implementation Evidence
+
+Current verified evidence includes:
+
+- FastAPI, PostgreSQL, Redis, Celery, and MinIO run together through Docker Compose.
+- Health checks are configured for all five services.
+- Redis is not exposed through a host port.
+- MinIO is bound to localhost in the local environment.
+- Celery successfully consumes a test task from Redis and returns `pong`.
+- The backend container can reach MinIO over the Docker network.
+- Existing CSV ingestion regression remains successful.
+- Pytest passes 63 tests locally.
+- Bandit reports no medium or high severity findings.
+- `pip-audit` reports no known dependency vulnerabilities.
+- GitHub Actions CI completes successfully after provisioning its PostgreSQL test service.
+- Ruff reports remaining project-wide code-quality findings separately.
+
 ## 7. Remaining Security Work
+
+The following items remain open or in progress:
+
+- Authentication and RBAC implementation
+- PostgreSQL least-privilege role
+- Application-level MinIO least-privilege credentials
+- Duplicate-task/idempotency verification
+- JSON/NDJSON malformed-input and resource-limit testing
+- Safe rejection-message rendering verification
+- Worker resource limits
+- Queue flood protection / rate limiting
+- Sensitive-log review
+- TLS and production deployment controls
+
 ## 8. Current Security Position
+
+The Week 6 architecture is suitable for local development and integration testing.
+
+Redis, Celery, and MinIO are integrated into the local runtime and CI security checks are operational.
+
+However, the system must not yet be described as production-ready because authentication, least-privilege service accounts, production secret management, TLS, rate limiting, and several JSON/NDJSON and asynchronous-processing controls remain incomplete.
