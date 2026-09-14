@@ -483,3 +483,116 @@ def test_batch_writer_receives_job_id():
         TEST_JOB_ID,
         TEST_JOB_ID,
     ]
+
+def test_resume_skips_completed_batches():
+    written_batches = []
+
+    def fake_writer(
+        job_id,
+        batch_number,
+        accepted,
+        rejected,
+    ):
+        written_batches.append(
+            batch_number
+        )
+
+    result = process_file(
+        SAMPLE_DATA_DIRECTORY
+        / "valid_sample.json",
+        source_format="json",
+        job_id=TEST_JOB_ID,
+        validator=lambda payload, config: [],
+        batch_writer=fake_writer,
+        batch_size=2,
+        start_batch=2,
+    )
+
+    assert written_batches == [2]
+
+    assert result["processed_count"] == 1
+    assert result["accepted_count"] == 1
+    assert result["rejected_count"] == 0
+    assert result["completed_batches"] == 2
+
+def test_resume_only_checkpoints_new_batches():
+    checkpoints = []
+
+    def fake_checkpoint(
+        job_id,
+        batch_number,
+        processed_count,
+    ):
+        checkpoints.append(
+            (
+                job_id,
+                batch_number,
+                processed_count,
+            )
+        )
+
+    process_file(
+        SAMPLE_DATA_DIRECTORY
+        / "valid_sample.json",
+        source_format="json",
+        job_id=TEST_JOB_ID,
+        validator=lambda payload, config: [],
+        checkpoint_callback=fake_checkpoint,
+        batch_size=2,
+        start_batch=2,
+    )
+
+    assert checkpoints == [
+        (TEST_JOB_ID, 2, 1),
+    ]
+
+def test_resume_does_not_rewrite_old_batches():
+    written_batches = []
+
+    def fake_writer(
+        job_id,
+        batch_number,
+        accepted,
+        rejected,
+    ):
+        written_batches.append(
+            {
+                "job_id": job_id,
+                "batch_number": batch_number,
+            }
+        )
+
+    process_file(
+        SAMPLE_DATA_DIRECTORY
+        / "valid_sample.json",
+        source_format="json",
+        job_id=TEST_JOB_ID,
+        validator=lambda payload, config: [],
+        batch_writer=fake_writer,
+        batch_size=2,
+        start_batch=2,
+    )
+
+    assert written_batches == [
+        {
+            "job_id": TEST_JOB_ID,
+            "batch_number": 2,
+        }
+    ]
+
+def test_invalid_start_batch_is_rejected():
+    with pytest.raises(
+        ValueError,
+        match=(
+            "start_batch must be greater than "
+            "or equal to 1"
+        ),
+    ):
+        process_file(
+            SAMPLE_DATA_DIRECTORY
+            / "valid_sample.json",
+            source_format="json",
+            job_id=TEST_JOB_ID,
+            validator=lambda payload, config: [],
+            start_batch=0,
+        )

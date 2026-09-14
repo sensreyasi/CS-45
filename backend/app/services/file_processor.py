@@ -138,6 +138,7 @@ def process_file(
     batch_writer: BatchWriter | None = None,
     checkpoint_callback: CheckpointCallback | None = None,
     batch_size: int = 1000,
+    start_batch: int = 1,
 ) -> dict[str, int]:
     """
     Process one file in bounded batches.
@@ -150,6 +151,11 @@ def process_file(
     if not job_id or not job_id.strip():
         raise ValueError(
             "job_id must not be empty"
+        )
+
+    if start_batch < 1:
+        raise ValueError(
+             "start_batch must be greater than or equal to 1"
         )
 
     processed_count = 0
@@ -170,6 +176,9 @@ def process_file(
         ),
         start=1,
     ):
+        if batch_number < start_batch:
+            continue
+
         accepted_batch: list[dict[str, Any]] = []
         rejected_batch: list[dict[str, Any]] = []
 
