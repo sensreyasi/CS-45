@@ -12,6 +12,7 @@ const SUPPORTED_EXTENSIONS = [
 const form = document.querySelector("#upload-form");
 const fileInput = document.querySelector("#csv-file");
 const dropZone = document.querySelector("#drop-zone");
+
 const selectedFilePanel = document.querySelector(
   "#selected-file"
 );
@@ -47,8 +48,12 @@ const resultPanel = document.querySelector(
 const resultStatus = document.querySelector(
   "#result-status"
 );
+
 const metricTotal = document.querySelector(
   "#metric-total"
+);
+const metricProcessed = document.querySelector(
+  "#metric-processed"
 );
 const metricAccepted = document.querySelector(
   "#metric-accepted"
@@ -56,6 +61,10 @@ const metricAccepted = document.querySelector(
 const metricRejected = document.querySelector(
   "#metric-rejected"
 );
+const metricErrors = document.querySelector(
+  "#metric-errors"
+);
+
 const resultFilename = document.querySelector(
   "#result-filename"
 );
@@ -320,6 +329,7 @@ function formatStatus(status) {
     running: "Processing",
     processing: "Processing",
     completed: "Completed",
+    completed_with_errors: "Completed with errors",
     failed: "Failed",
   };
 
@@ -345,8 +355,10 @@ function setStatusMessage(message) {
 
 function resetMetrics() {
   metricTotal.textContent = "0";
+  metricProcessed.textContent = "0";
   metricAccepted.textContent = "0";
   metricRejected.textContent = "0";
+  metricErrors.textContent = "0";
 }
 
 
@@ -629,6 +641,102 @@ async function loadRejections(
 }
 
 
+function updateMetrics(payload) {
+  metricTotal.textContent = String(
+    payload.total_records ?? 0
+  );
+
+  metricProcessed.textContent = String(
+    payload.processed_records ?? 0
+  );
+
+  metricAccepted.textContent = String(
+    payload.accepted_records ?? 0
+  );
+
+  metricRejected.textContent = String(
+    payload.rejected_records ?? 0
+  );
+
+  metricErrors.textContent = String(
+    payload.error_count ?? 0
+  );
+}
+
+
+function updateStatusMessage(payload) {
+  const normalisedStatus = String(
+    payload.status || ""
+  ).toLowerCase();
+
+  const totalRecords = (
+    payload.total_records ?? 0
+  );
+
+  const processedRecords = (
+    payload.processed_records ?? 0
+  );
+
+  if (
+    normalisedStatus === "completed"
+  ) {
+    setStatusMessage(
+      "Ingestion completed successfully."
+    );
+
+    return;
+  }
+
+  if (
+    normalisedStatus
+    === "completed_with_errors"
+  ) {
+    setStatusMessage(
+      "Ingestion completed with rejected records."
+    );
+
+    return;
+  }
+
+  if (
+    normalisedStatus === "failed"
+  ) {
+    setStatusMessage(
+      "Ingestion failed. Retry is available through the API."
+    );
+
+    return;
+  }
+
+  if (
+    normalisedStatus === "running"
+    || normalisedStatus === "processing"
+  ) {
+    if (totalRecords > 0) {
+      setStatusMessage(
+        (
+          `Processing ${processedRecords} `
+          + `of ${totalRecords} records.`
+        )
+      );
+    } else {
+      setStatusMessage(
+        (
+          `${processedRecords} records `
+          + "processed so far."
+        )
+      );
+    }
+
+    return;
+  }
+
+  setStatusMessage(
+    "The ingestion job is waiting for processing."
+  );
+}
+
+
 async function refreshJobStatus() {
   if (!currentJobId) {
     return;
@@ -678,46 +786,8 @@ async function refreshJobStatus() {
       formatStatus(payload.status)
     );
 
-    metricTotal.textContent = String(
-      payload.processed_records ?? 0
-    );
-
-    metricAccepted.textContent = String(
-      payload.accepted_records ?? 0
-    );
-
-    metricRejected.textContent = String(
-      payload.rejected_records ?? 0
-    );
-
-    const normalisedStatus = String(
-      payload.status || ""
-    ).toLowerCase();
-
-    if (
-      normalisedStatus === "completed"
-    ) {
-      setStatusMessage(
-        "Ingestion completed."
-      );
-    } else if (
-      normalisedStatus === "failed"
-    ) {
-      setStatusMessage(
-        "Ingestion failed. Retry is available through the API."
-      );
-    } else if (
-      normalisedStatus === "running"
-      || normalisedStatus === "processing"
-    ) {
-      setStatusMessage(
-        "The worker is processing this ingestion job."
-      );
-    } else {
-      setStatusMessage(
-        "The ingestion job is waiting for processing."
-      );
-    }
+    updateMetrics(payload);
+    updateStatusMessage(payload);
 
     if (
       (payload.rejected_records ?? 0) > 0

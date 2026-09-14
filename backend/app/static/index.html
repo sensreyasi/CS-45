@@ -256,7 +256,7 @@
               </strong>
 
               <small>
-                Status, counts and rejection reasons
+                Status, progress and rejection reasons
               </small>
             </div>
           </li>
@@ -314,10 +314,20 @@
       <div class="metric-grid">
         <article class="metric-card total">
           <span>
-            Processed records
+            Total records
           </span>
 
           <strong id="metric-total">
+            0
+          </strong>
+        </article>
+
+        <article class="metric-card">
+          <span>
+            Processed
+          </span>
+
+          <strong id="metric-processed">
             0
           </strong>
         </article>
@@ -338,6 +348,16 @@
           </span>
 
           <strong id="metric-rejected">
+            0
+          </strong>
+        </article>
+
+        <article class="metric-card rejected">
+          <span>
+            Validation errors
+          </span>
+
+          <strong id="metric-errors">
             0
           </strong>
         </article>

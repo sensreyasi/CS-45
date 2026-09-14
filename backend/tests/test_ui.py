@@ -56,6 +56,11 @@ def test_demo_ui_has_async_status_controls():
     )
 
     assert (
+        'id="metric-processed"'
+        in response.text
+    )
+
+    assert (
         'id="metric-accepted"'
         in response.text
     )
@@ -66,7 +71,28 @@ def test_demo_ui_has_async_status_controls():
     )
 
     assert (
+        'id="metric-errors"'
+        in response.text
+    )
+
+    assert (
         'id="status-message"'
+        in response.text
+    )
+
+
+def test_demo_ui_labels_progress_metrics():
+    response = client.get("/")
+
+    assert response.status_code == 200
+
+    assert "Total records" in response.text
+    assert "Processed" in response.text
+    assert "Accepted" in response.text
+    assert "Rejected" in response.text
+
+    assert (
+        "Validation errors"
         in response.text
     )
 
@@ -109,7 +135,11 @@ def test_demo_ui_supports_csv_json_and_ndjson():
     )
 
     assert html_response.status_code == 200
-    assert javascript_response.status_code == 200
+
+    assert (
+        javascript_response.status_code
+        == 200
+    )
 
     assert (
         'accept=".csv,.json,.ndjson,'
@@ -175,6 +205,62 @@ def test_demo_javascript_uses_async_ingestion_apis():
     )
 
 
+def test_demo_javascript_uses_progress_fields():
+    response = client.get(
+        "/static/app.js"
+    )
+
+    assert response.status_code == 200
+
+    assert (
+        "payload.total_records"
+        in response.text
+    )
+
+    assert (
+        "payload.processed_records"
+        in response.text
+    )
+
+    assert (
+        "payload.accepted_records"
+        in response.text
+    )
+
+    assert (
+        "payload.rejected_records"
+        in response.text
+    )
+
+    assert (
+        "payload.error_count"
+        in response.text
+    )
+
+
+def test_demo_javascript_handles_completed_with_errors():
+    response = client.get(
+        "/static/app.js"
+    )
+
+    assert response.status_code == 200
+
+    assert (
+        "completed_with_errors"
+        in response.text
+    )
+
+    assert (
+        "Completed with errors"
+        in response.text
+    )
+
+    assert (
+        "Ingestion completed with rejected records."
+        in response.text
+    )
+
+
 @pytest.mark.parametrize(
     (
         "asset_path",
@@ -216,3 +302,5 @@ def test_demo_static_asset_is_served(
         expected_content
         in response.text
     )
+
+    
