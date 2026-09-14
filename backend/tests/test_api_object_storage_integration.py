@@ -55,14 +55,16 @@ def test_api_stores_raw_upload_in_object_storage():
 
     filename = f"{unique_name}.json"
 
-    content = b"""{
+    content = b"""[
+        {
         "variant_id": "rs-storage-1",
         "chromosome": "1",
         "position": 12345,
         "p_value": 0.05,
         "active": true,
         "note": null
-    }"""
+        }
+    ]"""
 
     dataset_id = None
 
@@ -142,12 +144,14 @@ def test_database_failure_removes_raw_storage_object(
         f"e2e_orphan_{uuid4().hex}"
     )
 
-    content = b"""{
+    content = b"""[
+        {
         "variant_id": "rs-orphan-1",
         "chromosome": "1",
         "position": 12345,
         "p_value": 0.05
-    }"""
+        }
+    ]"""
 
     def force_database_failure(*args, **kwargs):
         raise RuntimeError(

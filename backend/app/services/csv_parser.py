@@ -3,6 +3,9 @@ from collections.abc import Callable, Iterable
 from io import StringIO
 from pathlib import Path
 from typing import Any, Iterator
+from app.services.record_validator import (
+    validate_required_columns,
+)
 
 
 Record = dict[str, str]
@@ -55,12 +58,14 @@ def parse_csv(
                 "CSV header contains an empty column name"
             )
 
+
         if len(columns) != len(set(columns)):
             raise CSVParseError(
                 "CSV header contains duplicate column names"
             )
 
-        # Use the cleaned column names for every record.
+        validate_required_columns(columns)
+
         reader.fieldnames = columns
 
         records: list[dict[str, Any]] = []
@@ -221,6 +226,8 @@ def iterate_csv_records(
                     "CSV header contains duplicate column names"
                 )
 
+            validate_required_columns(columns)
+
             reader.fieldnames = columns
 
             for record_index, row in enumerate(
@@ -236,23 +243,10 @@ def iterate_csv_records(
                         for value in row.values()
                     )
                 ):
-                    yield {
-                        "record_index": record_index,
-                        "source_line": source_line,
-                        "payload": row,
-                        "parse_errors": [
-                            {
-                                "field_path": None,
-                                "reason_code": "PARSE_ERROR",
-                                "message": (
-                                    "CSV row has an unexpected "
-                                    "number of columns"
-                                ),
-                            }
-                        ],
-                    }
-
-                    continue
+                    raise CSVParseError(
+                        f"CSV row {source_line} has an "
+                        "unexpected number of columns"
+                    )
 
                 record = {
                     key: value.strip()

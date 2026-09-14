@@ -1,5 +1,6 @@
 from hashlib import sha256
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Any
 from uuid import uuid4
 
@@ -14,33 +15,31 @@ from app.models.database_models import (
     IngestionJob,
 )
 from app.schemas.ingestion import IngestionResponse
-from app.services.csv_parser import process_csv
+from app.services.batch_persistence_service import (
+    commit_ingestion_batch,
+)
 from app.services.database_service import (
     complete_job,
     create_dataset,
     create_file_asset,
     create_ingestion_job,
     fail_job,
-    save_accepted_records,
-    save_rejected_records,
     start_job,
 )
-from app.services.json_ndjson_parser import (
-    process_json,
-    process_ndjson,
-)
+from app.services.file_processor import process_file
 from app.services.provenance_service import (
     attach_file_provenance,
     create_dataset_version,
 )
-from app.services.record_validator import (
-    validate_record,
-    validate_required_columns,
-)
+from app.services.record_validator import validate_record
 from app.services.secure_intake_service import (
     StorageBackend,
     store_secure_raw_upload,
 )
+
+
+UPLOAD_CHUNK_SIZE = 1024 * 1024
+DEFAULT_BATCH_SIZE = 1000
 
 
 def _normalise_dataset_name(
@@ -192,6 +191,270 @@ def _cleanup_created_metadata(
         return False
 
 
+async def _stage_upload(
+    file: UploadFile,
+    suffix: str,
+) -> tuple[Path, int, str]:
+    """
+    Copy an upload to a temporary file in bounded chunks.
+
+    Return the temporary path, byte size and SHA-256 checksum.
+    """
+
+    digest = sha256()
+    size_bytes = 0
+
+    temporary_file = NamedTemporaryFile(
+        mode="wb",
+        suffix=suffix,
+        delete=False,
+    )
+
+    temporary_path = Path(
+        temporary_file.name
+    )
+
+    try:
+        await file.seek(0)
+
+        with temporary_file:
+            while True:
+                chunk = await file.read(
+                    UPLOAD_CHUNK_SIZE
+                )
+
+                if not chunk:
+                    break
+
+                digest.update(chunk)
+                size_bytes += len(chunk)
+                temporary_file.write(chunk)
+
+        return (
+            temporary_path,
+            size_bytes,
+            digest.hexdigest(),
+        )
+
+    except Exception:
+        temporary_path.unlink(
+            missing_ok=True
+        )
+        raise
+
+    finally:
+        await file.seek(0)
+
+
+def _normalise_validation_error(
+    error: Any,
+) -> dict[str, Any] | None:
+    """
+    Convert legacy text errors to the structured
+    persistence contract while preserving dictionaries.
+    """
+
+    if isinstance(error, dict):
+        reason_code = str(
+            error.get(
+                "reason_code",
+                error.get("code", ""),
+            )
+        ).strip()
+
+        message = str(
+            error.get("message", "")
+        ).strip()
+
+        if not reason_code or not message:
+            return None
+
+        structured_error: dict[str, Any] = {
+            "field_path": error.get("field_path"),
+            "reason_code": reason_code,
+            "message": message,
+        }
+
+        if "value_preview" in error:
+            structured_error["value_preview"] = (
+                error.get("value_preview")
+            )
+
+        return structured_error
+
+    message = str(error).strip()
+
+    if not message:
+        return None
+
+    return {
+        "field_path": None,
+        "reason_code": "VALIDATION_ERROR",
+        "message": message,
+    }
+
+
+def _validate_payload(
+    payload: dict[str, Any],
+    validation_config: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    """
+    Adapt the current validator to Pallavi's
+    format-neutral validator callback.
+    """
+
+    del validation_config
+
+    validation_view = {
+        key: (
+            ""
+            if value is None
+            else str(value)
+        )
+        for key, value in payload.items()
+    }
+
+    validation_result = validate_record(
+        validation_view
+    )
+
+    structured_errors = []
+
+    for error in validation_result:
+        normalised_error = (
+            _normalise_validation_error(error)
+        )
+
+        if normalised_error is not None:
+            structured_errors.append(
+                normalised_error
+            )
+
+    return structured_errors
+
+
+def _record_data(
+    payload: Any,
+) -> dict[str, Any]:
+    """
+    Return JSON-object record data for persistence.
+
+    Invalid non-object records are represented safely
+    while their reason remains in validation_errors.
+    """
+
+    if isinstance(payload, dict):
+        return dict(payload)
+
+    if payload is None:
+        return {}
+
+    return {
+        "value": payload
+    }
+
+
+def _persist_processor_batch(
+    database_session: Session,
+    job_id: str,
+    batch_number: int,
+    accepted_batch: list[dict[str, Any]],
+    rejected_batch: list[dict[str, Any]],
+) -> None:
+    """
+    Adapt one processor batch to Mayur's atomic
+    persistence contract.
+    """
+
+    all_records = (
+        accepted_batch + rejected_batch
+    )
+
+    if not all_records:
+        return
+
+    last_record_index = max(
+        int(record["record_index"])
+        for record in all_records
+    )
+
+    source_lines = [
+        int(record["source_line"])
+        for record in all_records
+        if record.get("source_line") is not None
+    ]
+
+    last_source_line = (
+        max(source_lines)
+        if source_lines
+        else None
+    )
+
+    accepted_records = [
+        {
+            "record_index": record["record_index"],
+            "source_line": record.get(
+                "source_line"
+            ),
+            "record_data": _record_data(
+                record.get("payload")
+            ),
+        }
+        for record in accepted_batch
+    ]
+
+    rejected_records = []
+
+    for record in rejected_batch:
+        errors = []
+
+        for error in record.get("errors", []):
+            normalised_error = (
+                _normalise_validation_error(error)
+            )
+
+            if normalised_error is not None:
+                errors.append(
+                    normalised_error
+                )
+
+        if not errors:
+            errors = [
+                {
+                    "field_path": None,
+                    "reason_code": "VALIDATION_ERROR",
+                    "message": (
+                        "Record failed validation"
+                    ),
+                }
+            ]
+
+        rejected_records.append(
+            {
+                "record_index": (
+                    record["record_index"]
+                ),
+                "source_line": record.get(
+                    "source_line"
+                ),
+                "record_data": _record_data(
+                    record.get("payload")
+                ),
+                "errors": errors,
+            }
+        )
+
+    commit_ingestion_batch(
+        database_session=database_session,
+        job_id=job_id,
+        batch_number=batch_number,
+        last_record_index=last_record_index,
+        last_source_line=last_source_line,
+        accepted_records=accepted_records,
+        rejected_records=rejected_records,
+    )
+
+
 async def process_upload(
     file: UploadFile,
     database_session: Session,
@@ -200,23 +463,28 @@ async def process_upload(
 ) -> IngestionResponse:
     job_id = str(uuid4())
 
-    raw_filename = file.filename or "uploaded.csv"
+    raw_filename = (
+        file.filename or "uploaded.csv"
+    )
 
     filename = Path(
         raw_filename.replace("\\", "/")
     ).name
 
-    content = await file.read()
-
     source_format = ""
 
     if upload_metadata is not None:
         source_format = str(
-            upload_metadata.get("source_format") or ""
+            upload_metadata.get(
+                "source_format"
+            )
+            or ""
         ).lower()
 
     if not source_format:
-        extension = Path(filename).suffix.lower()
+        extension = Path(
+            filename
+        ).suffix.lower()
 
         source_format = {
             ".csv": "csv",
@@ -224,251 +492,344 @@ async def process_upload(
             ".ndjson": "ndjson",
         }.get(extension, "")
 
-    if source_format == "csv":
-        result = process_csv(
-            content=content,
-            filename=filename,
-            validator=validate_record,
-        )
-
-    elif source_format == "json":
-        result = process_json(
-            content=content,
-            filename=filename,
-            validator=validate_record,
-        )
-
-    elif source_format == "ndjson":
-        result = process_ndjson(
-            content=content,
-            filename=filename,
-            validator=validate_record,
-        )
-
-    else:
+    if source_format not in {
+        "csv",
+        "json",
+        "ndjson",
+    }:
         raise ValueError(
             "Unsupported ingestion source format."
         )
 
-    validate_required_columns(
-        result["metadata"]["columns"]
-    )
-
-    dataset_name = (
-        Path(filename).stem.strip()
-        or "Uploaded Dataset"
-    )
-
-    checksum_sha256 = sha256(
-        content
-    ).hexdigest()
-
-    if upload_metadata is not None:
-        checksum_sha256 = str(
-            upload_metadata.get("sha256")
-            or checksum_sha256
-        ).lower()
-
-    dataset = _find_existing_dataset(
-        database_session=database_session,
-        dataset_name=dataset_name,
-    )
-
-    if dataset is not None:
-        existing_job = _find_completed_duplicate_job(
-            database_session=database_session,
-            dataset_id=dataset.id,
-            checksum_sha256=checksum_sha256,
-        )
-
-        if existing_job is not None:
-            return IngestionResponse(
-                job_id=str(existing_job.job_id),
-                filename=filename,
-                status=existing_job.status,
-                total_records=(
-                    existing_job.total_records or 0
-                ),
-                accepted_records=(
-                    existing_job.accepted_records or 0
-                ),
-                rejected_records=(
-                    existing_job.rejected_records or 0
-                ),
-            )
-
-    stored_filename = f"{job_id}_{filename}"
-
-    if storage_service is not None:
-        storage_metadata = await store_secure_raw_upload(
+    staged_path, file_size, calculated_checksum = (
+        await _stage_upload(
             file=file,
-            storage_service=storage_service,
+            suffix=Path(filename).suffix,
         )
-
-        stored_checksum = str(
-            storage_metadata["sha256"]
-        ).lower()
-
-        if stored_checksum != checksum_sha256:
-            raise RuntimeError(
-                "Stored object checksum does not match "
-                "validated upload checksum."
-            )
-
-        stored_filename = str(
-            storage_metadata["storage_key"]
-        )
-
-    elif upload_metadata is not None:
-        stored_filename = str(
-            upload_metadata.get("safe_filename")
-            or stored_filename
-        )
-
-    dataset_created = False
-    dataset_id = (
-        dataset.id
-        if dataset is not None
-        else None
     )
 
-    dataset_version_id = None
-    dataset_version_created = False
-    file_asset_id = None
-
     try:
-        if dataset is None:
-            dataset = create_dataset(
-                database_session=database_session,
-                name=dataset_name,
-                description=(
-                    "Automatically created from an uploaded "
-                    f"{source_format.upper()} file"
-                ),
+        checksum_sha256 = calculated_checksum
+
+        if upload_metadata is not None:
+            supplied_checksum = str(
+                upload_metadata.get("sha256")
+                or calculated_checksum
+            ).lower()
+
+            if supplied_checksum != calculated_checksum:
+                raise RuntimeError(
+                    "Validated upload checksum does not "
+                    "match the staged upload checksum."
+                )
+
+            checksum_sha256 = supplied_checksum
+
+            supplied_size = upload_metadata.get(
+                "size_bytes"
             )
 
-            dataset_created = True
-            dataset_id = dataset.id
-
-        existing_version = _find_dataset_version(
-            database_session=database_session,
-            dataset_id=dataset.id,
-            checksum_sha256=checksum_sha256,
-        )
-
-        dataset_version = create_dataset_version(
-            database_session=database_session,
-            dataset_id=dataset.id,
-            checksum_sha256=checksum_sha256,
-        )
-
-        dataset_version_id = dataset_version.id
-        dataset_version_created = (
-            existing_version is None
-        )
-
-        file_asset = create_file_asset(
-            database_session=database_session,
-            dataset_id=dataset.id,
-            original_filename=filename,
-            stored_filename=stored_filename,
-            file_size=len(content),
-            checksum_sha256=checksum_sha256,
-        )
-
-        file_asset_id = file_asset.id
-
-        file_asset = attach_file_provenance(
-            database_session=database_session,
-            file_id=file_asset.id,
-            dataset_version_id=dataset_version.id,
-            source_format=source_format,
-            parser_version=f"{source_format}-v1",
-            storage_reference=stored_filename,
-        )
-
-        create_ingestion_job(
-            database_session=database_session,
-            job_id=job_id,
-            file_id=file_asset.id,
-            status="received",
-        )
-
-    except Exception:
-        metadata_cleaned = _cleanup_created_metadata(
-            database_session=database_session,
-            dataset_id=dataset_id,
-            dataset_created=dataset_created,
-            dataset_version_id=dataset_version_id,
-            dataset_version_created=(
-                dataset_version_created
-            ),
-            file_asset_id=file_asset_id,
-        )
-
-        if (
-            metadata_cleaned
-            and storage_service is not None
-            and stored_filename.startswith("raw/")
-        ):
-            try:
-                storage_service.delete_object(
-                    stored_filename
+            if (
+                supplied_size is not None
+                and int(supplied_size) != file_size
+            ):
+                raise RuntimeError(
+                    "Validated upload size does not "
+                    "match the staged upload size."
                 )
-            except Exception:
-                # Preserve the original database failure.
-                pass
 
-        raise
+        dataset_name = (
+            Path(filename).stem.strip()
+            or "Uploaded Dataset"
+        )
 
-    try:
-        start_job(
+        dataset = _find_existing_dataset(
             database_session=database_session,
-            job_id=job_id,
+            dataset_name=dataset_name,
         )
 
-        save_accepted_records(
-            database_session=database_session,
-            job_id=job_id,
-            records=result["accepted_records"],
+        if dataset is not None:
+            existing_job = (
+                _find_completed_duplicate_job(
+                    database_session=(
+                        database_session
+                    ),
+                    dataset_id=dataset.id,
+                    checksum_sha256=(
+                        checksum_sha256
+                    ),
+                )
+            )
+
+            if existing_job is not None:
+                return IngestionResponse(
+                    job_id=str(
+                        existing_job.job_id
+                    ),
+                    filename=filename,
+                    status=existing_job.status,
+                    total_records=(
+                        existing_job.total_records or 0
+                    ),
+                    accepted_records=(
+                        existing_job.accepted_records
+                        or 0
+                    ),
+                    rejected_records=(
+                        existing_job.rejected_records
+                        or 0
+                    ),
+                )
+
+        stored_filename = (
+            f"{job_id}_{filename}"
         )
 
-        save_rejected_records(
-            database_session=database_session,
-            job_id=job_id,
-            records=result["rejected_records"],
+        if storage_service is not None:
+            storage_metadata = (
+                await store_secure_raw_upload(
+                    file=file,
+                    storage_service=storage_service,
+                )
+            )
+
+            stored_checksum = str(
+                storage_metadata["sha256"]
+            ).lower()
+
+            if stored_checksum != checksum_sha256:
+                raise RuntimeError(
+                    "Stored object checksum does not "
+                    "match validated upload checksum."
+                )
+
+            stored_filename = str(
+                storage_metadata["storage_key"]
+            )
+
+        elif upload_metadata is not None:
+            stored_filename = str(
+                upload_metadata.get(
+                    "safe_filename"
+                )
+                or stored_filename
+            )
+
+        dataset_created = False
+
+        dataset_id = (
+            dataset.id
+            if dataset is not None
+            else None
         )
 
-        complete_job(
-            database_session=database_session,
-            job_id=job_id,
-            total_records=result["total_records"],
-            accepted_count=result["accepted_count"],
-            rejected_count=result["rejected_count"],
-        )
-
-    except Exception as error:
-        error_message = (
-            str(error).strip()
-            or error.__class__.__name__
-        )
+        dataset_version_id = None
+        dataset_version_created = False
+        file_asset_id = None
 
         try:
-            fail_job(
+            if dataset is None:
+                dataset = create_dataset(
+                    database_session=(
+                        database_session
+                    ),
+                    name=dataset_name,
+                    description=(
+                        "Automatically created from "
+                        f"an uploaded "
+                        f"{source_format.upper()} file"
+                    ),
+                )
+
+                dataset_created = True
+                dataset_id = dataset.id
+
+            existing_version = (
+                _find_dataset_version(
+                    database_session=(
+                        database_session
+                    ),
+                    dataset_id=dataset.id,
+                    checksum_sha256=(
+                        checksum_sha256
+                    ),
+                )
+            )
+
+            dataset_version = (
+                create_dataset_version(
+                    database_session=(
+                        database_session
+                    ),
+                    dataset_id=dataset.id,
+                    checksum_sha256=(
+                        checksum_sha256
+                    ),
+                )
+            )
+
+            dataset_version_id = (
+                dataset_version.id
+            )
+
+            dataset_version_created = (
+                existing_version is None
+            )
+
+            file_asset = create_file_asset(
+                database_session=database_session,
+                dataset_id=dataset.id,
+                original_filename=filename,
+                stored_filename=stored_filename,
+                file_size=file_size,
+                checksum_sha256=checksum_sha256,
+            )
+
+            file_asset_id = file_asset.id
+
+            file_asset = attach_file_provenance(
+                database_session=database_session,
+                file_id=file_asset.id,
+                dataset_version_id=(
+                    dataset_version.id
+                ),
+                source_format=source_format,
+                parser_version=(
+                    f"{source_format}-v1"
+                ),
+                storage_reference=stored_filename,
+            )
+
+            create_ingestion_job(
                 database_session=database_session,
                 job_id=job_id,
-                error_message=error_message,
+                file_id=file_asset.id,
+                status="received",
             )
+
         except Exception:
-            pass
+            metadata_cleaned = (
+                _cleanup_created_metadata(
+                    database_session=(
+                        database_session
+                    ),
+                    dataset_id=dataset_id,
+                    dataset_created=(
+                        dataset_created
+                    ),
+                    dataset_version_id=(
+                        dataset_version_id
+                    ),
+                    dataset_version_created=(
+                        dataset_version_created
+                    ),
+                    file_asset_id=file_asset_id,
+                )
+            )
 
-        raise
+            if (
+                metadata_cleaned
+                and storage_service is not None
+                and stored_filename.startswith(
+                    "raw/"
+                )
+            ):
+                try:
+                    storage_service.delete_object(
+                        stored_filename
+                    )
+                except Exception:
+                    # Preserve the database failure.
+                    pass
 
-    return IngestionResponse(
-        job_id=job_id,
-        filename=filename,
-        status="completed",
-        total_records=result["total_records"],
-        accepted_records=result["accepted_count"],
-        rejected_records=result["rejected_count"],
-    )
+            raise
+
+        try:
+            start_job(
+                database_session=database_session,
+                job_id=job_id,
+            )
+
+            def batch_writer(
+                callback_job_id: str,
+                batch_number: int,
+                accepted_batch: list[
+                    dict[str, Any]
+                ],
+                rejected_batch: list[
+                    dict[str, Any]
+                ],
+            ) -> None:
+                _persist_processor_batch(
+                    database_session=(
+                        database_session
+                    ),
+                    job_id=callback_job_id,
+                    batch_number=batch_number,
+                    accepted_batch=accepted_batch,
+                    rejected_batch=rejected_batch,
+                )
+
+            result = process_file(
+                file_location=staged_path,
+                source_format=source_format,
+                job_id=job_id,
+                validation_config=None,
+                validator=_validate_payload,
+                batch_writer=batch_writer,
+                batch_size=DEFAULT_BATCH_SIZE,
+            )
+
+            complete_job(
+                database_session=database_session,
+                job_id=job_id,
+                total_records=(
+                    result["processed_count"]
+                ),
+                accepted_count=(
+                    result["accepted_count"]
+                ),
+                rejected_count=(
+                    result["rejected_count"]
+                ),
+            )
+
+        except Exception as error:
+            error_message = (
+                str(error).strip()
+                or error.__class__.__name__
+            )
+
+            try:
+                fail_job(
+                    database_session=(
+                        database_session
+                    ),
+                    job_id=job_id,
+                    error_message=error_message,
+                )
+            except Exception:
+                pass
+
+            raise
+
+        return IngestionResponse(
+            job_id=job_id,
+            filename=filename,
+            status="completed",
+            total_records=(
+                result["processed_count"]
+            ),
+            accepted_records=(
+                result["accepted_count"]
+            ),
+            rejected_records=(
+                result["rejected_count"]
+            ),
+        )
+
+    finally:
+        staged_path.unlink(
+            missing_ok=True
+        )
+        await file.seek(0)

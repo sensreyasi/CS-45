@@ -11,7 +11,9 @@ from app.models.database_models import (
     DatasetVersion,
     FileAsset,
     IngestionJob,
+    JobCheckpoint,
     RejectedRecord,
+    ValidationError,
 )
 
 
@@ -54,14 +56,16 @@ def cleanup_job(job_id: str) -> None:
 
 
 def test_json_upload_preserves_native_values_in_postgres():
-    json_content = b"""{
-        "variant_id": "rs-json-1001",
-        "chromosome": "1",
-        "position": 12345,
-        "p_value": 0.05,
-        "active": true,
-        "note": null
-    }"""
+    json_content = b"""[
+        {
+            "variant_id": "rs-json-1001",
+            "chromosome": "1",
+            "position": 12345,
+            "p_value": 0.05,
+            "active": true,
+            "note": null
+        }
+    ]"""
 
     response = client.post(
         "/api/files/upload",
@@ -224,9 +228,10 @@ def test_ndjson_upload_persists_accepted_and_rejected_records():
 
             rejected = rejected_rows[0]
 
-            # Blank source line 2 is ignored,
-            # so the rejected record keeps source line 3.
-            assert rejected.row_number == 3
+            # Record identity and physical source location
+            # are stored separately.
+            assert rejected.row_number == 2
+            assert rejected.source_line == 3
 
             assert (
                 rejected.record_data["variant_id"]
@@ -246,19 +251,59 @@ def test_ndjson_upload_persists_accepted_and_rejected_records():
                 "p_value must be between 0 and 1"
             )
 
+            checkpoints = database_session.scalars(
+                select(JobCheckpoint).where(
+                    JobCheckpoint.job_id == job_id
+                )
+            ).all()
+
+            assert len(checkpoints) == 1
+
+            checkpoint = checkpoints[0]
+
+            assert checkpoint.batch_number == 1
+            assert checkpoint.last_record_index == 2
+            assert checkpoint.last_source_line == 3
+            assert checkpoint.processed_records == 2
+            assert checkpoint.accepted_records == 1
+            assert checkpoint.rejected_records == 1
+            assert checkpoint.error_count == 2
+
+            validation_errors = database_session.scalars(
+                select(ValidationError)
+                .where(
+                    ValidationError.job_id == job_id
+                )
+                .order_by(
+                    ValidationError.id.asc()
+                )
+            ).all()
+
+            assert len(validation_errors) == 2
+
+            assert {
+                error.message
+                for error in validation_errors
+            } == {
+                "position must be integer",
+                "p_value must be between 0 and 1",
+            }
+
     finally:
         cleanup_job(job_id)
 
 
 def test_completed_duplicate_upload_reuses_existing_job():
-    json_content = b"""{
-        "variant_id": "rs-duplicate-1001",
-        "chromosome": "1",
-        "position": 12345,
-        "p_value": 0.05,
-        "active": true,
-        "note": null
-    }"""
+    json_content = b"""[
+        {
+            "variant_id": "rs-duplicate-1001",
+            "chromosome": "1",
+            "position": 12345,
+            "p_value": 0.05,
+            "active": true,
+            "note": null
+        }
+    ]"""
 
     first_response = client.post(
         "/api/files/upload",
@@ -341,19 +386,23 @@ def test_completed_duplicate_upload_reuses_existing_job():
 
 
 def test_changed_file_content_creates_new_dataset_version():
-    first_content = b"""{
-        "variant_id": "rs-version-1001",
-        "chromosome": "1",
-        "position": 100,
-        "p_value": 0.01
-    }"""
+    first_content = b"""[
+        {
+            "variant_id": "rs-version-1001",
+            "chromosome": "1",
+            "position": 100,
+            "p_value": 0.01
+        }
+    ]"""
 
-    second_content = b"""{
-        "variant_id": "rs-version-1002",
-        "chromosome": "1",
-        "position": 200,
-        "p_value": 0.02
-    }"""
+    second_content = b"""[
+        {
+            "variant_id": "rs-version-1002",
+            "chromosome": "1",
+            "position": 200,
+            "p_value": 0.02
+        }
+    ]"""
 
     first_response = client.post(
         "/api/files/upload",
@@ -443,8 +492,6 @@ def test_changed_file_content_creates_new_dataset_version():
 
             assert len(file_assets) == 2
 
-            # Each file must be connected to its
-            # corresponding persisted dataset version.
             assert {
                 file_asset.dataset_version_id
                 for file_asset in file_assets
@@ -459,8 +506,6 @@ def test_changed_file_content_creates_new_dataset_version():
                 for file_asset in file_assets
             )
 
-            # Provenance must describe the actual
-            # uploaded format and parser.
             assert all(
                 file_asset.source_format == "json"
                 for file_asset in file_assets

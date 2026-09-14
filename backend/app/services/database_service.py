@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.database_models import (
@@ -333,8 +333,11 @@ def fail_job(
     error_message: str,
 ) -> IngestionJob:
     """
-    Mark an ingestion job as failed and remove any
-    partially persisted accepted/rejected output.
+    Mark an ingestion job as failed while preserving
+    atomically committed batches and checkpoints.
+
+    Previously committed records must remain available
+    for auditing and checkpoint-based retry.
     """
 
     if not error_message.strip():
@@ -356,20 +359,6 @@ def fail_job(
             f"Ingestion job {job_id} does not exist"
         )
 
-    database_session.execute(
-        delete(AcceptedRecord).where(
-            AcceptedRecord.job_id
-            == normalised_job_id
-        )
-    )
-
-    database_session.execute(
-        delete(RejectedRecord).where(
-            RejectedRecord.job_id
-            == normalised_job_id
-        )
-    )
-
     ingestion_job.status = "failed"
     ingestion_job.completed_at = datetime.now(
         timezone.utc
@@ -378,4 +367,7 @@ def fail_job(
         error_message.strip()
     )
 
-    return _commit_and_refresh(database_session, ingestion_job)
+    return _commit_and_refresh(
+        database_session,
+        ingestion_job,
+    )

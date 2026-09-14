@@ -3,6 +3,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+import app.services.ingestion_service as ingestion_service
 from app.database.connection import SessionLocal
 from app.main import app
 from app.models.database_models import (
@@ -11,6 +12,7 @@ from app.models.database_models import (
     DatasetVersion,
     FileAsset,
     IngestionJob,
+    JobCheckpoint,
     RejectedRecord,
 )
 
@@ -43,7 +45,7 @@ def test_fatal_failure_removes_partial_output(
 
     monkeypatch.setattr(
         "app.services.ingestion_service."
-        "save_rejected_records",
+        "commit_ingestion_batch",
         force_fatal_failure,
     )
 
@@ -150,7 +152,7 @@ def test_same_file_can_retry_after_fatal_failure(
 
     monkeypatch.setattr(
         "app.services.ingestion_service."
-        "save_rejected_records",
+        "commit_ingestion_batch",
         force_fatal_failure,
     )
 
@@ -218,7 +220,7 @@ def test_same_file_can_retry_after_fatal_failure(
             assert failed_accepted == []
             assert failed_rejected == []
 
-        # Restore the real save_rejected_records()
+        # Restore the real atomic batch writer
         # before retrying the same upload.
         monkeypatch.undo()
 
@@ -262,7 +264,8 @@ def test_same_file_can_retry_after_fatal_failure(
             versions = database_session.scalars(
                 select(DatasetVersion)
                 .where(
-                    DatasetVersion.dataset_id == dataset.id
+                    DatasetVersion.dataset_id
+                    == dataset.id
                 )
                 .order_by(
                     DatasetVersion.version_number.asc()
@@ -334,6 +337,159 @@ def test_same_file_can_retry_after_fatal_failure(
                 .record_data["variant_id"]
                 == "rs-retry"
             )
+
+    finally:
+        with SessionLocal() as database_session:
+            datasets = database_session.scalars(
+                select(Dataset).where(
+                    Dataset.name == unique_name
+                )
+            ).all()
+
+            for dataset in datasets:
+                database_session.delete(dataset)
+
+            database_session.commit()
+
+
+def test_failure_after_first_batch_preserves_committed_batch(
+    monkeypatch,
+):
+    unique_name = (
+        f"e2e_partial_batch_{uuid4().hex}"
+    )
+
+    filename = f"{unique_name}.csv"
+
+    csv_content = (
+        b"variant_id,chromosome,position,p_value\n"
+        b"rs-first,1,100,0.05\n"
+        b"rs-second,2,200,0.10\n"
+    )
+
+    real_commit_ingestion_batch = (
+        ingestion_service.commit_ingestion_batch
+    )
+
+    def fail_second_batch(*args, **kwargs):
+        batch_number = kwargs.get("batch_number")
+
+        if batch_number is None and len(args) >= 3:
+            batch_number = args[2]
+
+        if batch_number == 2:
+            raise RuntimeError(
+                "forced second-batch failure"
+            )
+
+        return real_commit_ingestion_batch(
+            *args,
+            **kwargs,
+        )
+
+    # Force each input record into a separate batch.
+    monkeypatch.setattr(
+        ingestion_service,
+        "DEFAULT_BATCH_SIZE",
+        1,
+    )
+
+    monkeypatch.setattr(
+        ingestion_service,
+        "commit_ingestion_batch",
+        fail_second_batch,
+    )
+
+    response = client.post(
+        "/api/files/upload",
+        files={
+            "file": (
+                filename,
+                csv_content,
+                "text/csv",
+            )
+        },
+    )
+
+    assert response.status_code == 500
+
+    try:
+        with SessionLocal() as database_session:
+            dataset = database_session.scalars(
+                select(Dataset).where(
+                    Dataset.name == unique_name
+                )
+            ).one()
+
+            file_asset = database_session.scalars(
+                select(FileAsset).where(
+                    FileAsset.dataset_id
+                    == dataset.id
+                )
+            ).one()
+
+            job = database_session.scalars(
+                select(IngestionJob).where(
+                    IngestionJob.file_id
+                    == file_asset.id
+                )
+            ).one()
+
+            assert job.status == "failed"
+
+            assert (
+                job.error_message
+                == "forced second-batch failure"
+            )
+
+            accepted_rows = database_session.scalars(
+                select(AcceptedRecord)
+                .where(
+                    AcceptedRecord.job_id
+                    == job.job_id
+                )
+                .order_by(
+                    AcceptedRecord.row_number.asc()
+                )
+            ).all()
+
+            rejected_rows = database_session.scalars(
+                select(RejectedRecord).where(
+                    RejectedRecord.job_id
+                    == job.job_id
+                )
+            ).all()
+
+            checkpoints = database_session.scalars(
+                select(JobCheckpoint).where(
+                    JobCheckpoint.job_id
+                    == job.job_id
+                )
+            ).all()
+
+            # Batch 1 was committed before batch 2 failed.
+            # Its row and checkpoint must remain together.
+            assert len(accepted_rows) == 1
+            assert accepted_rows[0].row_number == 1
+            assert (
+                accepted_rows[0]
+                .record_data["variant_id"]
+                == "rs-first"
+            )
+
+            assert rejected_rows == []
+
+            assert len(checkpoints) == 1
+
+            checkpoint = checkpoints[0]
+
+            assert checkpoint.batch_number == 1
+            assert checkpoint.last_record_index == 1
+            assert checkpoint.last_source_line == 2
+            assert checkpoint.processed_records == 1
+            assert checkpoint.accepted_records == 1
+            assert checkpoint.rejected_records == 0
+            assert checkpoint.error_count == 0
 
     finally:
         with SessionLocal() as database_session:
