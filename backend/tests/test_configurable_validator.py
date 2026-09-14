@@ -1,0 +1,265 @@
+import pytest
+
+from app.schemas.validation_config import (
+    FieldValidationRule,
+    TransformationConfig,
+    ValidationConfig,
+    default_scientific_validation_config,
+)
+from app.services.record_validator import (
+    CSVValidationError,
+    validate_record,
+    validate_record_with_config,
+    validate_required_columns,
+)
+
+
+def test_default_config_returns_structured_error():
+    config = default_scientific_validation_config()
+
+    record = {
+        "variant_id": "rs1001",
+        "chromosome": "1",
+        "position": "12345",
+        "p_value": "1.2",
+    }
+
+    errors = validate_record(record, config)
+
+    assert len(errors) == 1
+    assert errors[0]["field_path"] == "p_value"
+    assert errors[0]["reason_code"] == "MAXIMUM_VALUE"
+
+
+def test_custom_dataset_rules_are_not_hard_coded():
+    config = ValidationConfig(
+        required_columns=[
+            "gene_id",
+            "score",
+        ],
+        rules={
+            "gene_id": FieldValidationRule(
+                required=True,
+                type="string",
+            ),
+            "score": FieldValidationRule(
+                required=True,
+                type="float",
+                minimum=0,
+            ),
+        },
+    )
+
+    record = {
+        "gene_id": "GENE-001",
+        "score": "5.5",
+    }
+
+    errors = validate_record(
+        record,
+        config,
+    )
+
+    assert errors == []
+
+
+def test_trim_whitespace_and_cast_types():
+    config = ValidationConfig(
+        rules={
+            "gene_id": FieldValidationRule(
+                required=True,
+                type="string",
+            ),
+            "score": FieldValidationRule(
+                required=True,
+                type="float",
+            ),
+        },
+        transformations=TransformationConfig(
+            trim_whitespace=True,
+            cast_types=True,
+        ),
+    )
+
+    record = {
+        "gene_id": "  GENE-001  ",
+        "score": " 2.5 ",
+    }
+
+    result = validate_record_with_config(
+        record,
+        config,
+    )
+
+    assert result["accepted"] is True
+    assert result["record"]["gene_id"] == "GENE-001"
+    assert result["record"]["score"] == 2.5
+
+
+def test_blank_string_becomes_null():
+    config = ValidationConfig(
+        rules={
+            "gene_id": FieldValidationRule(
+                required=True,
+                nullable=False,
+                type="string",
+            ),
+        },
+        transformations=TransformationConfig(
+            trim_whitespace=True,
+            blank_to_null=True,
+        ),
+    )
+
+    result = validate_record_with_config(
+        {
+            "gene_id": "   ",
+        },
+        config,
+    )
+
+    assert result["accepted"] is False
+
+    error = result["errors"][0]
+
+    assert error["field_path"] == "gene_id"
+    assert error["reason_code"] == "NULL_NOT_ALLOWED"
+
+
+def test_missing_and_null_are_different():
+    config = ValidationConfig(
+        rules={
+            "gene_id": FieldValidationRule(
+                required=True,
+                nullable=False,
+                type="string",
+            ),
+        },
+    )
+
+    missing_result = validate_record_with_config(
+        {},
+        config,
+    )
+
+    null_result = validate_record_with_config(
+        {
+            "gene_id": None,
+        },
+        config,
+    )
+
+    assert (
+        missing_result["errors"][0]["reason_code"]
+        == "REQUIRED_FIELD"
+    )
+
+    assert (
+        null_result["errors"][0]["reason_code"]
+        == "NULL_NOT_ALLOWED"
+    )
+
+
+def test_configured_column_rename():
+    config = ValidationConfig(
+        rules={
+            "gene_id": FieldValidationRule(
+                required=True,
+                type="string",
+            ),
+        },
+        transformations=TransformationConfig(
+            rename_columns={
+                "gene": "gene_id",
+            },
+        ),
+    )
+
+    result = validate_record_with_config(
+        {
+            "gene": "GENE-001",
+        },
+        config,
+    )
+
+    assert result["accepted"] is True
+    assert result["record"]["gene_id"] == "GENE-001"
+    assert "gene" not in result["record"]
+
+
+def test_nested_json_field_path():
+    config = ValidationConfig(
+        rules={
+            "gene.score": FieldValidationRule(
+                required=True,
+                type="float",
+                minimum=0,
+            ),
+        },
+        transformations=TransformationConfig(
+            trim_whitespace=True,
+            cast_types=True,
+        ),
+    )
+
+    record = {
+        "gene": {
+            "score": "-4",
+        },
+    }
+
+    errors = validate_record(
+        record,
+        config,
+    )
+
+    assert len(errors) == 1
+    assert errors[0]["field_path"] == "gene.score"
+    assert errors[0]["reason_code"] == "MINIMUM_VALUE"
+
+
+def test_multiple_errors_for_one_record():
+    config = default_scientific_validation_config()
+
+    record = {
+        "variant_id": "",
+        "chromosome": "1",
+        "position": "-4",
+        "p_value": "1.5",
+    }
+
+    errors = validate_record(
+        record,
+        config,
+    )
+
+    assert len(errors) == 3
+
+    codes = {
+        error["reason_code"]
+        for error in errors
+    }
+
+    assert codes == {
+        "NULL_NOT_ALLOWED",
+        "MINIMUM_VALUE",
+        "MAXIMUM_VALUE",
+    }
+
+
+def test_configurable_required_columns():
+    config = ValidationConfig(
+        required_columns=[
+            "gene_id",
+            "score",
+        ],
+    )
+
+    with pytest.raises(
+        CSVValidationError,
+        match="score",
+    ):
+        validate_required_columns(
+            ["gene_id"],
+            config,
+        )
