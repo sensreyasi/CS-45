@@ -17,9 +17,7 @@ from app.services.file_security import (
     validate_uploaded_file,
 )
 from app.services.ingestion_service import process_upload
-from app.services.json_ndjson_parser import (
-    StructuredParseError,
-)
+
 from app.services.record_validator import (
     CSVValidationError,
 )
@@ -30,6 +28,16 @@ from app.services.secure_intake_service import (
     StorageBackend,
 )
 from app.services.storage_service import StorageError
+from app.services.file_processor import (
+    UnsupportedFileFormatError,
+)
+from app.services.json_reader import (
+    JSONParseError,
+    JSONStructureError,
+)
+from app.services.ndjson_reader import (
+    NDJSONParseError,
+)
 
 
 router = APIRouter(
@@ -165,7 +173,10 @@ async def upload_file(
     except (
         CSVParseError,
         CSVValidationError,
-        StructuredParseError,
+        JSONParseError,
+        JSONStructureError,
+        NDJSONParseError,
+        UnsupportedFileFormatError,
     ) as error:
         raise HTTPException(
             status_code=400,
