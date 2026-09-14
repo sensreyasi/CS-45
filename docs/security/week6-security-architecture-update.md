@@ -8,7 +8,11 @@ The Week 4 assessment remains the original security baseline. This update record
 
 ## 2. Updated Local Architecture
 
-The current local architecture is:
+The diagram below combines verified local infrastructure with planned Phase 2 integration.
+
+Verified: synchronous CSV ingestion, PostgreSQL persistence, Redis/Celery test-task execution, and backend-to-MinIO health connectivity.
+
+Planned or unverified: asynchronous ingestion, worker-driven record persistence and checkpointing, authenticated application storage operations, and JSON/NDJSON integration.
 
 ```text
 User / Administrator
@@ -41,16 +45,20 @@ PostgreSQL Redis    MinIO
 ### Main Components
 
 - FastAPI provides upload and API endpoints.
-- PostgreSQL stores ingestion metadata, records, provenance, versions, and checkpoints.
+- PostgreSQL stores the existing MVP ingestion metadata and accepted/rejected records. Phase 2 provenance, versioning, and checkpoint behaviour require integration verification.
 - Redis acts as the Celery broker and result backend.
-- Celery executes ingestion work asynchronously.
-- MinIO provides local S3-compatible object storage.
+- Celery successfully executes the cs45.ping test task through Redis. The existing CSV upload still uses synchronous ingestion.
+- MinIO provides local S3-compatible object storage. Backend connectivity is verified; authenticated application upload/download remains unverified.
 - The browser UI is local-only during the current sprint.
-- CSV remains supported and JSON/NDJSON are being added as additional ingestion formats.
+- CSV ingestion is verified. JSON/NDJSON support is planned for Phase 2; integration status requires confirmation from the responsible teammates.
 
 ## 3. Updated Trust Boundaries
 
+These boundaries cover both current infrastructure and planned Phase 2 flows. Controls listed below are requirements or proposals unless explicitly supported by the verification evidence in Section 6. No host port mapping does not, by itself, restrict access between services sharing the Docker network.
+
 ### TB-04: FastAPI → Redis Queue
+
+A test task was submitted from the backend container through Redis. Submission from an ingestion API endpoint remains unverified.
 
 FastAPI submits asynchronous job messages to Redis.
 
@@ -101,6 +109,8 @@ Uploaded files and generated outputs may be stored in MinIO.
 
 ### TB-07: Worker → PostgreSQL Checkpoint and Provenance Data
 
+Planned background workers will update job state, provenance, accepted/rejected records, and checkpoints. This worker-driven flow remains unverified.
+
 Background workers update job state, provenance, accepted/rejected records, and checkpoints.
 
 **Main risks:**
@@ -135,6 +145,8 @@ JSON and NDJSON records are considered untrusted input.
 
 ### TB-09: Rejection Results → Local UI
 
+This boundary covers the planned Phase 2 rejection-results UI. Safe rendering of JSON/NDJSON rejection results remains unverified.
+
 Rejected-record reasons are displayed in the local UI.
 
 **Main risks:**
@@ -154,16 +166,16 @@ Rejected-record reasons are displayed in the local UI.
 | ID | Asset / Component | Threat | Likelihood | Impact | Risk | Proposed Control | Status |
 |---|---|---|---|---|---|---|---|
 | TR-016 | Redis | Queue manipulation or unauthorised task submission | Medium | High | High | Internal-only Docker network and restricted service access | Partially implemented |
-| TR-017 | Celery Worker | Duplicate task execution causes duplicate writes | Medium | High | High | Idempotency, job-state checks, checkpoints | In progress |
+| TR-017 | Celery Worker | Duplicate task execution causes duplicate writes | Medium | High | High | Idempotency, job-state checks, checkpoints | Planned; implementation status unconfirmed |
 | TR-018 | Celery Worker | Worker has excessive service privileges | Medium | High | High | Least-privilege service credentials | Open |
 | TR-019 | MinIO | Storage credentials exposed | Medium | High | High | `.env`, ignored secrets, placeholder-only `.env.example` | Implemented for local MVP |
-| TR-020 | MinIO | Unauthorised object access or overwrite | Medium | High | High | Restricted access and least-privilege storage account | In progress |
-| TR-021 | JSON / NDJSON | Malicious or malformed structured input | High | High | High | Streaming parser, validation, controlled errors | In progress |
+| TR-020 | MinIO | Unauthorised object access or overwrite | Medium | High | High | Restricted access and least-privilege storage account | Planned; implementation status unconfirmed |
+| TR-021 | JSON / NDJSON | Malicious or malformed structured input | High | High | High | Streaming parser, validation, controlled errors | Planned; implementation status unconfirmed |
 | TR-022 | JSON / NDJSON | Deep nesting or oversized record causes resource exhaustion | Medium | High | High | Record-size and resource limits | Open |
-| TR-023 | Rejection UI | Sensitive rejection information exposed | Medium | High | High | Safe error messages and output filtering | In progress |
-| TR-024 | Rejection UI | Script-like uploaded values rendered unsafely | Medium | High | High | Output escaping and safe rendering | In progress |
+| TR-023 | Rejection UI | Sensitive rejection information exposed | Medium | High | High | Safe error messages and output filtering | Planned; implementation status unconfirmed |
+| TR-024 | Rejection UI | Script-like uploaded values rendered unsafely | Medium | High | High | Output escaping and safe rendering | Planned; implementation status unconfirmed |
 | TR-025 | Background processing | Sensitive data written to logs | Medium | Medium | Medium | Log filtering and no credential/raw-sensitive logging | Open |
-| TR-026 | PostgreSQL checkpoints | Corrupted or inconsistent checkpoint state | Medium | High | High | Transactions and checkpoint validation | In progress |
+| TR-026 | PostgreSQL checkpoints | Corrupted or inconsistent checkpoint state | Medium | High | High | Transactions and checkpoint validation | Planned; implementation status unconfirmed |
 | TR-027 | Async processing | Queue flooding causes denial of service | Medium | High | High | Rate limiting, queue controls, worker resource limits | Backlog |
 
 ## 5. Week 6 Security Requirements
@@ -253,7 +265,7 @@ Current verified evidence includes:
 
 ## 7. Remaining Security Work
 
-The following items remain open or in progress:
+The following items require implementation or verification. Progress owned by other teammates must be confirmed before recording it as in progress:
 
 - Authentication and RBAC implementation
 - PostgreSQL least-privilege role
@@ -265,6 +277,8 @@ The following items remain open or in progress:
 - Queue flood protection / rate limiting
 - Sensitive-log review
 - TLS and production deployment controls
+- Asynchronous ingestion integration beyond the verified Celery test task
+- Authenticated MinIO upload/download from the application environment; the HTTP 200 health response proves connectivity only
 
 ## 8. Current Security Position
 
