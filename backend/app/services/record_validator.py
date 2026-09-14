@@ -1,6 +1,6 @@
 import math
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 from app.schemas.validation_config import (
