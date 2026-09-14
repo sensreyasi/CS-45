@@ -83,14 +83,18 @@ A validation error contains:
 - field_path
 - reason_code
 - message
-- value
+- value_preview
 
 Example:
 
 field_path: p_value
 reason_code: MAXIMUM_VALUE
 message: Value must be less than or equal to 1
-value: 1.2
+value_preview: "1.2"
+
+`value_preview` is optional. When included, it must be converted to
+text, limited to 200 characters, and redacted for sensitive fields.
+The full raw record must not be included in the error object.
 
 Nested JSON fields use dot notation, for example:
 

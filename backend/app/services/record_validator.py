@@ -1,5 +1,15 @@
 import math
 
+MAX_VALUE_PREVIEW_LENGTH = 200
+
+SENSITIVE_FIELD_NAMES = {
+    "password",
+    "secret",
+    "token",
+    "api_key",
+    "authorization",
+}
+
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
@@ -136,6 +146,35 @@ def _legacy_validate_record(
 
     return errors
 
+def _create_value_preview(
+    field_path: str,
+    value: Any,
+) -> str | None:
+    """Create a bounded and redacted invalid-value preview."""
+
+    if value is None:
+        return None
+
+    normalised_path = field_path.strip().lower()
+
+    if any(
+        sensitive_name in normalised_path
+        for sensitive_name in SENSITIVE_FIELD_NAMES
+    ):
+        return "[REDACTED]"
+
+    preview = str(value).strip()
+
+    if not preview:
+        return None
+
+    if len(preview) > MAX_VALUE_PREVIEW_LENGTH:
+        return (
+            preview[: MAX_VALUE_PREVIEW_LENGTH - 3]
+            + "..."
+        )
+
+    return preview
 
 def _make_error(
     field_path: str,
@@ -149,9 +188,11 @@ def _make_error(
         field_path=field_path,
         reason_code=reason_code,
         message=message,
-        value=value,
+        value_preview=_create_value_preview(
+            field_path=field_path,
+            value=value,
+        ),
     ).model_dump()
-
 
 def _get_field_value(
     record: Mapping[str, Any],

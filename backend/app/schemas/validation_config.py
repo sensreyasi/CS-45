@@ -1,4 +1,4 @@
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -59,7 +59,7 @@ class ValidationErrorDetail(BaseModel):
     field_path: str
     reason_code: str
     message: str
-    value: Any | None = None
+    value_preview: str | None = None
 
 
 def default_scientific_validation_config() -> ValidationConfig:
