@@ -15,8 +15,11 @@ from app.models.database_models import (
 
 VALID_JOB_STATUSES = {
     "received",
+    "queued",
     "running",
+    "processing",
     "completed",
+    "completed_with_errors",
     "failed",
 }
 
@@ -130,7 +133,7 @@ def create_ingestion_job(
         status=cleaned_status,
     )
 
-    if cleaned_status == "running":
+    if cleaned_status in {"running", "processing"}:
         ingestion_job.started_at = datetime.now(timezone.utc)
 
     return _commit_and_refresh(database_session, ingestion_job)

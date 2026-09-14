@@ -1,7 +1,8 @@
 import csv
 from collections.abc import Callable, Iterable
 from io import StringIO
-from typing import Any
+from pathlib import Path
+from typing import Any, Iterator
 
 
 Record = dict[str, str]
@@ -171,3 +172,106 @@ def process_csv(
         "accepted_records": accepted_records,
         "rejected_records": rejected_records
     }
+
+def iterate_csv_records(
+    file_location: str | Path
+) -> Iterator[dict[str, Any]]:
+    """
+    Read a CSV file one record at a time.
+
+    This supports bounded/chunked processing without
+    loading all CSV records into one large list.
+    """
+
+    path = Path(file_location)
+
+    if not path.exists():
+        raise CSVParseError(
+            f"CSV file does not exist: {path.name}"
+        )
+
+    try:
+        with path.open(
+            "r",
+            encoding="utf-8-sig",
+            newline=""
+        ) as file:
+
+            reader = csv.DictReader(file)
+
+            if reader.fieldnames is None:
+                raise CSVParseError(
+                    "CSV header is missing"
+                )
+
+            columns = [
+                column.strip()
+                for column in reader.fieldnames
+            ]
+
+            if not columns or any(
+                not column for column in columns
+            ):
+                raise CSVParseError(
+                    "CSV header contains an empty column name"
+                )
+
+            if len(columns) != len(set(columns)):
+                raise CSVParseError(
+                    "CSV header contains duplicate column names"
+                )
+
+            reader.fieldnames = columns
+
+            for record_index, row in enumerate(
+                reader,
+                start=1
+            ):
+                source_line = record_index + 1
+
+                if (
+                    None in row
+                    or any(
+                        value is None
+                        for value in row.values()
+                    )
+                ):
+                    yield {
+                        "record_index": record_index,
+                        "source_line": source_line,
+                        "payload": row,
+                        "parse_errors": [
+                            {
+                                "field_path": None,
+                                "reason_code": "PARSE_ERROR",
+                                "message": (
+                                    "CSV row has an unexpected "
+                                    "number of columns"
+                                ),
+                            }
+                        ],
+                    }
+
+                    continue
+
+                record = {
+                    key: value.strip()
+                    for key, value in row.items()
+                }
+
+                yield {
+                    "record_index": record_index,
+                    "source_line": source_line,
+                    "payload": record,
+                    "parse_errors": [],
+                }
+
+    except UnicodeDecodeError as error:
+        raise CSVParseError(
+            "CSV file is not valid UTF-8"
+        ) from error
+
+    except csv.Error as error:
+        raise CSVParseError(
+            f"Unable to read CSV file: {error}"
+        ) from error
