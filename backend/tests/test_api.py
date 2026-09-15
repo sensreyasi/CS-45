@@ -12,6 +12,7 @@ def test_health_check():
     assert response.status_code == 200
     assert response.json() == {"status": "healthy"}
 
+
 def test_reject_missing_file_upload():
     response = client.post("/api/files/upload")
 
@@ -22,6 +23,7 @@ def test_reject_missing_file_upload():
         error["loc"][-1] == "file"
         for error in errors
     )
+
 
 def test_csv_upload():
     csv_content = (
@@ -112,7 +114,9 @@ def test_reject_empty_csv():
 
     assert response.status_code == 400
     assert response.json() == {
-        "detail": "UPLOAD-004: Empty files are not allowed."
+        "detail": (
+            "UPLOAD-004: Empty files are not allowed."
+        )
     }
 
 
@@ -135,7 +139,9 @@ def test_reject_missing_required_column():
 
     assert response.status_code == 400
     assert response.json() == {
-        "detail": "CSV is missing required columns: position"
+        "detail": (
+            "CSV is missing required columns: position"
+        )
     }
 
 
@@ -159,9 +165,11 @@ def test_reject_inconsistent_csv_columns():
     assert response.status_code == 400
     assert response.json() == {
         "detail": (
-            "CSV row 2 has an unexpected number of columns"
+            "CSV row 2 has an unexpected number "
+            "of columns"
         )
     }
+
 
 def test_reject_unsupported_content_type():
     csv_content = (
@@ -181,7 +189,10 @@ def test_reject_unsupported_content_type():
     )
 
     assert response.status_code == 415
-    assert "UPLOAD-003" in response.json()["detail"]
+    assert (
+        "UPLOAD-003"
+        in response.json()["detail"]
+    )
 
 
 def test_reject_binary_file_renamed_as_csv():
@@ -222,4 +233,32 @@ def test_reject_file_larger_than_ten_megabytes():
     )
 
     assert response.status_code == 413
-    assert "UPLOAD-005" in response.json()["detail"]
+    assert (
+        "UPLOAD-005"
+        in response.json()["detail"]
+    )
+
+
+def test_reject_malformed_json():
+    json_content = (
+        b'[{"variant_id":"rs1001",'
+        b'"chromosome":"1",'
+        b'"position":"12345",'
+        b'"p_value":"0.05"}'
+    )
+
+    response = client.post(
+        "/api/files/upload",
+        files={
+            "file": (
+                "malformed.json",
+                json_content,
+                "application/json",
+            )
+        },
+    )
+
+    assert response.status_code == 400
+    assert response.json() == {
+        "detail": "Malformed JSON document"
+    }

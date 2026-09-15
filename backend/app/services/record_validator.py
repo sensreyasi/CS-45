@@ -1,4 +1,14 @@
 import math
+from collections.abc import Callable, Iterable, Mapping
+from copy import deepcopy
+from typing import Any
+
+from app.schemas.validation_config import (
+    ValidationConfig,
+    ValidationErrorDetail,
+    default_scientific_validation_config,
+)
+
 
 MAX_VALUE_PREVIEW_LENGTH = 200
 
@@ -9,16 +19,6 @@ SENSITIVE_FIELD_NAMES = {
     "api_key",
     "authorization",
 }
-
-from collections.abc import Callable, Iterable, Mapping
-from typing import Any
-
-from app.schemas.validation_config import (
-    ValidationConfig,
-    ValidationErrorDetail,
-    default_scientific_validation_config,
-)
-
 
 REQUIRED_COLUMNS = (
     "variant_id",
@@ -146,6 +146,7 @@ def _legacy_validate_record(
 
     return errors
 
+
 def _create_value_preview(
     field_path: str,
     value: Any,
@@ -176,6 +177,7 @@ def _create_value_preview(
 
     return preview
 
+
 def _make_error(
     field_path: str,
     reason_code: str,
@@ -193,6 +195,7 @@ def _make_error(
             value=value,
         ),
     ).model_dump()
+
 
 def _get_field_value(
     record: Mapping[str, Any],
@@ -276,8 +279,8 @@ def transform_record(
     The original input record is not modified.
     """
 
-    transformed: dict[str, Any] = dict(
-        record
+    transformed: dict[str, Any] = deepcopy(
+        dict(record)
     )
 
     for old_name, new_name in (
@@ -317,6 +320,13 @@ def _cast_value(
         if expected_type == "integer":
             if isinstance(value, bool):
                 return False, value
+
+            if isinstance(value, float):
+                if (
+                    not math.isfinite(value)
+                    or not value.is_integer()
+                ):
+                    return False, value
 
             return True, int(value)
 
@@ -554,8 +564,15 @@ def default_validation_config() -> ValidationConfig:
     )
 
 
-
-def build_validator(config: ValidationConfig):
+def build_validator(
+    config: ValidationConfig,
+) -> Callable[
+    [
+        dict[str, Any],
+        dict[str, Any] | None,
+    ],
+    dict[str, Any],
+]:
     """
     Build a validator compatible with the format-neutral file processor.
 
@@ -569,8 +586,10 @@ def build_validator(config: ValidationConfig):
         effective_config = config
 
         if validation_config is not None:
-            effective_config = ValidationConfig.model_validate(
-                validation_config
+            effective_config = (
+                ValidationConfig.model_validate(
+                    validation_config
+                )
             )
 
         return validate_record_with_config(

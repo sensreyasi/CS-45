@@ -334,3 +334,73 @@ def test_configurable_required_columns():
             ["gene_id"],
             config,
         )
+def test_nested_transformation_preserves_original_record():
+    config = ValidationConfig(
+        rules={
+            "gene.score": FieldValidationRule(
+                required=True,
+                type="float",
+            ),
+        },
+        transformations=TransformationConfig(
+            trim_whitespace=True,
+            cast_types=True,
+        ),
+    )
+
+    original_record = {
+        "gene": {
+            "score": " 2.5 ",
+        },
+    }
+
+    result = validate_record_with_config(
+        original_record,
+        config,
+    )
+
+    assert result["accepted"] is True
+
+    assert (
+        result["record"]["gene"]["score"]
+        == 2.5
+    )
+
+    assert (
+        original_record["gene"]["score"]
+        == " 2.5 "
+    )
+def test_decimal_value_is_not_silently_cast_to_integer():
+    config = ValidationConfig(
+        rules={
+            "position": FieldValidationRule(
+                required=True,
+                type="integer",
+            ),
+        },
+        transformations=TransformationConfig(
+            cast_types=True,
+        ),
+    )
+
+    result = validate_record_with_config(
+        {
+            "position": 1.5,
+        },
+        config,
+    )
+
+    assert result["accepted"] is False
+    assert len(result["errors"]) == 1
+
+    assert (
+        result["errors"][0]["field_path"]
+        == "position"
+    )
+
+    assert (
+        result["errors"][0]["reason_code"]
+        == "INVALID_TYPE"
+    )
+
+    assert result["record"]["position"] == 1.5
