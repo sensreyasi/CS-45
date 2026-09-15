@@ -1,0 +1,20 @@
+[
+  {
+    "variant_id": "rs3001",
+    "chromosome": "1",
+    "position": 100,
+    "p_value": 0.05
+  },
+  {
+    "variant_id": "rs3002",
+    "chromosome": "2",
+    "position": "wrong",
+    "p_value": 0.01
+  },
+  {
+    "variant_id": "rs3003",
+    "chromosome": "3",
+    "position": 300,
+    "p_value": 1.5
+  }
+]
