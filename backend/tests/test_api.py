@@ -223,3 +223,30 @@ def test_reject_file_larger_than_ten_megabytes():
 
     assert response.status_code == 413
     assert "UPLOAD-005" in response.json()["detail"]
+
+def test_reject_top_level_json_object():
+    json_content = b"""{
+        "variant_id": "rs-json-1",
+        "chromosome": "1",
+        "position": 100,
+        "p_value": 0.05
+    }"""
+
+    response = client.post(
+        "/api/files/upload",
+        files={
+            "file": (
+                "single_object.json",
+                json_content,
+                "application/json",
+            )
+        },
+    )
+
+    assert response.status_code == 400
+    assert response.json() == {
+        "detail": (
+            "Top-level JSON value must be "
+            "an array of records"
+        )
+    }
