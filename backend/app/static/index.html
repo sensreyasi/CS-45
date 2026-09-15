@@ -2,23 +2,44 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+
   <meta
     name="viewport"
     content="width=device-width, initial-scale=1"
   >
+
   <meta
     name="description"
-    content="Local CSV ingestion demonstration for the CS-45 prototype."
+    content="Asynchronous scientific data ingestion prototype."
   >
+
   <title>CS-45 Scientific Data Ingestion</title>
-  <link rel="stylesheet" href="/static/styles.css">
-  <script src="/static/app.js" defer></script>
+
+  <link
+    rel="stylesheet"
+    href="/static/styles.css"
+  >
+
+  <script
+    src="/static/app.js"
+    defer
+  ></script>
 </head>
 
 <body>
   <header class="site-header">
-    <a class="brand" href="/" aria-label="CS-45 home">
-      <span class="brand-mark" aria-hidden="true">CS</span>
+    <a
+      class="brand"
+      href="/"
+      aria-label="CS-45 home"
+    >
+      <span
+        class="brand-mark"
+        aria-hidden="true"
+      >
+        CS
+      </span>
+
       <span>
         <strong>CS-45</strong>
         <small>Scientific Data Ingestion</small>
@@ -26,16 +47,26 @@
     </a>
 
     <div class="header-actions">
-      <div class="api-status" aria-live="polite">
+      <div
+        class="api-status"
+        aria-live="polite"
+      >
         <span
           id="api-status-dot"
           class="status-dot"
           aria-hidden="true"
         ></span>
-        <span id="api-status-text">Checking API</span>
+
+        <span id="api-status-text">
+          Checking API
+        </span>
       </div>
 
-      <a class="docs-link" href="/docs" target="_blank">
+      <a
+        class="docs-link"
+        href="/docs"
+        target="_blank"
+      >
         API documentation
       </a>
     </div>
@@ -43,11 +74,18 @@
 
   <main class="page-shell">
     <section class="page-introduction">
-      <p class="eyebrow">Local ingestion prototype</p>
-      <h1>Validate and ingest scientific CSV data</h1>
+      <p class="eyebrow">
+        Asynchronous ingestion prototype
+      </p>
+
+      <h1>
+        Upload and track scientific data ingestion
+      </h1>
+
       <p>
-        Upload one CSV file to run security checks, parse its records,
-        validate scientific fields and persist the result.
+        Upload a local CSV, JSON or NDJSON file,
+        queue an ingestion job, monitor its status
+        and inspect rejected records.
       </p>
     </section>
 
@@ -55,10 +93,18 @@
       <article class="panel upload-panel">
         <div class="panel-heading">
           <div>
-            <p class="step-label">Step 1</p>
-            <h2>Select a CSV file</h2>
+            <p class="step-label">
+              Step 1
+            </p>
+
+            <h2>
+              Select a data file
+            </h2>
           </div>
-          <span class="limit-badge">Maximum 10 MiB</span>
+
+          <span class="limit-badge">
+            Maximum 10 MiB
+          </span>
         </div>
 
         <form
@@ -67,28 +113,52 @@
           method="post"
           enctype="multipart/form-data"
         >
-          <label id="drop-zone" class="drop-zone" for="csv-file">
+          <label
+            id="drop-zone"
+            class="drop-zone"
+            for="csv-file"
+          >
             <input
               id="csv-file"
               class="file-input"
               name="file"
               type="file"
-              accept=".csv,text/csv"
+              accept=".csv,.json,.ndjson,text/csv,application/json,application/x-ndjson"
             >
 
-            <span class="upload-icon" aria-hidden="true">↑</span>
-            <strong>Choose a CSV file</strong>
-            <span>or drag and drop it here</span>
+            <span
+              class="upload-icon"
+              aria-hidden="true"
+            >
+              ↑
+            </span>
+
+            <strong>
+              Choose a CSV, JSON or NDJSON file
+            </strong>
+
+            <span>
+              or drag and drop it here
+            </span>
+
             <small>
-              Required columns: variant_id, chromosome,
-              position and p_value
+              The upload is queued for asynchronous
+              processing.
             </small>
           </label>
 
-          <div id="selected-file" class="selected-file" hidden>
+          <div
+            id="selected-file"
+            class="selected-file"
+            hidden
+          >
             <div>
-              <span class="selected-label">Selected file</span>
+              <span class="selected-label">
+                Selected file
+              </span>
+
               <strong id="selected-file-name"></strong>
+
               <span id="selected-file-size"></span>
             </div>
 
@@ -114,7 +184,9 @@
             type="submit"
             disabled
           >
-            <span id="upload-button-label">Process CSV</span>
+            <span id="upload-button-label">
+              Queue ingestion
+            </span>
           </button>
         </form>
       </article>
@@ -122,78 +194,109 @@
       <aside class="panel workflow-panel">
         <div class="panel-heading">
           <div>
-            <p class="step-label">Processing workflow</p>
-            <h2>What the system checks</h2>
+            <p class="step-label">
+              Processing workflow
+            </p>
+
+            <h2>
+              What happens next
+            </h2>
           </div>
         </div>
 
         <ol class="workflow-list">
           <li>
             <span>01</span>
+
             <div>
-              <strong>Upload security</strong>
-              <small>Type, content, filename and size</small>
+              <strong>
+                Upload validation
+              </strong>
+
+              <small>
+                Format, content type and size
+              </small>
             </div>
           </li>
+
           <li>
             <span>02</span>
+
             <div>
-              <strong>CSV parsing</strong>
-              <small>Structure and required columns</small>
+              <strong>
+                Job creation
+              </strong>
+
+              <small>
+                File metadata and ingestion job
+              </small>
             </div>
           </li>
+
           <li>
             <span>03</span>
+
             <div>
-              <strong>Record validation</strong>
-              <small>Required fields, types and ranges</small>
+              <strong>
+                Queue processing
+              </strong>
+
+              <small>
+                Celery worker processes the job
+              </small>
             </div>
           </li>
+
           <li>
             <span>04</span>
+
             <div>
-              <strong>Persistence</strong>
-              <small>Metadata, checksum and record outcomes</small>
+              <strong>
+                Review results
+              </strong>
+
+              <small>
+                Status, progress and rejection reasons
+              </small>
             </div>
           </li>
         </ol>
-
-        <p class="sample-hint">
-          Demonstration file:
-          <code>backend/tests/sample_data/mixed_sample.csv</code>
-        </p>
       </aside>
     </section>
 
-    <section id="result-panel" class="panel result-panel" hidden>
+    <section
+      id="result-panel"
+      class="panel result-panel"
+      hidden
+    >
       <div class="result-heading">
         <div>
-          <p class="step-label">Ingestion result</p>
-          <h2 id="result-status">Completed</h2>
+          <p class="step-label">
+            Ingestion job
+          </p>
+
+          <h2 id="result-status">
+            Queued
+          </h2>
         </div>
 
-        <button
-          id="reset-button"
-          class="secondary-button"
-          type="button"
-        >
-          Process another file
-        </button>
-      </div>
+        <div class="result-actions">
+          <button
+            id="refresh-status-button"
+            class="secondary-button"
+            type="button"
+          >
+            Refresh status
+          </button>
 
-      <div class="metric-grid">
-        <article class="metric-card total">
-          <span>Total records</span>
-          <strong id="metric-total">0</strong>
-        </article>
-        <article class="metric-card accepted">
-          <span>Accepted</span>
-          <strong id="metric-accepted">0</strong>
-        </article>
-        <article class="metric-card rejected">
-          <span>Rejected</span>
-          <strong id="metric-rejected">0</strong>
-        </article>
+          <button
+            id="reset-button"
+            class="secondary-button"
+            type="button"
+          >
+            Upload another file
+          </button>
+        </div>
       </div>
 
       <dl class="result-details">
@@ -201,11 +304,162 @@
           <dt>Filename</dt>
           <dd id="result-filename">—</dd>
         </div>
+
         <div>
           <dt>Job ID</dt>
           <dd id="result-job-id">—</dd>
         </div>
       </dl>
+
+      <div class="metric-grid">
+        <article class="metric-card total">
+          <span>
+            Total records
+          </span>
+
+          <strong id="metric-total">
+            0
+          </strong>
+        </article>
+
+        <article class="metric-card">
+          <span>
+            Processed
+          </span>
+
+          <strong id="metric-processed">
+            0
+          </strong>
+        </article>
+
+        <article class="metric-card accepted">
+          <span>
+            Accepted
+          </span>
+
+          <strong id="metric-accepted">
+            0
+          </strong>
+        </article>
+
+        <article class="metric-card rejected">
+          <span>
+            Rejected
+          </span>
+
+          <strong id="metric-rejected">
+            0
+          </strong>
+        </article>
+
+        <article class="metric-card rejected">
+          <span>
+            Validation errors
+          </span>
+
+          <strong id="metric-errors">
+            0
+          </strong>
+        </article>
+      </div>
+
+      <p
+        id="status-message"
+        class="form-message is-info"
+        aria-live="polite"
+      >
+        Waiting for status information.
+      </p>
+    </section>
+
+    <section
+      id="rejection-panel"
+      class="panel result-panel"
+      hidden
+    >
+      <div class="result-heading">
+        <div>
+          <p class="step-label">
+            Rejection details
+          </p>
+
+          <h2>
+            Rejected records
+          </h2>
+        </div>
+
+        <span
+          id="rejection-count"
+          class="limit-badge"
+        >
+          0 rejected
+        </span>
+      </div>
+
+      <p
+        id="rejection-message"
+        class="form-message is-info"
+        hidden
+      ></p>
+
+      <div
+        id="rejection-table-wrapper"
+        class="rejection-table-wrapper"
+        hidden
+      >
+        <table class="rejection-table">
+          <thead>
+            <tr>
+              <th scope="col">
+                Record
+              </th>
+
+              <th scope="col">
+                Source line
+              </th>
+
+              <th scope="col">
+                Field
+              </th>
+
+              <th scope="col">
+                Reason
+              </th>
+
+              <th scope="col">
+                Message
+              </th>
+            </tr>
+          </thead>
+
+          <tbody id="rejection-table-body">
+          </tbody>
+        </table>
+      </div>
+
+      <div class="pagination-actions">
+        <button
+          id="previous-rejections-button"
+          class="secondary-button"
+          type="button"
+          disabled
+        >
+          Previous
+        </button>
+
+        <span id="rejection-page-status">
+          No rejection data
+        </span>
+
+        <button
+          id="next-rejections-button"
+          class="secondary-button"
+          type="button"
+          disabled
+        >
+          Next
+        </button>
+      </div>
     </section>
   </main>
 

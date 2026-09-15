@@ -326,3 +326,78 @@ def test_s3_download_failure_is_wrapped():
             "raw/missing.json",
             io.BytesIO(),
         )
+def test_delete_object_accepts_own_s3_reference():
+    client = FakeS3Client()
+    client.deletes = []
+
+    def delete_object(**kwargs):
+        client.deletes.append(kwargs)
+
+    client.delete_object = delete_object
+
+    service = make_service(client)
+
+    service.delete_object(
+        "s3://cs45-raw/raw/delete-test.json"
+    )
+
+    assert client.deletes == [
+        {
+            "Bucket": "cs45-raw",
+            "Key": "raw/delete-test.json",
+        }
+    ]
+
+
+def test_download_accepts_own_s3_reference():
+    client = FakeS3Client()
+    service = make_service(client)
+
+    content = b"s3-reference-download"
+    response_body = TrackingBody(content)
+    requests = []
+
+    def get_object(**kwargs):
+        requests.append(kwargs)
+
+        return {
+            "Body": response_body,
+        }
+
+    client.get_object = get_object
+
+    output = io.BytesIO()
+
+    service.download_to_stream(
+        "s3://cs45-raw/raw/download.json",
+        output,
+        chunk_size=4,
+    )
+
+    assert requests == [
+        {
+            "Bucket": "cs45-raw",
+            "Key": "raw/download.json",
+        }
+    ]
+
+    assert output.getvalue() == content
+    assert output.tell() == 0
+    assert response_body.was_closed is True
+
+
+def test_s3_reference_for_different_bucket_is_rejected():
+    client = FakeS3Client()
+    service = make_service(client)
+
+    with pytest.raises(
+        StorageError,
+        match="different bucket",
+    ):
+        service.download_to_stream(
+            (
+                "s3://different-bucket/"
+                "raw/download.json"
+            ),
+            io.BytesIO(),
+        )

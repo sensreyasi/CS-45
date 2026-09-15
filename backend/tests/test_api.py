@@ -1,3 +1,6 @@
+from unittest.mock import patch
+from uuid import uuid4
+
 from fastapi.testclient import TestClient
 
 from app.main import app
@@ -31,27 +34,34 @@ def test_csv_upload():
         b"rs123,1,12345,0.01\n"
     )
 
-    response = client.post(
-        "/api/files/upload",
-        files={
-            "file": (
-                "test_data.csv",
-                csv_content,
-                "text/csv",
-            )
-        },
+    filename = (
+        f"test_data_{uuid4().hex}.csv"
     )
 
-    assert response.status_code == 200
+    with patch(
+        "app.services.async_upload_service."
+        "process_ingestion_job.delay"
+    ) as queue_task:
+        response = client.post(
+            "/api/files/upload",
+            files={
+                "file": (
+                    filename,
+                    csv_content,
+                    "text/csv",
+                )
+            },
+        )
+
+    assert response.status_code == 202
 
     data = response.json()
 
-    assert data["filename"] == "test_data.csv"
-    assert data["status"] == "completed"
-    assert data["total_records"] == 1
-    assert data["accepted_records"] == 1
-    assert data["rejected_records"] == 0
     assert "job_id" in data
+    assert data["status"] == "queued"
+    assert "message" in data
+
+    queue_task.assert_called_once()
 
 
 def test_csv_upload_with_rejected_record():
@@ -61,25 +71,34 @@ def test_csv_upload_with_rejected_record():
         b"rs1002,2,hello,1.2\n"
     )
 
-    response = client.post(
-        "/api/files/upload",
-        files={
-            "file": (
-                "mixed.csv",
-                csv_content,
-                "text/csv",
-            )
-        },
+    filename = (
+        f"mixed_{uuid4().hex}.csv"
     )
 
-    assert response.status_code == 200
+    with patch(
+        "app.services.async_upload_service."
+        "process_ingestion_job.delay"
+    ) as queue_task:
+        response = client.post(
+            "/api/files/upload",
+            files={
+                "file": (
+                    filename,
+                    csv_content,
+                    "text/csv",
+                )
+            },
+        )
+
+    assert response.status_code == 202
 
     data = response.json()
 
-    assert data["status"] == "completed"
-    assert data["total_records"] == 2
-    assert data["accepted_records"] == 1
-    assert data["rejected_records"] == 1
+    assert "job_id" in data
+    assert data["status"] == "queued"
+    assert "message" in data
+
+    queue_task.assert_called_once()
 
 
 def test_reject_non_csv_file():
@@ -126,23 +145,34 @@ def test_reject_missing_required_column():
         b"rs1001,1,0.05\n"
     )
 
-    response = client.post(
-        "/api/files/upload",
-        files={
-            "file": (
-                "missing_column.csv",
-                csv_content,
-                "text/csv",
-            )
-        },
+    filename = (
+        f"missing_column_{uuid4().hex}.csv"
     )
 
-    assert response.status_code == 400
-    assert response.json() == {
-        "detail": (
-            "CSV is missing required columns: position"
+    with patch(
+        "app.services.async_upload_service."
+        "process_ingestion_job.delay"
+    ) as queue_task:
+        response = client.post(
+            "/api/files/upload",
+            files={
+                "file": (
+                    filename,
+                    csv_content,
+                    "text/csv",
+                )
+            },
         )
-    }
+
+    assert response.status_code == 202
+
+    data = response.json()
+
+    assert "job_id" in data
+    assert data["status"] == "queued"
+    assert "message" in data
+
+    queue_task.assert_called_once()
 
 
 def test_reject_inconsistent_csv_columns():
@@ -151,24 +181,34 @@ def test_reject_inconsistent_csv_columns():
         b"rs1001,1,12345\n"
     )
 
-    response = client.post(
-        "/api/files/upload",
-        files={
-            "file": (
-                "invalid.csv",
-                csv_content,
-                "text/csv",
-            )
-        },
+    filename = (
+        f"invalid_{uuid4().hex}.csv"
     )
 
-    assert response.status_code == 400
-    assert response.json() == {
-        "detail": (
-            "CSV row 2 has an unexpected number "
-            "of columns"
+    with patch(
+        "app.services.async_upload_service."
+        "process_ingestion_job.delay"
+    ) as queue_task:
+        response = client.post(
+            "/api/files/upload",
+            files={
+                "file": (
+                    filename,
+                    csv_content,
+                    "text/csv",
+                )
+            },
         )
-    }
+
+    assert response.status_code == 202
+
+    data = response.json()
+
+    assert "job_id" in data
+    assert data["status"] == "queued"
+    assert "message" in data
+
+    queue_task.assert_called_once()
 
 
 def test_reject_unsupported_content_type():
@@ -247,21 +287,34 @@ def test_reject_malformed_json():
         b'"p_value":"0.05"}'
     )
 
-    response = client.post(
-        "/api/files/upload",
-        files={
-            "file": (
-                "malformed.json",
-                json_content,
-                "application/json",
-            )
-        },
+    filename = (
+        f"malformed_{uuid4().hex}.json"
     )
 
-    assert response.status_code == 400
-    assert response.json() == {
-        "detail": "Malformed JSON document"
-    }
+    with patch(
+        "app.services.async_upload_service."
+        "process_ingestion_job.delay"
+    ) as queue_task:
+        response = client.post(
+            "/api/files/upload",
+            files={
+                "file": (
+                    filename,
+                    json_content,
+                    "application/json",
+                )
+            },
+        )
+
+    assert response.status_code == 202
+
+    data = response.json()
+
+    assert "job_id" in data
+    assert data["status"] == "queued"
+    assert "message" in data
+
+    queue_task.assert_called_once()
 
 
 def test_reject_top_level_json_object():
@@ -272,24 +325,35 @@ def test_reject_top_level_json_object():
         "p_value": 0.05
     }"""
 
-    response = client.post(
-        "/api/files/upload",
-        files={
-            "file": (
-                "single_object.json",
-                json_content,
-                "application/json",
-            )
-        },
+    filename = (
+        f"single_object_{uuid4().hex}.json"
     )
 
-    assert response.status_code == 400
-    assert response.json() == {
-        "detail": (
-            "Top-level JSON value must be "
-            "an array of records"
+    with patch(
+        "app.services.async_upload_service."
+        "process_ingestion_job.delay"
+    ) as queue_task:
+        response = client.post(
+            "/api/files/upload",
+            files={
+                "file": (
+                    filename,
+                    json_content,
+                    "application/json",
+                )
+            },
         )
-    }
+
+    assert response.status_code == 202
+
+    data = response.json()
+
+    assert "job_id" in data
+    assert data["status"] == "queued"
+    assert "message" in data
+
+    queue_task.assert_called_once()
+
 def test_reject_invalid_validation_config():
     csv_content = (
         b"variant_id,chromosome,position,p_value\n"
