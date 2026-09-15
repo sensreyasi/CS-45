@@ -14,12 +14,16 @@ from app.services.ndjson_reader import (
 )
 
 Validator = Callable[
-    [dict[str, Any]],
+    [
+        dict[str, Any],
+        dict[str, Any] | None,
+    ],
     list[Any] | str | None,
 ]
 
 BatchWriter = Callable[
     [
+        str,
         int,
         list[dict[str, Any]],
         list[dict[str, Any]],
@@ -28,7 +32,7 @@ BatchWriter = Callable[
 ]
 
 CheckpointCallback = Callable[
-    [int, int],
+    [str, int, int],
     None,
 ]
 
@@ -128,10 +132,13 @@ def _normalise_validation_errors(
 def process_file(
     file_location: str | Path,
     source_format: str,
+    job_id: str,
+    validation_config: dict[str, Any] | None = None,
     validator: Validator | None = None,
     batch_writer: BatchWriter | None = None,
     checkpoint_callback: CheckpointCallback | None = None,
     batch_size: int = 1000,
+    start_batch: int = 1,
 ) -> dict[str, int]:
     """
     Process one file in bounded batches.
@@ -141,6 +148,15 @@ def process_file(
 
     Only one batch is held for processing at a time.
     """
+    if not job_id or not job_id.strip():
+        raise ValueError(
+            "job_id must not be empty"
+        )
+
+    if start_batch < 1:
+        raise ValueError(
+             "start_batch must be greater than or equal to 1"
+        )
 
     processed_count = 0
     accepted_count = 0
@@ -160,6 +176,9 @@ def process_file(
         ),
         start=1,
     ):
+        if batch_number < start_batch:
+            continue
+
         accepted_batch: list[dict[str, Any]] = []
         rejected_batch: list[dict[str, Any]] = []
 
@@ -172,7 +191,8 @@ def process_file(
 
             if not errors and validator is not None:
                 validation_result = validator(
-                    item["payload"]
+                    item["payload"],
+                    validation_config,
                 )
 
                 errors = _normalise_validation_errors(
@@ -202,6 +222,7 @@ def process_file(
 
         if batch_writer is not None:
             batch_writer(
+                job_id,
                 batch_number,
                 accepted_batch,
                 rejected_batch,
@@ -211,6 +232,7 @@ def process_file(
 
         if checkpoint_callback is not None:
             checkpoint_callback(
+                job_id,
                 batch_number,
                 processed_count,
             )
