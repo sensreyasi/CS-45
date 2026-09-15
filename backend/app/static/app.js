@@ -999,9 +999,22 @@ form.addEventListener(
       showQueuedJob(payload);
 
       showMessage(
-        "The file was accepted and the ingestion job was queued.",
+        payload.message
+          || "The ingestion request was accepted.",
         "info"
       );
+
+      const returnedStatus = String(
+        payload.status || ""
+      ).toLowerCase();
+
+      if (
+        returnedStatus === "completed"
+        || returnedStatus
+          === "completed_with_errors"
+      ) {
+        await refreshJobStatus();
+      }
     } catch (error) {
       const message = (
         error instanceof Error

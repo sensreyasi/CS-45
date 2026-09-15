@@ -260,6 +260,36 @@ def test_demo_javascript_handles_completed_with_errors():
         in response.text
     )
 
+def test_demo_javascript_restores_duplicate_job_status():
+    response = client.get(
+        "/static/app.js"
+    )
+
+    assert response.status_code == 200
+
+    javascript = response.text
+
+    assert "payload.message" in javascript
+    assert "returnedStatus" in javascript
+    assert '"completed"' in javascript
+
+    assert (
+        '"completed_with_errors"'
+        in javascript
+    )
+
+    assert (
+        "await refreshJobStatus()"
+        in javascript
+    )
+
+    assert (
+        (
+            "The file was accepted and the "
+            "ingestion job was queued."
+        )
+        not in javascript
+    )
 
 @pytest.mark.parametrize(
     (
