@@ -56,7 +56,7 @@ PostgreSQL Redis    MinIO
 
 ## 3. Updated Trust Boundaries
 
-![CS-45 Week 6 Trust Boundaries](week6-trust-boundaries.png)
+![CS-45 Week 6 Trust Boundaries](Week6_Trust_boundaries.png)
 
 These boundaries cover both current infrastructure and planned Phase 2 flows. Controls listed below are requirements or proposals unless explicitly supported by the verification evidence in Section 6. No host port mapping does not, by itself, restrict access between services sharing the Docker network.
 
