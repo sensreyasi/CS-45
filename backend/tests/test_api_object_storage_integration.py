@@ -1,4 +1,5 @@
 import json
+from unittest.mock import patch
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
@@ -15,6 +16,9 @@ from app.models.database_models import (
 from app.services.storage_service import (
     StorageError,
 )
+from app.tasks.ingestion_tasks import (
+    process_ingestion_job,
+)
 
 
 client = TestClient(app)
@@ -27,6 +31,18 @@ class FakeStorageService:
     ):
         self.objects = {}
         self.fail_on_suffix = fail_on_suffix
+
+    @staticmethod
+    def normalise_storage_key(
+        storage_key,
+    ):
+        if storage_key.startswith("s3://"):
+            return storage_key.split(
+                "/",
+                3,
+            )[-1]
+
+        return storage_key
 
     def store_stream(
         self,
@@ -51,10 +67,35 @@ class FakeStorageService:
 
         return f"s3://test-bucket/{storage_key}"
 
+    def download_to_stream(
+        self,
+        storage_key,
+        output_stream,
+    ):
+        storage_key = self.normalise_storage_key(
+            storage_key
+        )
+
+        if storage_key not in self.objects:
+            raise StorageError(
+                f"object not found: {storage_key}"
+            )
+
+        output_stream.write(
+            self.objects[storage_key]
+        )
+        output_stream.seek(0)
+
     def delete_object(
         self,
         storage_key,
     ):
+        if storage_key.startswith("s3://"):
+            storage_key = storage_key.split(
+                "/",
+                3,
+            )[-1]
+
         self.objects.pop(
             storage_key,
             None,
@@ -88,24 +129,41 @@ def test_api_stores_raw_upload_in_object_storage():
     dataset_id = None
 
     try:
-        response = client.post(
-            "/api/files/upload",
-            files={
-                "file": (
-                    filename,
-                    content,
-                    "application/json",
-                )
-            },
-        )
+        with patch(
+            "app.services.async_upload_service."
+            "process_ingestion_job.delay"
+        ) as queue_task:
+            response = client.post(
+                "/api/files/upload",
+                files={
+                    "file": (
+                        filename,
+                        content,
+                        "application/json",
+                    )
+                },
+            )
 
-        assert response.status_code == 200
+        assert response.status_code == 202
 
         response_data = response.json()
         job_id = response_data["job_id"]
 
-        # One raw object and two result objects
-        # must be stored.
+        assert response_data["status"] == "queued"
+
+        queue_task.assert_called_once_with(job_id)
+
+        with patch(
+            "app.tasks.ingestion_tasks."
+            "_get_storage_service",
+            return_value=storage,
+        ):
+            worker_result = (
+                process_ingestion_job.run(job_id)
+            )
+
+        assert worker_result["status"] == "completed"
+
         assert len(storage.objects) == 3
 
         raw_keys = [
@@ -118,10 +176,7 @@ def test_api_stores_raw_upload_in_object_storage():
 
         raw_storage_key = raw_keys[0]
 
-        assert raw_storage_key.endswith(
-            ".json"
-        )
-
+        assert raw_storage_key.endswith(".json")
         assert (
             storage.objects[raw_storage_key]
             == content
@@ -155,19 +210,14 @@ def test_api_stores_raw_upload_in_object_storage():
             accepted_lines[0]
         )
 
-        assert accepted_result[
-            "record_index"
-        ] == 1
-
+        assert accepted_result["record_index"] == 1
         assert (
-            accepted_result[
-                "record_data"
-            ]["variant_id"]
+            accepted_result["record_data"][
+                "variant_id"
+            ]
             == "rs-storage-1"
         )
 
-        # This input has no rejected records, so the
-        # rejected result object is intentionally empty.
         assert (
             storage.objects[
                 rejected_output_key
@@ -191,9 +241,8 @@ def test_api_stores_raw_upload_in_object_storage():
                 )
             ).one()
 
-            assert (
-                file_asset.stored_filename
-                == raw_storage_key
+            assert file_asset.stored_filename.endswith(
+                raw_storage_key
             )
 
             job = database_session.scalars(
@@ -204,12 +253,10 @@ def test_api_stores_raw_upload_in_object_storage():
             ).one()
 
             assert job.status == "completed"
-
             assert (
                 job.accepted_output_location
                 == accepted_output_key
             )
-
             assert (
                 job.rejected_output_location
                 == rejected_output_key
@@ -261,7 +308,7 @@ def test_database_failure_removes_raw_storage_object(
         )
 
     monkeypatch.setattr(
-        "app.services.ingestion_service."
+        "app.services.async_upload_service."
         "create_dataset",
         force_database_failure,
     )
@@ -284,9 +331,12 @@ def test_database_failure_removes_raw_storage_object(
         )
 
         assert response.status_code == 500
+        assert response.json() == {
+            "detail": "Ingestion setup failed"
+        }
 
-        # Raw upload was stored first but must
-        # be removed after database failure.
+        # The raw upload was stored before database
+        # setup, so it must be removed after failure.
         assert storage.objects == {}
 
     finally:
@@ -294,6 +344,7 @@ def test_database_failure_removes_raw_storage_object(
             get_storage_service,
             None,
         )
+
 
 def test_result_upload_failure_removes_partial_result():
     storage = FakeStorageService(
@@ -310,10 +361,10 @@ def test_result_upload_failure_removes_partial_result():
 
     content = b"""[
         {
-            "variant_id": "rs-result-failure",
-            "chromosome": "1",
-            "position": 12345,
-            "p_value": 0.05
+        "variant_id": "rs-result-failure",
+        "chromosome": "1",
+        "position": 12345,
+        "p_value": 0.05
         }
     ]"""
 
@@ -325,20 +376,42 @@ def test_result_upload_failure_removes_partial_result():
     dataset_id = None
 
     try:
-        response = failure_client.post(
-            "/api/files/upload",
-            files={
-                "file": (
-                    f"{unique_name}.json",
-                    content,
-                    "application/json",
-                )
-            },
-        )
+        with patch(
+            "app.services.async_upload_service."
+            "process_ingestion_job.delay"
+        ) as queue_task:
+            response = failure_client.post(
+                "/api/files/upload",
+                files={
+                    "file": (
+                        f"{unique_name}.json",
+                        content,
+                        "application/json",
+                    )
+                },
+            )
 
-        # Storage failures use the API's existing
-        # service-unavailable contract.
-        assert response.status_code == 503
+        assert response.status_code == 202
+
+        response_data = response.json()
+        job_id = response_data["job_id"]
+
+        queue_task.assert_called_once_with(job_id)
+
+        with patch(
+            "app.tasks.ingestion_tasks."
+            "_get_storage_service",
+            return_value=storage,
+        ):
+            worker_result = (
+                process_ingestion_job.run(job_id)
+            )
+
+        assert worker_result["status"] == "failed"
+        assert (
+            worker_result["message"]
+            == "Worker processing failed"
+        )
 
         raw_keys = [
             storage_key
@@ -352,11 +425,10 @@ def test_result_upload_failure_removes_partial_result():
             if storage_key.startswith("results/")
         ]
 
-        # The raw object belongs to the failed job and
-        # remains available for auditing or retry.
+        # The raw object remains available for retry.
         assert len(raw_keys) == 1
 
-        # The accepted result was uploaded first, but
+        # The accepted result was uploaded first but
         # must be removed when rejected upload fails.
         assert result_keys == []
 
@@ -384,17 +456,14 @@ def test_result_upload_failure_removes_partial_result():
             ).one()
 
             assert job.status == "failed"
-
             assert (
-                "forced result upload failure"
-                in job.error_message
+                job.error_message
+                == "Worker processing failed"
             )
-
             assert (
                 job.accepted_output_location
                 is None
             )
-
             assert (
                 job.rejected_output_location
                 is None
@@ -414,7 +483,5 @@ def test_result_upload_failure_removes_partial_result():
                 )
 
                 if dataset is not None:
-                    database_session.delete(
-                        dataset
-                    )
+                    database_session.delete(dataset)
                     database_session.commit()

@@ -1,9 +1,9 @@
+from unittest.mock import patch
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-import app.services.ingestion_service as ingestion_service
 from app.database.connection import SessionLocal
 from app.main import app
 from app.models.database_models import (
@@ -15,12 +15,69 @@ from app.models.database_models import (
     JobCheckpoint,
     RejectedRecord,
 )
+from app.services.batch_persistence_service import (
+    commit_ingestion_batch as real_commit_ingestion_batch,
+)
+from app.tasks.ingestion_tasks import (
+    process_ingestion_job,
+)
 
 
 client = TestClient(
     app,
     raise_server_exceptions=False,
 )
+
+
+def upload_and_run_worker(
+    *,
+    filename,
+    content,
+    content_type,
+):
+    with patch(
+        "app.services.async_upload_service."
+        "process_ingestion_job.delay"
+    ) as queue_task:
+        response = client.post(
+            "/api/files/upload",
+            files={
+                "file": (
+                    filename,
+                    content,
+                    content_type,
+                )
+            },
+        )
+
+    assert response.status_code == 202
+
+    response_data = response.json()
+    job_id = response_data["job_id"]
+
+    assert response_data["status"] == "queued"
+
+    queue_task.assert_called_once_with(job_id)
+
+    worker_result = process_ingestion_job.run(
+        job_id
+    )
+
+    return job_id, worker_result
+
+
+def cleanup_dataset(dataset_name):
+    with SessionLocal() as database_session:
+        datasets = database_session.scalars(
+            select(Dataset).where(
+                Dataset.name == dataset_name
+            )
+        ).all()
+
+        for dataset in datasets:
+            database_session.delete(dataset)
+
+        database_session.commit()
 
 
 def test_fatal_failure_removes_partial_output(
@@ -44,37 +101,34 @@ def test_fatal_failure_removes_partial_output(
         )
 
     monkeypatch.setattr(
-        "app.services.ingestion_service."
+        "app.tasks.ingestion_tasks."
         "commit_ingestion_batch",
         force_fatal_failure,
     )
 
-    response = client.post(
-        "/api/files/upload",
-        files={
-            "file": (
-                filename,
-                csv_content,
-                "text/csv",
-            )
-        },
-    )
-
-    assert response.status_code == 500
-
-    dataset_id = None
+    job_id = None
 
     try:
+        job_id, worker_result = (
+            upload_and_run_worker(
+                filename=filename,
+                content=csv_content,
+                content_type="text/csv",
+            )
+        )
+
+        assert worker_result["status"] == "failed"
+        assert (
+            worker_result["message"]
+            == "Worker processing failed"
+        )
+
         with SessionLocal() as database_session:
             dataset = database_session.scalars(
                 select(Dataset).where(
                     Dataset.name == unique_name
                 )
-            ).first()
-
-            assert dataset is not None
-
-            dataset_id = dataset.id
+            ).one()
 
             file_asset = database_session.scalars(
                 select(FileAsset).where(
@@ -90,45 +144,32 @@ def test_fatal_failure_removes_partial_output(
                 )
             ).one()
 
+            assert str(job.job_id) == job_id
             assert job.status == "failed"
-
             assert (
-                "forced rejected-record failure"
-                in job.error_message
+                job.error_message
+                == "Worker processing failed"
             )
 
-            accepted_rows = (
-                database_session.scalars(
-                    select(AcceptedRecord).where(
-                        AcceptedRecord.job_id
-                        == job.job_id
-                    )
-                ).all()
-            )
+            accepted_rows = database_session.scalars(
+                select(AcceptedRecord).where(
+                    AcceptedRecord.job_id
+                    == job.job_id
+                )
+            ).all()
 
-            rejected_rows = (
-                database_session.scalars(
-                    select(RejectedRecord).where(
-                        RejectedRecord.job_id
-                        == job.job_id
-                    )
-                ).all()
-            )
+            rejected_rows = database_session.scalars(
+                select(RejectedRecord).where(
+                    RejectedRecord.job_id
+                    == job.job_id
+                )
+            ).all()
 
             assert accepted_rows == []
             assert rejected_rows == []
 
     finally:
-        if dataset_id is not None:
-            with SessionLocal() as database_session:
-                dataset = database_session.get(
-                    Dataset,
-                    dataset_id,
-                )
-
-                if dataset is not None:
-                    database_session.delete(dataset)
-                    database_session.commit()
+        cleanup_dataset(unique_name)
 
 
 def test_same_file_can_retry_after_fatal_failure(
@@ -151,103 +192,75 @@ def test_same_file_can_retry_after_fatal_failure(
         )
 
     monkeypatch.setattr(
-        "app.services.ingestion_service."
+        "app.tasks.ingestion_tasks."
         "commit_ingestion_batch",
         force_fatal_failure,
     )
 
-    first_response = client.post(
-        "/api/files/upload",
-        files={
-            "file": (
-                filename,
-                csv_content,
-                "text/csv",
-            )
-        },
-    )
-
-    assert first_response.status_code == 500
-
     failed_job_id = None
 
     try:
+        failed_job_id, first_result = (
+            upload_and_run_worker(
+                filename=filename,
+                content=csv_content,
+                content_type="text/csv",
+            )
+        )
+
+        assert first_result["status"] == "failed"
+
         with SessionLocal() as database_session:
-            first_dataset = database_session.scalars(
-                select(Dataset).where(
-                    Dataset.name == unique_name
-                )
-            ).one()
-
-            first_file = database_session.scalars(
-                select(FileAsset).where(
-                    FileAsset.dataset_id
-                    == first_dataset.id
-                )
-            ).one()
-
-            failed_job = database_session.scalars(
-                select(IngestionJob).where(
-                    IngestionJob.file_id
-                    == first_file.id
-                )
-            ).one()
-
-            failed_job_id = str(
-                failed_job.job_id
+            failed_job = database_session.get(
+                IngestionJob,
+                failed_job_id,
             )
 
+            assert failed_job is not None
             assert failed_job.status == "failed"
 
-            failed_accepted = (
-                database_session.scalars(
-                    select(AcceptedRecord).where(
-                        AcceptedRecord.job_id
-                        == failed_job.job_id
-                    )
-                ).all()
-            )
+            failed_accepted = database_session.scalars(
+                select(AcceptedRecord).where(
+                    AcceptedRecord.job_id
+                    == failed_job_id
+                )
+            ).all()
 
-            failed_rejected = (
-                database_session.scalars(
-                    select(RejectedRecord).where(
-                        RejectedRecord.job_id
-                        == failed_job.job_id
-                    )
-                ).all()
-            )
+            failed_rejected = database_session.scalars(
+                select(RejectedRecord).where(
+                    RejectedRecord.job_id
+                    == failed_job_id
+                )
+            ).all()
 
             assert failed_accepted == []
             assert failed_rejected == []
 
-        # Restore the real atomic batch writer
-        # before retrying the same upload.
+        # Restore the real worker batch writer.
         monkeypatch.undo()
 
-        second_response = client.post(
-            "/api/files/upload",
-            files={
-                "file": (
-                    filename,
-                    csv_content,
-                    "text/csv",
-                )
-            },
+        completed_job_id, second_result = (
+            upload_and_run_worker(
+                filename=filename,
+                content=csv_content,
+                content_type="text/csv",
+            )
         )
 
-        assert second_response.status_code == 200
-
-        second_data = second_response.json()
-
-        completed_job_id = second_data[
-            "job_id"
-        ]
-
         assert completed_job_id != failed_job_id
-        assert second_data["status"] == "completed"
-        assert second_data["total_records"] == 1
-        assert second_data["accepted_records"] == 1
-        assert second_data["rejected_records"] == 0
+        assert second_result["status"] == "completed"
+        assert (
+            second_result["processed_records"]
+            == 1
+        )
+        assert (
+            second_result["accepted_records"]
+            == 1
+        )
+        assert (
+            second_result["rejected_records"]
+            == 0
+        )
 
         with SessionLocal() as database_session:
             datasets = database_session.scalars(
@@ -256,7 +269,6 @@ def test_same_file_can_retry_after_fatal_failure(
                 )
             ).all()
 
-            # A retry remains under the same logical dataset.
             assert len(datasets) == 1
 
             dataset = datasets[0]
@@ -272,8 +284,6 @@ def test_same_file_can_retry_after_fatal_failure(
                 )
             ).all()
 
-            # Both attempts have identical content, so they
-            # refer to the same persisted dataset version.
             assert len(versions) == 1
             assert versions[0].version_number == 1
 
@@ -296,8 +306,7 @@ def test_same_file_can_retry_after_fatal_failure(
                     IngestionJob.file_id.in_(
                         [
                             file_asset.id
-                            for file_asset
-                            in file_assets
+                            for file_asset in file_assets
                         ]
                     )
                 )
@@ -321,17 +330,14 @@ def test_same_file_can_retry_after_fatal_failure(
                 if job.status == "completed"
             )
 
-            completed_rows = (
-                database_session.scalars(
-                    select(AcceptedRecord).where(
-                        AcceptedRecord.job_id
-                        == completed_job.job_id
-                    )
-                ).all()
-            )
+            completed_rows = database_session.scalars(
+                select(AcceptedRecord).where(
+                    AcceptedRecord.job_id
+                    == completed_job.job_id
+                )
+            ).all()
 
             assert len(completed_rows) == 1
-
             assert (
                 completed_rows[0]
                 .record_data["variant_id"]
@@ -339,17 +345,7 @@ def test_same_file_can_retry_after_fatal_failure(
             )
 
     finally:
-        with SessionLocal() as database_session:
-            datasets = database_session.scalars(
-                select(Dataset).where(
-                    Dataset.name == unique_name
-                )
-            ).all()
-
-            for dataset in datasets:
-                database_session.delete(dataset)
-
-            database_session.commit()
+        cleanup_dataset(unique_name)
 
 
 def test_failure_after_first_batch_preserves_committed_batch(
@@ -367,12 +363,10 @@ def test_failure_after_first_batch_preserves_committed_batch(
         b"rs-second,2,200,0.10\n"
     )
 
-    real_commit_ingestion_batch = (
-        ingestion_service.commit_ingestion_batch
-    )
-
     def fail_second_batch(*args, **kwargs):
-        batch_number = kwargs.get("batch_number")
+        batch_number = kwargs.get(
+            "batch_number"
+        )
 
         if batch_number is None and len(args) >= 3:
             batch_number = args[2]
@@ -387,33 +381,34 @@ def test_failure_after_first_batch_preserves_committed_batch(
             **kwargs,
         )
 
-    # Force each input record into a separate batch.
     monkeypatch.setattr(
-        ingestion_service,
-        "DEFAULT_BATCH_SIZE",
+        "app.tasks.ingestion_tasks.BATCH_SIZE",
         1,
     )
 
     monkeypatch.setattr(
-        ingestion_service,
+        "app.tasks.ingestion_tasks."
         "commit_ingestion_batch",
         fail_second_batch,
     )
 
-    response = client.post(
-        "/api/files/upload",
-        files={
-            "file": (
-                filename,
-                csv_content,
-                "text/csv",
-            )
-        },
-    )
-
-    assert response.status_code == 500
+    job_id = None
 
     try:
+        job_id, worker_result = (
+            upload_and_run_worker(
+                filename=filename,
+                content=csv_content,
+                content_type="text/csv",
+            )
+        )
+
+        assert worker_result["status"] == "failed"
+        assert (
+            worker_result["message"]
+            == "Worker processing failed"
+        )
+
         with SessionLocal() as database_session:
             dataset = database_session.scalars(
                 select(Dataset).where(
@@ -436,10 +431,9 @@ def test_failure_after_first_batch_preserves_committed_batch(
             ).one()
 
             assert job.status == "failed"
-
             assert (
                 job.error_message
-                == "forced second-batch failure"
+                == "Worker processing failed"
             )
 
             accepted_rows = database_session.scalars(
@@ -467,8 +461,7 @@ def test_failure_after_first_batch_preserves_committed_batch(
                 )
             ).all()
 
-            # Batch 1 was committed before batch 2 failed.
-            # Its row and checkpoint must remain together.
+            # Batch 1 remains committed after batch 2 fails.
             assert len(accepted_rows) == 1
             assert accepted_rows[0].row_number == 1
             assert (
@@ -492,14 +485,4 @@ def test_failure_after_first_batch_preserves_committed_batch(
             assert checkpoint.error_count == 0
 
     finally:
-        with SessionLocal() as database_session:
-            datasets = database_session.scalars(
-                select(Dataset).where(
-                    Dataset.name == unique_name
-                )
-            ).all()
-
-            for dataset in datasets:
-                database_session.delete(dataset)
-
-            database_session.commit()
+        cleanup_dataset(unique_name)

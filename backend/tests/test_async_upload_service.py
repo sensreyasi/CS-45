@@ -3,6 +3,9 @@ from unittest.mock import Mock, patch
 
 import pytest
 
+from app.schemas.validation_config import (
+    default_scientific_validation_config,
+)
 from app.services.async_upload_service import (
     _get_source_format,
     create_and_queue_ingestion,
@@ -45,7 +48,20 @@ def test_get_source_format_rejects_unsupported_file():
 def test_create_and_queue_ingestion_records_provenance():
     database_session = Mock()
 
+    expected_validation_config = (
+        default_scientific_validation_config()
+        .model_dump(mode="json")
+    )
+
     with patch(
+        "app.services.async_upload_service."
+        "_find_existing_dataset",
+        return_value=None,
+    ), patch(
+        "app.services.async_upload_service."
+        "_find_dataset_version",
+        return_value=None,
+    ), patch(
         "app.services.async_upload_service."
         "create_dataset",
         return_value=SimpleNamespace(
@@ -73,7 +89,7 @@ def test_create_and_queue_ingestion_records_provenance():
         "app.services.async_upload_service."
         "process_ingestion_job.delay",
     ) as queue_task:
-        job_id = create_and_queue_ingestion(
+        result = create_and_queue_ingestion(
             database_session=database_session,
             original_filename="sample.json",
             stored_filename=(
@@ -83,12 +99,17 @@ def test_create_and_queue_ingestion_records_provenance():
             checksum_sha256="a" * 64,
         )
 
+    assert result.status == "queued"
+    assert result.duplicate is False
+
+    job_id = result.job_id
+
     create_dataset.assert_called_once_with(
         database_session=database_session,
         name="sample",
         description=(
             "Automatically created from "
-            "an uploaded file"
+            "an uploaded JSON file"
         ),
     )
 
@@ -121,6 +142,9 @@ def test_create_and_queue_ingestion_records_provenance():
         job_id=job_id,
         file_id=20,
         status="queued",
+        validation_config=(
+            expected_validation_config
+        ),
     )
 
     queue_task.assert_called_once_with(
@@ -132,6 +156,14 @@ def test_queue_failure_marks_job_failed():
     database_session = Mock()
 
     with patch(
+        "app.services.async_upload_service."
+        "_find_existing_dataset",
+        return_value=None,
+    ), patch(
+        "app.services.async_upload_service."
+        "_find_dataset_version",
+        return_value=None,
+    ), patch(
         "app.services.async_upload_service."
         "create_dataset",
         return_value=SimpleNamespace(
@@ -191,3 +223,52 @@ def test_queue_failure_marks_job_failed():
         ]
         == "Queue submission failed"
     )
+
+
+def test_duplicate_upload_reuses_completed_job():
+    database_session = Mock()
+    storage_service = Mock()
+
+    existing_dataset = SimpleNamespace(
+        id=10
+    )
+
+    existing_job = SimpleNamespace(
+        job_id=(
+            "11111111-1111-1111-1111-111111111111"
+        ),
+        status="completed",
+    )
+
+    with patch(
+        "app.services.async_upload_service."
+        "_find_existing_dataset",
+        return_value=existing_dataset,
+    ), patch(
+        "app.services.async_upload_service."
+        "_find_completed_duplicate_job",
+        return_value=existing_job,
+    ), patch(
+        "app.services.async_upload_service."
+        "process_ingestion_job.delay",
+    ) as queue_task:
+        result = create_and_queue_ingestion(
+            database_session=database_session,
+            original_filename="sample.json",
+            stored_filename="raw/new-upload.json",
+            file_size=123,
+            checksum_sha256="a" * 64,
+            storage_service=storage_service,
+        )
+
+    assert result.job_id == str(
+        existing_job.job_id
+    )
+    assert result.status == "completed"
+    assert result.duplicate is True
+
+    storage_service.delete_object.assert_called_once_with(
+        "raw/new-upload.json"
+    )
+
+    queue_task.assert_not_called()

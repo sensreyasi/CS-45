@@ -208,6 +208,41 @@ class S3StorageService:
                 "Unsafe storage key."
             )
 
+    def _resolve_storage_key(
+        self,
+        storage_reference: str,
+    ) -> str:
+        """
+        Convert this backend's S3 reference into an
+        object key while continuing to accept plain keys.
+        """
+
+        s3_prefix = (
+            f"s3://{self.bucket_name}/"
+        )
+
+        if storage_reference.startswith("s3://"):
+            if not storage_reference.startswith(
+                s3_prefix
+            ):
+                raise StorageError(
+                    "Storage reference belongs to "
+                    "a different bucket."
+                )
+
+            storage_key = storage_reference[
+                len(s3_prefix):
+            ]
+
+        else:
+            storage_key = storage_reference
+
+        self._validate_storage_key(
+            storage_key
+        )
+
+        return storage_key
+
     def download_to_stream(
         self,
         storage_key: str,
@@ -219,8 +254,10 @@ class S3StorageService:
         caller-owned stream using bounded chunks.
         """
 
-        self._validate_storage_key(
-            storage_key
+        storage_key = (
+            self._resolve_storage_key(
+                storage_key
+            )
         )
 
         if chunk_size < 1:
@@ -276,7 +313,11 @@ class S3StorageService:
         ingestion/database operation fails.
         """
 
-        self._validate_storage_key(storage_key)
+        storage_key = (
+            self._resolve_storage_key(
+                storage_key
+            )
+        )
 
         try:
             self.client.delete_object(

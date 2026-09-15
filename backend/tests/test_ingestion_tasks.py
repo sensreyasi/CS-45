@@ -272,145 +272,111 @@ def test_worker_refuses_failed_job_without_retry():
         ),
     }
 
-
-def test_worker_processes_queued_job():
+@pytest.mark.parametrize(
+    (
+        "filename",
+        "checkpoint",
+        "processed_job",
+        "completed_job",
+        "expected_start_batch",
+        "expected_source_format",
+    ),
+    [
+        (
+            "sample.csv",
+            None,
+            SimpleNamespace(
+                job_id=TEST_JOB_ID,
+                status="processing",
+                processed_records=2,
+                accepted_records=2,
+                rejected_records=0,
+                error_count=0,
+            ),
+            SimpleNamespace(
+                job_id=TEST_JOB_ID,
+                status="completed",
+                processed_records=2,
+                accepted_records=2,
+                rejected_records=0,
+                error_count=0,
+            ),
+            1,
+            "csv",
+        ),
+        (
+            "sample.ndjson",
+            SimpleNamespace(
+                batch_number=3
+            ),
+            SimpleNamespace(
+                job_id=TEST_JOB_ID,
+                status="processing",
+                processed_records=4,
+                accepted_records=4,
+                rejected_records=0,
+                error_count=0,
+            ),
+            SimpleNamespace(
+                job_id=TEST_JOB_ID,
+                status="completed",
+                processed_records=4,
+                accepted_records=4,
+                rejected_records=0,
+                error_count=0,
+            ),
+            4,
+            "ndjson",
+        ),
+        (
+            "sample.json",
+            None,
+            SimpleNamespace(
+                job_id=TEST_JOB_ID,
+                status="processing",
+                processed_records=3,
+                accepted_records=2,
+                rejected_records=1,
+                error_count=1,
+            ),
+            SimpleNamespace(
+                job_id=TEST_JOB_ID,
+                status="completed_with_errors",
+                processed_records=3,
+                accepted_records=2,
+                rejected_records=1,
+                error_count=1,
+            ),
+            1,
+            "json",
+        ),
+    ],
+)
+def test_worker_downloads_and_processes_job(
+    filename,
+    checkpoint,
+    processed_job,
+    completed_job,
+    expected_start_batch,
+    expected_source_format,
+):
     database_session = MagicMock()
+    storage_service = MagicMock()
 
     queued_job = SimpleNamespace(
         job_id=TEST_JOB_ID,
         status="queued",
         validation_config={},
         file_asset=SimpleNamespace(
-            original_filename="sample.csv",
-            stored_filename="raw/sample.csv",
-        ),
-    )
-
-    processed_job = SimpleNamespace(
-        job_id=TEST_JOB_ID,
-        status="processing",
-        processed_records=2,
-        accepted_records=2,
-        rejected_records=0,
-        error_count=0,
-    )
-
-    completed_job = SimpleNamespace(
-        job_id=TEST_JOB_ID,
-        status="completed",
-        processed_records=2,
-        accepted_records=2,
-        rejected_records=0,
-        error_count=0,
-    )
-
-    with patch(
-        "app.tasks.ingestion_tasks.SessionLocal",
-        return_value=database_session,
-    ), patch(
-        "app.tasks.ingestion_tasks."
-        "get_ingestion_job",
-        side_effect=[
-            queued_job,
-            processed_job,
-        ],
-    ), patch(
-        "app.tasks.ingestion_tasks."
-        "_resolve_local_file_path",
-        return_value=Path(
-            "/tmp/sample.csv"
-        ),
-    ), patch(
-        "app.tasks.ingestion_tasks."
-        "get_latest_checkpoint",
-        return_value=None,
-    ), patch(
-        "app.tasks.ingestion_tasks."
-        "update_job_status",
-        side_effect=[
-            queued_job,
-            completed_job,
-        ],
-    ) as update_status, patch(
-        "app.tasks.ingestion_tasks."
-        "process_file"
-    ) as process_file:
-        result = process_ingestion_job(
-            TEST_JOB_ID
-        )
-
-    process_file.assert_called_once_with(
-        file_location=Path(
-            "/tmp/sample.csv"
-        ),
-        source_format="csv",
-        job_id=TEST_JOB_ID,
-        validation_config=None,
-        validator=None,
-        batch_writer=ANY,
-        checkpoint_callback=None,
-        batch_size=1000,
-        start_batch=1,
-    )
-
-    assert update_status.call_args_list == [
-        call(
-            database_session=database_session,
-            job_id=TEST_JOB_ID,
-            status="processing",
-        ),
-        call(
-            database_session=database_session,
-            job_id=TEST_JOB_ID,
-            status="completed",
-        ),
-    ]
-
-    assert result == {
-        "job_id": TEST_JOB_ID,
-        "status": "completed",
-        "processed_records": 2,
-        "accepted_records": 2,
-        "rejected_records": 0,
-        "error_count": 0,
-    }
-
-
-def test_worker_resumes_after_latest_checkpoint():
-    database_session = MagicMock()
-
-    queued_job = SimpleNamespace(
-        job_id=TEST_JOB_ID,
-        status="queued",
-        validation_config={},
-        file_asset=SimpleNamespace(
-            original_filename="sample.ndjson",
+            original_filename=filename,
             stored_filename=(
-                "raw/sample.ndjson"
+                f"raw/{filename}"
             ),
         ),
     )
 
-    processed_job = SimpleNamespace(
-        job_id=TEST_JOB_ID,
-        status="processing",
-        processed_records=4,
-        accepted_records=4,
-        rejected_records=0,
-        error_count=0,
-    )
-
-    completed_job = SimpleNamespace(
-        job_id=TEST_JOB_ID,
-        status="completed",
-        processed_records=4,
-        accepted_records=4,
-        rejected_records=0,
-        error_count=0,
-    )
-
-    checkpoint = SimpleNamespace(
-        batch_number=3
+    source_path = Path(
+        f"/tmp/cs45-worker-{filename}"
     )
 
     with patch(
@@ -425,127 +391,133 @@ def test_worker_resumes_after_latest_checkpoint():
         ],
     ), patch(
         "app.tasks.ingestion_tasks."
-        "_resolve_local_file_path",
-        return_value=Path(
-            "/tmp/sample.ndjson"
-        ),
+        "_get_storage_service",
+        return_value=storage_service,
     ), patch(
+        "app.tasks.ingestion_tasks."
+        "_download_source_file",
+        return_value=source_path,
+    ) as download_source, patch(
         "app.tasks.ingestion_tasks."
         "get_latest_checkpoint",
         return_value=checkpoint,
     ), patch(
         "app.tasks.ingestion_tasks."
         "update_job_status",
-        side_effect=[
-            queued_job,
-            completed_job,
-        ],
-    ), patch(
-        "app.tasks.ingestion_tasks."
-        "process_file"
-    ) as process_file:
-        process_ingestion_job(
-            TEST_JOB_ID
-        )
-
-    assert (
-        process_file.call_args.kwargs[
-            "start_batch"
-        ]
-        == 4
-    )
-
-    assert (
-        process_file.call_args.kwargs[
-            "source_format"
-        ]
-        == "ndjson"
-    )
-
-
-def test_worker_completes_with_errors():
-    database_session = MagicMock()
-
-    queued_job = SimpleNamespace(
-        job_id=TEST_JOB_ID,
-        status="queued",
-        validation_config={},
-        file_asset=SimpleNamespace(
-            original_filename="sample.json",
-            stored_filename="raw/sample.json",
-        ),
-    )
-
-    processed_job = SimpleNamespace(
-        job_id=TEST_JOB_ID,
-        status="processing",
-        processed_records=3,
-        accepted_records=2,
-        rejected_records=1,
-        error_count=1,
-    )
-
-    completed_job = SimpleNamespace(
-        job_id=TEST_JOB_ID,
-        status="completed_with_errors",
-        processed_records=3,
-        accepted_records=2,
-        rejected_records=1,
-        error_count=1,
-    )
-
-    with patch(
-        "app.tasks.ingestion_tasks.SessionLocal",
-        return_value=database_session,
-    ), patch(
-        "app.tasks.ingestion_tasks."
-        "get_ingestion_job",
-        side_effect=[
-            queued_job,
-            processed_job,
-        ],
-    ), patch(
-        "app.tasks.ingestion_tasks."
-        "_resolve_local_file_path",
-        return_value=Path(
-            "/tmp/sample.json"
-        ),
-    ), patch(
-        "app.tasks.ingestion_tasks."
-        "get_latest_checkpoint",
-        return_value=None,
-    ), patch(
-        "app.tasks.ingestion_tasks."
-        "update_job_status",
-        side_effect=[
-            queued_job,
-            completed_job,
-        ],
+        return_value=queued_job,
     ) as update_status, patch(
         "app.tasks.ingestion_tasks."
-        "process_file"
-    ):
+        "process_file",
+    ) as process_file, patch(
+        "app.tasks.ingestion_tasks."
+        "_write_persisted_results",
+    ) as write_results, patch(
+        "app.tasks.ingestion_tasks."
+        "store_result_streams",
+        return_value={
+            "accepted_output_location": (
+                f"results/{TEST_JOB_ID}/"
+                "accepted.ndjson"
+            ),
+            "rejected_output_location": (
+                f"results/{TEST_JOB_ID}/"
+                "rejected.ndjson"
+            ),
+        },
+    ) as store_results, patch(
+        "app.tasks.ingestion_tasks."
+        "complete_job",
+        return_value=completed_job,
+    ) as complete_job:
         result = process_ingestion_job(
             TEST_JOB_ID
         )
 
-    assert (
-        update_status.call_args_list[-1]
-        == call(
-            database_session=database_session,
-            job_id=TEST_JOB_ID,
-            status="completed_with_errors",
-        )
+    download_source.assert_called_once_with(
+        storage_service=storage_service,
+        storage_reference=f"raw/{filename}",
+        original_filename=filename,
+    )
+
+    process_file.assert_called_once()
+
+    process_arguments = (
+        process_file.call_args.kwargs
     )
 
     assert (
-        result["status"]
-        == "completed_with_errors"
+        process_arguments["file_location"]
+        == source_path
     )
+    assert (
+        process_arguments["source_format"]
+        == expected_source_format
+    )
+    assert (
+        process_arguments["start_batch"]
+        == expected_start_batch
+    )
+    assert process_arguments["validator"] is not None
+    assert isinstance(
+        process_arguments["validation_config"],
+        dict,
+    )
+
+    update_status.assert_called_once_with(
+        database_session=database_session,
+        job_id=TEST_JOB_ID,
+        status="processing",
+    )
+
+    write_results.assert_called_once()
+    store_results.assert_called_once()
+
+    complete_job.assert_called_once_with(
+        database_session=database_session,
+        job_id=TEST_JOB_ID,
+        total_records=(
+            processed_job.processed_records
+        ),
+        accepted_count=(
+            processed_job.accepted_records
+        ),
+        rejected_count=(
+            processed_job.rejected_records
+        ),
+        accepted_output_location=(
+            f"results/{TEST_JOB_ID}/"
+            "accepted.ndjson"
+        ),
+        rejected_output_location=(
+            f"results/{TEST_JOB_ID}/"
+            "rejected.ndjson"
+        ),
+        status=completed_job.status,
+    )
+
+    assert result == {
+        "job_id": TEST_JOB_ID,
+        "status": completed_job.status,
+        "processed_records": (
+            completed_job.processed_records
+        ),
+        "accepted_records": (
+            completed_job.accepted_records
+        ),
+        "rejected_records": (
+            completed_job.rejected_records
+        ),
+        "error_count": (
+            completed_job.error_count
+        ),
+    }
+
+    database_session.close.assert_called_once()
 
 
 def test_worker_failure_returns_safe_message():
     database_session = MagicMock()
+    storage_service = MagicMock()
 
     queued_job = SimpleNamespace(
         job_id=TEST_JOB_ID,
@@ -555,6 +527,10 @@ def test_worker_failure_returns_safe_message():
             original_filename="sample.csv",
             stored_filename="raw/sample.csv",
         ),
+    )
+
+    source_path = Path(
+        "/tmp/cs45-worker-failure.csv"
     )
 
     with patch(
@@ -566,17 +542,19 @@ def test_worker_failure_returns_safe_message():
         return_value=queued_job,
     ), patch(
         "app.tasks.ingestion_tasks."
-        "_resolve_local_file_path",
-        return_value=Path(
-            "/tmp/sample.csv"
-        ),
+        "_get_storage_service",
+        return_value=storage_service,
+    ), patch(
+        "app.tasks.ingestion_tasks."
+        "_download_source_file",
+        return_value=source_path,
     ), patch(
         "app.tasks.ingestion_tasks."
         "get_latest_checkpoint",
         return_value=None,
     ), patch(
         "app.tasks.ingestion_tasks."
-        "update_job_status"
+        "update_job_status",
     ) as update_status, patch(
         "app.tasks.ingestion_tasks."
         "process_file",
@@ -599,12 +577,21 @@ def test_worker_failure_returns_safe_message():
         not in str(result)
     )
 
-    assert update_status.call_args_list[-1] == call(
-        database_session=database_session,
-        job_id=TEST_JOB_ID,
-        status="failed",
-        error_message="Worker processing failed",
-    )
+    assert update_status.call_args_list == [
+        call(
+            database_session=database_session,
+            job_id=TEST_JOB_ID,
+            status="processing",
+        ),
+        call(
+            database_session=database_session,
+            job_id=TEST_JOB_ID,
+            status="failed",
+            error_message=(
+                "Worker processing failed"
+            ),
+        ),
+    ]
 
     database_session.rollback.assert_called()
     database_session.close.assert_called_once()

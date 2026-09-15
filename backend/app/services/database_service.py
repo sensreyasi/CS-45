@@ -309,12 +309,25 @@ def complete_job(
     rejected_count: int,
     accepted_output_location: str | None = None,
     rejected_output_location: str | None = None,
+    status: str = "completed",
 ) -> IngestionJob:
     """
     Mark an ingestion job as completed and store its
     summary and optional result-object locations in one
     database transaction.
     """
+    cleaned_status = str(
+        status
+    ).strip().lower()
+
+    if cleaned_status not in {
+        "completed",
+        "completed_with_errors",
+    }:
+        raise ValueError(
+            "Completed job status must be "
+            "completed or completed_with_errors"
+        )
 
     if min(
         total_records,
@@ -370,7 +383,7 @@ def complete_job(
             f"Ingestion job {job_id} does not exist"
         )
 
-    ingestion_job.status = "completed"
+    ingestion_job.status = cleaned_status
     ingestion_job.total_records = total_records
     ingestion_job.accepted_records = (
         accepted_count

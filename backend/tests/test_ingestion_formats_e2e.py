@@ -1,4 +1,10 @@
 from hashlib import sha256
+from uuid import uuid4
+from unittest.mock import patch
+
+from app.tasks.ingestion_tasks import (
+    process_ingestion_job,
+)
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -19,6 +25,40 @@ from app.models.database_models import (
 
 client = TestClient(app)
 
+def upload_and_run_worker(
+    *,
+    filename,
+    content,
+    content_type,
+):
+    with patch(
+        "app.services.async_upload_service."
+        "process_ingestion_job.delay"
+    ) as queue_task:
+        response = client.post(
+            "/api/files/upload",
+            files={
+                "file": (
+                    filename,
+                    content,
+                    content_type,
+                )
+            },
+        )
+
+    assert response.status_code == 202
+
+    response_data = response.json()
+    job_id = response_data["job_id"]
+
+    assert response_data["status"] == "queued"
+    assert "message" in response_data
+
+    queue_task.assert_called_once_with(job_id)
+
+    process_ingestion_job.run(job_id)
+
+    return job_id
 
 def cleanup_job(job_id: str) -> None:
     """
@@ -67,23 +107,15 @@ def test_json_upload_preserves_native_values_in_postgres():
         }
     ]"""
 
-    response = client.post(
-        "/api/files/upload",
-        files={
-            "file": (
-                "e2e_native.json",
-                json_content,
-                "application/json",
-            )
-        },
-    )
-
-    assert response.status_code == 200
-
-    response_data = response.json()
-    job_id = response_data["job_id"]
+    job_id = None
 
     try:
+        job_id = upload_and_run_worker(
+            filename="e2e_native.json",
+            content=json_content,
+            content_type="application/json",
+        )
+
         with SessionLocal() as database_session:
             job = database_session.get(
                 IngestionJob,
@@ -131,22 +163,18 @@ def test_json_upload_preserves_native_values_in_postgres():
             record = accepted_rows[0].record_data
 
             assert record["variant_id"] == "rs-json-1001"
-
             assert record["position"] == 12345
             assert isinstance(
                 record["position"],
                 int,
             )
-
             assert record["p_value"] == 0.05
             assert isinstance(
                 record["p_value"],
                 float,
             )
-
             assert record["active"] is True
             assert record["note"] is None
-
             assert accepted_rows[0].row_number == 1
 
     finally:
@@ -168,23 +196,15 @@ def test_ndjson_upload_persists_accepted_and_rejected_records():
         b'"note":null}\n'
     )
 
-    response = client.post(
-        "/api/files/upload",
-        files={
-            "file": (
-                "e2e_records.ndjson",
-                ndjson_content,
-                "application/x-ndjson",
-            )
-        },
-    )
-
-    assert response.status_code == 200
-
-    response_data = response.json()
-    job_id = response_data["job_id"]
+    job_id = None
 
     try:
+        job_id = upload_and_run_worker(
+            filename="e2e_records.ndjson",
+            content=ndjson_content,
+            content_type="application/x-ndjson",
+        )
+
         with SessionLocal() as database_session:
             job = database_session.get(
                 IngestionJob,
@@ -192,7 +212,7 @@ def test_ndjson_upload_persists_accepted_and_rejected_records():
             )
 
             assert job is not None
-            assert job.status == "completed"
+            assert job.status == "completed_with_errors"
             assert job.total_records == 2
             assert job.accepted_records == 1
             assert job.rejected_records == 1
@@ -228,28 +248,25 @@ def test_ndjson_upload_persists_accepted_and_rejected_records():
 
             rejected = rejected_rows[0]
 
-            # Record identity and physical source location
-            # are stored separately.
             assert rejected.row_number == 2
             assert rejected.source_line == 3
-
             assert (
                 rejected.record_data["variant_id"]
                 == "rs-ndjson-2"
             )
-
             assert rejected.record_data["p_value"] == 1.2
             assert isinstance(
                 rejected.record_data["p_value"],
                 float,
             )
-
             assert rejected.record_data["note"] is None
 
-            assert rejected.error_reason == (
-                "Value must be of type integer; "
-                "Value must be less than or equal to 1"
-            )
+            assert set(
+                rejected.error_reason.split("; ")
+            ) == {
+                "Value must be of type integer",
+                "Value must be less than or equal to 1",
+            }
 
             checkpoints = database_session.scalars(
                 select(JobCheckpoint).where(
@@ -305,50 +322,51 @@ def test_completed_duplicate_upload_reuses_existing_job():
         }
     ]"""
 
-    first_response = client.post(
-        "/api/files/upload",
-        files={
-            "file": (
-                "e2e_duplicate.json",
-                json_content,
-                "application/json",
-            )
-        },
+    unique_name = (
+        f"e2e_duplicate_{uuid4().hex}"
     )
 
-    assert first_response.status_code == 200
-
-    first_data = first_response.json()
-    job_id = first_data["job_id"]
+    filename = f"{unique_name}.json"
+    first_job_id = None
 
     try:
-        second_response = client.post(
-            "/api/files/upload",
-            files={
-                "file": (
-                    "e2e_duplicate.json",
-                    json_content,
-                    "application/json",
-                )
-            },
+        first_job_id = upload_and_run_worker(
+            filename=filename,
+            content=json_content,
+            content_type="application/json",
         )
+
+        with patch(
+            "app.services.async_upload_service."
+            "process_ingestion_job.delay"
+        ) as queue_task:
+            second_response = client.post(
+                "/api/files/upload",
+                files={
+                    "file": (
+                        filename,
+                        json_content,
+                        "application/json",
+                    )
+                },
+            )
 
         assert second_response.status_code == 200
 
         second_data = second_response.json()
 
-        # A retry of the exact completed upload
-        # must reuse the original completed job.
-        assert second_data["job_id"] == job_id
+        assert second_data["job_id"] == first_job_id
         assert second_data["status"] == "completed"
-        assert second_data["total_records"] == 1
-        assert second_data["accepted_records"] == 1
-        assert second_data["rejected_records"] == 0
+        assert "message" in second_data
+
+        # A completed duplicate must not create or queue
+        # another ingestion job.
+        queue_task.assert_not_called()
 
         with SessionLocal() as database_session:
             datasets = database_session.scalars(
                 select(Dataset).where(
-                    Dataset.name == "e2e_duplicate"
+                    Dataset.name == unique_name
                 )
             ).all()
 
@@ -371,18 +389,19 @@ def test_completed_duplicate_upload_reuses_existing_job():
             ).all()
 
             assert len(jobs) == 1
-            assert str(jobs[0].job_id) == job_id
+            assert str(jobs[0].job_id) == first_job_id
+            assert jobs[0].status == "completed"
 
             accepted_rows = database_session.scalars(
                 select(AcceptedRecord).where(
-                    AcceptedRecord.job_id == job_id
+                    AcceptedRecord.job_id == first_job_id
                 )
             ).all()
 
             assert len(accepted_rows) == 1
 
     finally:
-        cleanup_job(job_id)
+        cleanup_job(first_job_id)
 
 
 def test_changed_file_content_creates_new_dataset_version():
@@ -404,51 +423,33 @@ def test_changed_file_content_creates_new_dataset_version():
         }
     ]"""
 
-    first_response = client.post(
-        "/api/files/upload",
-        files={
-            "file": (
-                "e2e_versioned.json",
-                first_content,
-                "application/json",
-            )
-        },
+    unique_name = (
+        f"e2e_versioned_{uuid4().hex}"
     )
 
-    assert first_response.status_code == 200
-
-    first_job_id = first_response.json()["job_id"]
+    filename = f"{unique_name}.json"
+    first_job_id = None
     second_job_id = None
 
     try:
-        second_response = client.post(
-            "/api/files/upload",
-            files={
-                "file": (
-                    "e2e_versioned.json",
-                    second_content,
-                    "application/json",
-                )
-            },
+        first_job_id = upload_and_run_worker(
+            filename=filename,
+            content=first_content,
+            content_type="application/json",
         )
 
-        assert second_response.status_code == 200
+        second_job_id = upload_and_run_worker(
+            filename=filename,
+            content=second_content,
+            content_type="application/json",
+        )
 
-        second_data = second_response.json()
-        second_job_id = second_data["job_id"]
-
-        # Different content creates another ingestion
-        # for the same logical dataset.
         assert second_job_id != first_job_id
-        assert second_data["status"] == "completed"
-        assert second_data["total_records"] == 1
-        assert second_data["accepted_records"] == 1
-        assert second_data["rejected_records"] == 0
 
         with SessionLocal() as database_session:
             datasets = database_session.scalars(
                 select(Dataset).where(
-                    Dataset.name == "e2e_versioned"
+                    Dataset.name == unique_name
                 )
             ).all()
 
@@ -457,8 +458,6 @@ def test_changed_file_content_creates_new_dataset_version():
 
             dataset = datasets[0]
 
-            # The changed content must create version 2
-            # under the same dataset.
             versions = database_session.scalars(
                 select(DatasetVersion)
                 .where(
@@ -539,6 +538,14 @@ def test_changed_file_content_creates_new_dataset_version():
 
             assert len(jobs) == 2
 
+            assert {
+                str(job.job_id)
+                for job in jobs
+            } == {
+                first_job_id,
+                second_job_id,
+            }
+
             assert all(
                 job.status == "completed"
                 for job in jobs
@@ -547,5 +554,5 @@ def test_changed_file_content_creates_new_dataset_version():
     finally:
         cleanup_job(first_job_id)
 
-        if second_job_id is not None:
+        if second_job_id != first_job_id:
             cleanup_job(second_job_id)
