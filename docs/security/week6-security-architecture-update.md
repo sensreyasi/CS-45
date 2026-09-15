@@ -10,9 +10,9 @@ The Week 4 assessment remains the original security baseline. This update record
 
 The diagram below combines verified local infrastructure with planned Phase 2 integration.
 
-Verified: synchronous CSV ingestion, PostgreSQL persistence, Redis/Celery test-task execution, and backend-to-MinIO health connectivity.
+Verified: synchronous CSV ingestion, PostgreSQL persistence, Redis/Celery test-task execution, backend-to-MinIO health connectivity, CSV/JSON/NDJSON reader support, and the Week 6 persistence foundation for provenance, versioning, and checkpoints.
 
-Planned or unverified: asynchronous ingestion, worker-driven record persistence and checkpointing, authenticated application storage operations, and JSON/NDJSON integration.
+Pending final integration verification: complete asynchronous end-to-end ingestion, worker-driven use of the persistence/checkpoint services, authenticated application-level MinIO upload/download, and the final cross-feature integration with validation, storage outputs, and UI rejection handling.
 
 ![CS-45 Week 6 Security Architecture](Week6_Security_architecture.png)
 
@@ -47,12 +47,21 @@ PostgreSQL Redis    MinIO
 ### Main Components
 
 - FastAPI provides upload and API endpoints.
-- PostgreSQL stores the existing MVP ingestion metadata and accepted/rejected records. Phase 2 provenance, versioning, and checkpoint behaviour require integration verification.
+- PostgreSQL stores ingestion metadata and accepted/rejected records. Provenance, versioning, and checkpoint support is implemented in the current persistence foundation; final worker-driven use remains subject to end-to-end integration verification.
 - Redis acts as the Celery broker and result backend.
 - Celery successfully executes the cs45.ping test task through Redis. The existing CSV upload still uses synchronous ingestion.
 - MinIO provides local S3-compatible object storage. Backend connectivity is verified; authenticated application upload/download remains unverified.
 - The browser UI is local-only during the current sprint.
-- CSV ingestion is verified. JSON/NDJSON support is planned for Phase 2; integration status requires confirmation from the responsible teammates.
+- CSV ingestion is verified. CSV, JSON and NDJSON reader support is implemented in the current integration foundation. Complete asynchronous end-to-end use of these readers remains pending final worker integration.
+### Celery Integration Requirement
+
+The current shared Celery configuration provides the Redis broker, Redis result backend, startup retry configuration, and the infrastructure test task.
+
+When PR #7 is integrated, the final Celery application must also retain Sreya's ingestion-task registration and serialization configuration, including:
+
+`include=["app.tasks.ingestion_tasks"]`
+
+The final integration must preserve both configuration sets rather than replacing either implementation.
 
 ## 3. Updated Trust Boundaries
 
@@ -111,7 +120,7 @@ Uploaded files and generated outputs may be stored in MinIO.
 
 ### TB-07: Worker → PostgreSQL Checkpoint and Provenance Data
 
-Planned background workers will update job state, provenance, accepted/rejected records, and checkpoints. This worker-driven flow remains unverified.
+The persistence foundation for job state, provenance, accepted/rejected records, and checkpoints is implemented. Final worker-driven use of these services remains unverified until the complete asynchronous ingestion workflow is integrated and tested.
 
 **Main risks:**
 - Duplicate writes
@@ -255,7 +264,7 @@ Current verified evidence includes:
 - Celery successfully consumes a test task from Redis and returns `pong`.
 - The backend container can reach MinIO over the Docker network.
 - Existing CSV ingestion regression remains successful.
-- Pytest passes 63 tests locally.
+- Pytest passes 129 tests locally with 1 non-blocking warning.
 - Bandit reports no medium or high severity findings.
 - `pip-audit` reports no known dependency vulnerabilities.
 - GitHub Actions CI completes successfully after provisioning its PostgreSQL test service.
@@ -269,13 +278,13 @@ The following items require implementation or verification. Progress owned by ot
 - PostgreSQL least-privilege role
 - Application-level MinIO least-privilege credentials
 - Duplicate-task/idempotency verification
-- JSON/NDJSON malformed-input and resource-limit testing
+- Final end-to-end JSON/NDJSON integration and resource-limit verification
 - Safe rejection-message rendering verification
 - Worker resource limits
 - Queue flood protection / rate limiting
 - Sensitive-log review
 - TLS and production deployment controls
-- Asynchronous ingestion integration beyond the verified Celery test task
+- Complete asynchronous ingestion integration using the implemented readers, persistence foundation, validation, storage outputs, and UI flow
 - Authenticated MinIO upload/download from the application environment; the HTTP 200 health response proves connectivity only
 
 ## 8. Current Security Position

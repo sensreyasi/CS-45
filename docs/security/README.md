@@ -22,8 +22,8 @@ Platform.
 
 * [Security Architecture](security-architecture.png)
 * [Trust Boundaries](trust-boundaries.png)
-* [Week 6 Security Architecture](week6-security-architecture.png)
-* [Week 6 Trust Boundaries](week6-trust-boundaries.png)
+* [Week 6 Security Architecture](Week6_Security_architecture.png)
+* [Week 6 Trust Boundaries](Week6_Trust_boundaries.png)
 
 ## Current Security Position
 
