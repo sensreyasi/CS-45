@@ -137,6 +137,12 @@ def test_complete_database_ingestion_flow():
             total_records=3,
             accepted_count=2,
             rejected_count=1,
+            accepted_output_location=(
+                "results/test-job/accepted.ndjson"
+            ),
+            rejected_output_location=(
+                "results/test-job/rejected.ndjson"
+            ),
         )
 
         assert completed_job.status == "completed"
@@ -144,6 +150,16 @@ def test_complete_database_ingestion_flow():
         assert completed_job.accepted_records == 2
         assert completed_job.rejected_records == 1
         assert completed_job.completed_at is not None
+
+        assert (
+            completed_job.accepted_output_location
+            == "results/test-job/accepted.ndjson"
+        )
+
+        assert (
+            completed_job.rejected_output_location
+            == "results/test-job/rejected.ndjson"
+        )
 
         accepted_count = database_session.scalar(
             select(func.count(AcceptedRecord.id)).where(

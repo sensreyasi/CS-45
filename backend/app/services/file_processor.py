@@ -5,7 +5,6 @@ from typing import Any
 from app.services.csv_parser import (
     iterate_csv_records,
 )
-
 from app.services.json_reader import (
     iterate_json_records,
 )
@@ -13,12 +12,13 @@ from app.services.ndjson_reader import (
     iterate_ndjson_records,
 )
 
+
 Validator = Callable[
     [
         dict[str, Any],
         dict[str, Any] | None,
     ],
-    list[Any] | str | None,
+    dict[str, Any] | list[Any] | str | None,
 ]
 
 BatchWriter = Callable[
@@ -35,6 +35,7 @@ CheckpointCallback = Callable[
     [str, int, int],
     None,
 ]
+
 
 class UnsupportedFileFormatError(ValueError):
     """Raised when the requested source format is not supported."""
@@ -57,13 +58,13 @@ def iterate_records(
         .lower()
         .lstrip(".")
     )
-    
+
     if normalised_format == "csv":
         yield from iterate_csv_records(
             file_location
         )
         return
-    
+
     if normalised_format == "json":
         yield from iterate_json_records(
             file_location
@@ -109,6 +110,7 @@ def batch_records(
     if batch:
         yield batch
 
+
 def _normalise_validation_errors(
     validation_result: list[Any] | str | None,
 ) -> list[Any]:
@@ -116,7 +118,7 @@ def _normalise_validation_errors(
     Convert different validator outputs into one error list.
 
     This lets the processor work with the current validator
-    and with Ravi's future structured validation errors.
+    and with structured validation errors.
     """
 
     if validation_result is None:
@@ -128,6 +130,52 @@ def _normalise_validation_errors(
         return [cleaned] if cleaned else []
 
     return list(validation_result)
+
+
+def _normalise_validation_result(
+    validation_result: (
+        dict[str, Any]
+        | list[Any]
+        | str
+        | None
+    ),
+    original_payload: dict[str, Any],
+) -> tuple[dict[str, Any], list[Any]]:
+    """
+    Normalise validator output.
+
+    Legacy validators may return only an error list.
+    Configurable validators may also return the
+    transformed record.
+    """
+
+    if (
+        isinstance(validation_result, dict)
+        and "errors" in validation_result
+    ):
+        transformed_record = validation_result.get(
+            "record",
+            original_payload,
+        )
+
+        if not isinstance(transformed_record, dict):
+            raise ValueError(
+                "Validator record must be a dictionary"
+            )
+
+        errors = _normalise_validation_errors(
+            validation_result.get("errors")
+        )
+
+        return transformed_record, errors
+
+    return (
+        original_payload,
+        _normalise_validation_errors(
+            validation_result
+        ),
+    )
+
 
 def process_file(
     file_location: str | Path,
@@ -148,6 +196,7 @@ def process_file(
 
     Only one batch is held for processing at a time.
     """
+
     if not job_id or not job_id.strip():
         raise ValueError(
             "job_id must not be empty"
@@ -155,7 +204,7 @@ def process_file(
 
     if start_batch < 1:
         raise ValueError(
-             "start_batch must be greater than or equal to 1"
+            "start_batch must be greater than or equal to 1"
         )
 
     processed_count = 0
@@ -189,19 +238,39 @@ def process_file(
                 item.get("parse_errors") or []
             )
 
-            if not errors and validator is not None:
+            original_payload = item["payload"]
+            record_data = original_payload
+
+            if (
+                not errors
+                and validator is not None
+            ):
                 validation_result = validator(
-                    item["payload"],
+                    original_payload,
                     validation_config,
                 )
 
-                errors = _normalise_validation_errors(
-                    validation_result
+                record_data, errors = (
+                    _normalise_validation_result(
+                        validation_result,
+                        original_payload,
+                    )
                 )
 
             if errors:
                 rejected_count += 1
                 error_count += len(errors)
+
+                rejected_record_data = (
+                    original_payload
+                    if isinstance(
+                        original_payload,
+                        dict,
+                    )
+                    else {
+                        "raw_value": original_payload,
+                    }
+                )
 
                 rejected_batch.append(
                     {
@@ -211,14 +280,27 @@ def process_file(
                         "source_line": item[
                             "source_line"
                         ],
-                        "payload": item["payload"],
+                        "record_data": (
+                            rejected_record_data
+                        ),
                         "errors": errors,
                     }
                 )
+
             else:
                 accepted_count += 1
 
-                accepted_batch.append(item)
+                accepted_batch.append(
+                    {
+                        "record_index": item[
+                            "record_index"
+                        ],
+                        "source_line": item[
+                            "source_line"
+                        ],
+                        "record_data": record_data,
+                    }
+                )
 
         if batch_writer is not None:
             batch_writer(
