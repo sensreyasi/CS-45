@@ -16,11 +16,14 @@ Platform.
   flow, roles and backend authorisation requirements.
 * [File Upload Security](file-upload-security.md) — implementation details for
   CSV upload validation and secure filename handling.
+* [Week 6 Security Architecture Update](week6-security-architecture-update.md) — updated async architecture, trust boundaries, threat register, security requirements, and CI/security evidence for Redis, Celery, MinIO, JSON/NDJSON, and the local rejection UI.
 
 ## Architecture Images
 
 * [Security Architecture](security-architecture.png)
 * [Trust Boundaries](trust-boundaries.png)
+* [Week 6 Security Architecture](Week6_Security_architecture.png)
+* [Week 6 Trust Boundaries](Week6_Trust_boundaries.png)
 
 ## Current Security Position
 
