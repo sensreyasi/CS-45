@@ -1,0 +1,13 @@
+[
+  {
+    "chromosome": "1",
+    "position": "0",
+    "p_value": "2"
+  },
+  {
+    "variant_id": "rs1002",
+    "chromosome": null,
+    "position": "hello",
+    "p_value": "hello"
+  }
+]

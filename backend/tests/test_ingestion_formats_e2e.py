@@ -247,8 +247,8 @@ def test_ndjson_upload_persists_accepted_and_rejected_records():
             assert rejected.record_data["note"] is None
 
             assert rejected.error_reason == (
-                "position must be integer; "
-                "p_value must be between 0 and 1"
+                "Value must be of type integer; "
+                "Value must be less than or equal to 1"
             )
 
             checkpoints = database_session.scalars(
@@ -285,8 +285,8 @@ def test_ndjson_upload_persists_accepted_and_rejected_records():
                 error.message
                 for error in validation_errors
             } == {
-                "position must be integer",
-                "p_value must be between 0 and 1",
+                "Value must be of type integer",
+                "Value must be less than or equal to 1",
             }
 
     finally:

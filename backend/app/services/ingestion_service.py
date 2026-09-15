@@ -15,6 +15,10 @@ from app.models.database_models import (
     IngestionJob,
 )
 from app.schemas.ingestion import IngestionResponse
+from app.schemas.validation_config import (
+    ValidationConfig,
+    default_scientific_validation_config,
+)
 from app.services.batch_persistence_service import (
     commit_ingestion_batch,
 )
@@ -31,7 +35,10 @@ from app.services.provenance_service import (
     attach_file_provenance,
     create_dataset_version,
 )
-from app.services.record_validator import validate_record
+from app.services.record_validator import (
+    build_validator,
+    validate_record,
+)
 from app.services.secure_intake_service import (
     StorageBackend,
     store_secure_raw_upload,
@@ -404,7 +411,10 @@ def _persist_processor_batch(
                 "source_line"
             ),
             "record_data": _record_data(
-                record.get("payload")
+                record.get(
+                    "record_data",
+                    record.get("payload"),
+                )
             ),
         }
         for record in accepted_batch
@@ -445,7 +455,10 @@ def _persist_processor_batch(
                     "source_line"
                 ),
                 "record_data": _record_data(
-                    record.get("payload")
+                    record.get(
+                        "record_data",
+                        record.get("payload"),
+                    )
                 ),
                 "errors": errors,
             }
@@ -471,6 +484,7 @@ async def process_upload(
     database_session: Session,
     upload_metadata: dict[str, Any] | None = None,
     storage_service: StorageBackend | None = None,
+    validation_config: ValidationConfig | None = None,
 ) -> IngestionResponse:
     job_id = str(uuid4())
 
@@ -511,6 +525,10 @@ async def process_upload(
         raise ValueError(
             "Unsupported ingestion source format."
         )
+    effective_validation_config = (
+        validation_config
+        or default_scientific_validation_config()
+    )
 
     staged_path, file_size, calculated_checksum = (
         await _stage_upload(
@@ -721,6 +739,11 @@ async def process_upload(
                 job_id=job_id,
                 file_id=file_asset.id,
                 status="received",
+                validation_config=(
+                    effective_validation_config.model_dump(
+                        mode="json"
+                    )
+                ),
             )
 
         except Exception:
@@ -825,12 +848,20 @@ async def process_upload(
                         ),
                     )
 
+            validator = build_validator(
+                effective_validation_config
+            )
+
             result = process_file(
                 file_location=staged_path,
                 source_format=source_format,
                 job_id=job_id,
-                validation_config=None,
-                validator=_validate_payload,
+                validation_config=(
+                    effective_validation_config.model_dump(
+                        mode="json"
+                    )
+                ),
+                validator=validator,
                 batch_writer=batch_writer,
                 batch_size=DEFAULT_BATCH_SIZE,
             )

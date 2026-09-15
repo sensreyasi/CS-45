@@ -1,0 +1,3 @@
+variant_id,chromosome,position,p_value
+rs1001,1,12345,0.05
+,2,-4,1.5
