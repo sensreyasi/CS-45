@@ -11,7 +11,7 @@ def test_build_validator_for_file_processor():
 
     validator = build_validator(config)
 
-    errors = validator(
+    result = validator(
         {
             "variant_id": "rs1001",
             "chromosome": "1",
@@ -19,6 +19,13 @@ def test_build_validator_for_file_processor():
             "p_value": "1.2",
         }
     )
+
+    assert result["accepted"] is False
+
+    assert result["record"]["position"] == 12345
+    assert result["record"]["p_value"] == 1.2
+
+    errors = result["errors"]
 
     assert len(errors) == 1
     assert errors[0]["field_path"] == "p_value"

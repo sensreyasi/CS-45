@@ -9,20 +9,35 @@ from pathlib import Path
 from fastapi import UploadFile
 
 
-ALLOWED_EXTENSIONS = {".csv"}
+ALLOWED_EXTENSIONS = {
+    ".csv",
+    ".json",
+    ".ndjson",
+}
 
 ALLOWED_CONTENT_TYPES = {
     "text/csv",
     "application/csv",
     "application/vnd.ms-excel",
+    "application/json",
+    "application/x-ndjson",
+    "application/ndjson",
     "text/plain",
 }
+
+REQUIRED_CSV_COLUMNS = (
+    "variant_id",
+    "chromosome",
+    "position",
+    "p_value",
+)
 
 MAX_FILE_SIZE = 10 * 1024 * 1024  # 10 MB
 
 
 class FileSecurityError(Exception):
     """Raised when an uploaded file fails a security check."""
+
     pass
 
 
@@ -36,14 +51,22 @@ def validate_extension(filename: str) -> None:
 
     if extension not in ALLOWED_EXTENSIONS:
         raise FileSecurityError(
-            "UPLOAD-002: Unsupported file extension. Only .csv files are allowed."
+            "UPLOAD-002: Unsupported file extension. "
+            "Only .csv, .json, and .ndjson files are allowed."
         )
 
 
-def validate_content_type(content_type: str | None) -> None:
-    if content_type and content_type.lower() not in ALLOWED_CONTENT_TYPES:
+def validate_content_type(
+    content_type: str | None,
+) -> None:
+    if (
+        content_type
+        and content_type.lower()
+        not in ALLOWED_CONTENT_TYPES
+    ):
         raise FileSecurityError(
-            f"UPLOAD-003: Unsupported content type: {content_type}"
+            "UPLOAD-003: Unsupported content type: "
+            f"{content_type}"
         )
 
 
@@ -80,14 +103,23 @@ def validate_file_size(content: bytes) -> None:
 
     if size > MAX_FILE_SIZE:
         raise FileSecurityError(
-            "UPLOAD-005: File exceeds the maximum allowed size of 10 MB."
+            "UPLOAD-005: File exceeds the maximum "
+            "allowed size of 10 MB."
         )
 
 
 def decode_csv_content(content: bytes) -> str:
+    """
+    Decode uploaded text safely.
+
+    Despite the legacy function name, this check is shared
+    by CSV, JSON, and NDJSON uploads.
+    """
+
     if b"\x00" in content:
         raise FileSecurityError(
-            "UPLOAD-006: Binary content detected. File is not a valid CSV."
+            "UPLOAD-006: Binary content detected. "
+            "File must contain text data."
         )
 
     try:
@@ -106,25 +138,40 @@ def decode_csv_content(content: bytes) -> str:
     return text
 
 
+def _detect_csv_dialect(text: str):
+    sample = text[:4096]
+
+    try:
+        return csv.Sniffer().sniff(sample)
+    except csv.Error:
+        return csv.excel
+
+
 def validate_csv_structure(text: str) -> None:
+    """
+    Validate the basic CSV structure.
+
+    The CSV must contain a valid header and every data row
+    must contain the same number of columns as the header.
+    """
+
     try:
         stream = io.StringIO(text)
 
-        sample = text[:4096]
+        dialect = _detect_csv_dialect(text)
 
-        try:
-            dialect = csv.Sniffer().sniff(sample)
-        except csv.Error:
-            dialect = csv.excel
-
-        reader = csv.reader(stream, dialect)
+        reader = csv.reader(
+            stream,
+            dialect,
+        )
 
         try:
             header = next(reader)
 
         except StopIteration as exc:
             raise FileSecurityError(
-                "UPLOAD-008: CSV file does not contain a header."
+                "UPLOAD-008: CSV file does not "
+                "contain a header."
             ) from exc
 
         cleaned_header = [
@@ -135,7 +182,73 @@ def validate_csv_structure(text: str) -> None:
 
         if not cleaned_header:
             raise FileSecurityError(
-                "UPLOAD-008: CSV file does not contain a valid header."
+                "UPLOAD-008: CSV file does not "
+                "contain a valid header."
+            )
+
+        expected_column_count = len(header)
+
+        for row_number, row in enumerate(
+            reader,
+            start=2,
+        ):
+            if len(row) != expected_column_count:
+                raise FileSecurityError(
+                    f"CSV row {row_number} has an "
+                    "unexpected number of columns"
+                )
+
+    except FileSecurityError:
+        raise
+
+    except Exception as exc:
+        raise FileSecurityError(
+            "UPLOAD-009: Malformed CSV file."
+        ) from exc
+
+
+def validate_required_csv_columns(
+    text: str,
+) -> None:
+    """
+    Ensure scientific CSV uploads contain the required fields.
+    """
+
+    try:
+        stream = io.StringIO(text)
+
+        dialect = _detect_csv_dialect(text)
+
+        reader = csv.reader(
+            stream,
+            dialect,
+        )
+
+        try:
+            header = next(reader)
+
+        except StopIteration as exc:
+            raise FileSecurityError(
+                "UPLOAD-008: CSV file does not "
+                "contain a header."
+            ) from exc
+
+        header_names = {
+            column.strip()
+            for column in header
+            if column and column.strip()
+        }
+
+        missing_columns = [
+            column
+            for column in REQUIRED_CSV_COLUMNS
+            if column not in header_names
+        ]
+
+        if missing_columns:
+            raise FileSecurityError(
+                "CSV is missing required columns: "
+                + ", ".join(missing_columns)
             )
 
     except FileSecurityError:
@@ -148,27 +261,68 @@ def validate_csv_structure(text: str) -> None:
 
 
 def calculate_sha256(content: bytes) -> str:
-    return hashlib.sha256(content).hexdigest()
+    return hashlib.sha256(
+        content
+    ).hexdigest()
 
 
-async def validate_uploaded_file(file: UploadFile) -> dict:
+async def validate_uploaded_file(
+    file: UploadFile,
+) -> dict:
     original_filename = file.filename or ""
 
-    validate_extension(original_filename)
-    validate_content_type(file.content_type)
+    validate_extension(
+        original_filename
+    )
+
+    validate_content_type(
+        file.content_type
+    )
 
     content = await file.read()
 
     try:
         validate_file_size(content)
 
-        text = decode_csv_content(content)
+        extension = Path(
+            original_filename
+        ).suffix.lower()
 
-        validate_csv_structure(text)
+        try:
+            text = decode_csv_content(
+                content
+            )
 
-        safe_filename = sanitise_filename(original_filename)
+        except FileSecurityError as exc:
+            if (
+                extension == ".csv"
+                and str(exc).startswith(
+                    "UPLOAD-006"
+                )
+            ):
+                raise FileSecurityError(
+                    "UPLOAD-006: Binary content detected. "
+                    "File is not a valid CSV."
+                ) from exc
 
-        checksum = calculate_sha256(content)
+            raise
+
+        if extension == ".csv":
+            validate_csv_structure(
+                text
+            )
+
+            validate_required_csv_columns(
+                text
+            )
+
+        safe_filename = sanitise_filename(
+            original_filename
+        )
+
+        checksum = calculate_sha256(
+            content
+        )
 
         return {
             "valid": True,
@@ -177,6 +331,7 @@ async def validate_uploaded_file(file: UploadFile) -> dict:
             "content_type": file.content_type,
             "size_bytes": len(content),
             "sha256": checksum,
+            "source_format": extension.lstrip("."),
         }
 
     finally:

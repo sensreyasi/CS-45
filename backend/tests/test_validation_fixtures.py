@@ -25,6 +25,8 @@ MANIFEST_PATH = (
     / "expected_results.json"
 )
 
+TEST_JOB_ID = "00000000-0000-0000-0000-000000000001"
+
 
 def load_manifest():
     return json.loads(
@@ -110,10 +112,12 @@ def test_validation_fixture_matches_manifest(
     rejected_records = []
 
     def batch_writer(
+        job_id,
         batch_number,
         accepted,
         rejected,
     ):
+        del job_id
         del batch_number
         del accepted
 
@@ -129,6 +133,7 @@ def test_validation_fixture_matches_manifest(
         source_format=(
             expected["source_format"]
         ),
+        job_id=TEST_JOB_ID,
         validator=validator,
         batch_writer=batch_writer,
         batch_size=2,
@@ -182,6 +187,7 @@ def test_malformed_json_matches_manifest():
                 / "malformed.json"
             ),
             source_format="json",
+            job_id=TEST_JOB_ID,
             validator=build_validator(
                 default_scientific_validation_config()
             ),
@@ -193,10 +199,12 @@ def test_malformed_ndjson_retains_source_line():
     rejected_records = []
 
     def batch_writer(
+        job_id,
         batch_number,
         accepted,
         rejected,
     ):
+        del job_id
         del batch_number
         del accepted
 
@@ -210,6 +218,7 @@ def test_malformed_ndjson_retains_source_line():
             / "malformed_line.ndjson"
         ),
         source_format="ndjson",
+        job_id=TEST_JOB_ID,
         validator=build_validator(
             default_scientific_validation_config()
         ),
@@ -241,6 +250,7 @@ def test_multiple_errors_are_one_rejected_record():
             / "multiple_errors.json"
         ),
         source_format="json",
+        job_id=TEST_JOB_ID,
         validator=build_validator(
             default_scientific_validation_config()
         ),
@@ -266,10 +276,12 @@ def test_equivalent_data_has_same_outcome_across_formats():
         rejected_records = []
 
         def batch_writer(
+            job_id,
             batch_number,
             accepted,
             rejected,
         ):
+            del job_id
             del batch_number
             del accepted
 
@@ -283,6 +295,7 @@ def test_equivalent_data_has_same_outcome_across_formats():
                 / fixture_name
             ),
             source_format=source_format,
+            job_id=TEST_JOB_ID,
             validator=build_validator(
                 default_scientific_validation_config()
             ),
