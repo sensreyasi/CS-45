@@ -404,3 +404,112 @@ def test_decimal_value_is_not_silently_cast_to_integer():
     )
 
     assert result["record"]["position"] == 1.5
+
+@pytest.mark.parametrize(
+    (
+        "expected_type",
+        "value",
+        "expected_accepted",
+    ),
+    [
+        ("string", "value", True),
+        ("string", 123, False),
+        ("integer", 123, True),
+        ("integer", "123", False),
+        ("integer", True, False),
+        ("float", 1.5, True),
+        ("float", 1, True),
+        ("float", "1.5", False),
+        ("boolean", True, True),
+        ("boolean", "true", False),
+    ],
+)
+def test_type_validation_without_casting(
+    expected_type,
+    value,
+    expected_accepted,
+):
+    config = ValidationConfig(
+        rules={
+            "value": FieldValidationRule(
+                required=True,
+                type=expected_type,
+            ),
+        },
+        transformations=TransformationConfig(
+            cast_types=False,
+        ),
+    )
+
+    result = validate_record_with_config(
+        {
+            "value": value,
+        },
+        config,
+    )
+
+    assert (
+        result["accepted"]
+        is expected_accepted
+    )
+
+    if expected_accepted:
+        assert result["errors"] == []
+
+    else:
+        assert len(result["errors"]) == 1
+        assert (
+            result["errors"][0]["reason_code"]
+            == "INVALID_TYPE"
+        )
+
+def test_required_columns_are_enforced_without_rule():
+    config = ValidationConfig(
+        required_columns=[
+            "gene_id",
+        ],
+        rules={},
+    )
+
+    result = validate_record_with_config(
+        {},
+        config,
+    )
+
+    assert result["accepted"] is False
+    assert result["errors"] == [
+        {
+            "field_path": "gene_id",
+            "reason_code": "REQUIRED_FIELD",
+            "message": (
+                "Required field is missing"
+            ),
+            "value_preview": None,
+        }
+    ]
+
+
+def test_required_column_does_not_duplicate_rule_error():
+    config = ValidationConfig(
+        required_columns=[
+            "gene_id",
+        ],
+        rules={
+            "gene_id": FieldValidationRule(
+                required=True,
+                type="string",
+            ),
+        },
+    )
+
+    result = validate_record_with_config(
+        {},
+        config,
+    )
+
+    assert result["accepted"] is False
+    assert len(result["errors"]) == 1
+    assert (
+        result["errors"][0]["reason_code"]
+        == "REQUIRED_FIELD"
+    )

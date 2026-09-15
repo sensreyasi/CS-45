@@ -96,7 +96,7 @@ def test_reject_non_csv_file():
 
     assert response.status_code == 400
     assert response.json() == {
-        "detail": "Only CSV files are allowed"
+        "detail": "Only CSV, JSON, and NDJSON files are allowed"
     }
 
 
@@ -261,4 +261,61 @@ def test_reject_malformed_json():
     assert response.status_code == 400
     assert response.json() == {
         "detail": "Malformed JSON document"
+    }
+
+
+def test_reject_top_level_json_object():
+    json_content = b"""{
+        "variant_id": "rs-json-1",
+        "chromosome": "1",
+        "position": 100,
+        "p_value": 0.05
+    }"""
+
+    response = client.post(
+        "/api/files/upload",
+        files={
+            "file": (
+                "single_object.json",
+                json_content,
+                "application/json",
+            )
+        },
+    )
+
+    assert response.status_code == 400
+    assert response.json() == {
+        "detail": (
+            "Top-level JSON value must be "
+            "an array of records"
+        )
+    }
+def test_reject_invalid_validation_config():
+    csv_content = (
+        b"variant_id,chromosome,position,p_value\n"
+        b"rs1001,1,100,0.05\n"
+    )
+
+    response = client.post(
+        "/api/files/upload",
+        data={
+            "validation_config": (
+                '{"rules":{"score":'
+                '{"type":"unsupported"}}}'
+            )
+        },
+        files={
+            "file": (
+                "invalid_config.csv",
+                csv_content,
+                "text/csv",
+            )
+        },
+    )
+
+    assert response.status_code == 422
+    assert response.json() == {
+        "detail": (
+            "Invalid validation configuration"
+        )
     }

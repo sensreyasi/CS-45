@@ -1,3 +1,6 @@
+import json
+from uuid import uuid4
+
 from hashlib import sha256
 
 from fastapi.testclient import TestClient
@@ -571,6 +574,137 @@ def test_malformed_ndjson_line_is_persisted_as_rejection():
             assert (
                 validation_errors[0].reason_code
                 == "PARSE_ERROR"
+            )
+
+    finally:
+        with SessionLocal() as database_session:
+            job = database_session.get(
+                IngestionJob,
+                job_id,
+            )
+
+            if job is not None:
+                file_asset = database_session.get(
+                    FileAsset,
+                    job.file_id,
+                )
+
+                if file_asset is not None:
+                    dataset = database_session.get(
+                        Dataset,
+                        file_asset.dataset_id,
+                    )
+
+                    if dataset is not None:
+                        database_session.delete(
+                            dataset
+                        )
+                        database_session.commit()
+
+def test_custom_validation_config_is_applied_and_stored():
+    unique_name = (
+        f"custom_validation_{uuid4().hex}"
+    )
+
+    json_content = b"""[
+        {
+            "gene_id": "  GENE-001  ",
+            "score": "2.5"
+        }
+    ]"""
+
+    validation_config = {
+        "required_columns": [
+            "gene_id",
+            "score",
+        ],
+        "rules": {
+            "gene_id": {
+                "required": True,
+                "type": "string",
+            },
+            "score": {
+                "required": True,
+                "type": "float",
+                "minimum": 0,
+            },
+        },
+        "transformations": {
+            "trim_whitespace": True,
+            "blank_to_null": True,
+            "cast_types": True,
+        },
+        "config_version": (
+            "gene-validation-v1"
+        ),
+    }
+
+    response = client.post(
+        "/api/files/upload",
+        data={
+            "validation_config": json.dumps(
+                validation_config
+            )
+        },
+        files={
+            "file": (
+                f"{unique_name}.json",
+                json_content,
+                "application/json",
+            )
+        },
+    )
+
+    assert response.status_code == 200
+
+    response_data = response.json()
+    job_id = response_data["job_id"]
+
+    try:
+        with SessionLocal() as database_session:
+            job = database_session.get(
+                IngestionJob,
+                job_id,
+            )
+
+            assert job is not None
+            assert job.status == "completed"
+
+            assert (
+                job.validation_config[
+                    "config_version"
+                ]
+                == "gene-validation-v1"
+            )
+
+            accepted_rows = (
+                database_session.scalars(
+                    select(AcceptedRecord).where(
+                        AcceptedRecord.job_id
+                        == job_id
+                    )
+                ).all()
+            )
+
+            assert len(accepted_rows) == 1
+
+            accepted_record = (
+                accepted_rows[0].record_data
+            )
+
+            assert (
+                accepted_record["gene_id"]
+                == "GENE-001"
+            )
+
+            assert (
+                accepted_record["score"]
+                == 2.5
+            )
+
+            assert isinstance(
+                accepted_record["score"],
+                float,
             )
 
     finally:

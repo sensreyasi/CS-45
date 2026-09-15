@@ -374,6 +374,32 @@ def _cast_value(
 
     return False, value
 
+def _value_matches_type(
+    value: Any,
+    expected_type: str,
+) -> bool:
+    """Check a value's type without converting it."""
+
+    if expected_type == "string":
+        return isinstance(value, str)
+
+    if expected_type == "integer":
+        return (
+            isinstance(value, int)
+            and not isinstance(value, bool)
+        )
+
+    if expected_type == "float":
+        return (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(float(value))
+        )
+
+    if expected_type == "boolean":
+        return isinstance(value, bool)
+
+    return False
 
 def validate_record_with_config(
     record: Mapping[str, Any],
@@ -393,6 +419,27 @@ def validate_record_with_config(
 
     errors: list[dict[str, Any]] = []
 
+    required_field_paths = set(
+        config.required_columns
+    )
+
+    for field_path in required_field_paths:
+        found, _ = _get_field_value(
+            transformed,
+            field_path,
+        )
+
+        if not found:
+            errors.append(
+                _make_error(
+                    field_path=field_path,
+                    reason_code="REQUIRED_FIELD",
+                    message=(
+                        "Required field is missing"
+                    ),
+                )
+            )
+
     for field_path, rule in (
         config.rules.items()
     ):
@@ -402,7 +449,11 @@ def validate_record_with_config(
         )
 
         if not found:
-            if rule.required:
+            if (
+                rule.required
+                and field_path
+                not in required_field_paths
+            ):
                 errors.append(
                     _make_error(
                         field_path=field_path,
@@ -471,6 +522,23 @@ def validate_record_with_config(
                 field_path,
                 cast_value,
             )
+        elif not _value_matches_type(
+            value,
+            rule.type,
+        ):
+            errors.append(
+                _make_error(
+                    field_path=field_path,
+                    reason_code="INVALID_TYPE",
+                    message=(
+                        f"Value must be of type "
+                        f"{rule.type}"
+                    ),
+                    value=value,
+                )
+            )
+
+            continue
 
         if (
             rule.minimum is not None
