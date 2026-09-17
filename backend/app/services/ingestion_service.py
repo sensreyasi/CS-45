@@ -41,6 +41,10 @@ from app.services.result_storage_service import (
     store_result_streams,
 )
 
+from app.services.upload_lock_service import (
+    PostgresIdenticalUploadLock,
+)
+
 
 UPLOAD_CHUNK_SIZE = 1024 * 1024
 DEFAULT_BATCH_SIZE = 1000
@@ -523,6 +527,7 @@ async def process_upload(
     rejected_result_output = None
 
     stored_result_keys: list[str] = []
+    identical_upload_lock = None
 
     try:
         checksum_sha256 = calculated_checksum
@@ -559,6 +564,21 @@ async def process_upload(
             or "Uploaded Dataset"
         )
 
+        identical_upload_lock = (
+            PostgresIdenticalUploadLock(
+                database_session=database_session,
+                dataset_name=dataset_name,
+                checksum_sha256=checksum_sha256,
+            )
+        )
+
+        await identical_upload_lock.acquire()
+
+        # Duplicate detection must run only after
+        # obtaining the identical-upload lock.
+        # A simultaneous request waits here, then
+        # re-checks the database after the first
+        # request has completed.
         dataset = _find_existing_dataset(
             database_session=database_session,
             dataset_name=dataset_name,
@@ -948,6 +968,15 @@ async def process_upload(
         )
 
     finally:
+        if identical_upload_lock is not None:
+            try:
+                identical_upload_lock.release()
+            except Exception:
+                # Closing the dedicated connection
+                # also releases a PostgreSQL
+                # session-level advisory lock.
+                pass
+
         if accepted_result_output is not None:
             accepted_result_output.close()
 
