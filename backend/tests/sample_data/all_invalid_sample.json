@@ -1,0 +1,14 @@
+[
+  {
+    "variant_id": "",
+    "chromosome": "",
+    "position": -1,
+    "p_value": 2
+  },
+  {
+    "variant_id": "",
+    "chromosome": "2",
+    "position": "abc",
+    "p_value": -0.2
+  }
+]

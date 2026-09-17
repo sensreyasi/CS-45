@@ -1,0 +1,332 @@
+from fastapi import (
+    APIRouter,
+    Depends,
+    HTTPException,
+    Query,
+)
+from sqlalchemy.orm import Session
+
+from app.auth.security import (
+    require_authenticated_user,
+    require_role,
+)
+from app.database.connection import get_db
+from app.schemas.async_ingestion import (
+    IngestionJobStatusResponse,
+    RejectionListResponse,
+    RejectionReason,
+    RetryIngestionResponse,
+)
+from app.services.checkpoint_service import (
+    prepare_job_retry,
+    update_job_status,
+)
+from app.services.database_service import (
+    get_ingestion_job,
+)
+from app.services.rejection_service import (
+    get_rejection_page,
+)
+from app.tasks.ingestion_tasks import (
+    process_ingestion_job,
+)
+
+
+router = APIRouter(
+    prefix="/api/v1/ingestions",
+    tags=["ingestions"],
+)
+
+
+@router.get(
+    "/{job_id}",
+    response_model=IngestionJobStatusResponse,
+    summary="Get ingestion job status",
+    description=(
+        "Returns the current ingestion status and "
+        "total, processed, accepted, rejected, "
+        "and error counts."
+    ),
+    responses={
+        404: {
+            "description": "Ingestion job not found"
+        },
+    },
+)
+def get_ingestion_status(
+    job_id: str,
+    database_session: Session = Depends(get_db),
+    current_user: dict = Depends(
+        require_authenticated_user
+    ),
+):
+    try:
+        job = get_ingestion_job(
+            database_session=database_session,
+            job_id=job_id,
+
+        )
+
+    except ValueError:
+        raise HTTPException(
+            status_code=404,
+            detail="Ingestion job not found",
+        )
+
+    if job is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Ingestion job not found",
+        )
+
+    return IngestionJobStatusResponse(
+        job_id=str(job.job_id),
+        status=job.status,
+        total_records=job.total_records or 0,
+        processed_records=(
+            job.processed_records or 0
+        ),
+        accepted_records=(
+            job.accepted_records or 0
+        ),
+        rejected_records=(
+            job.rejected_records or 0
+        ),
+        error_count=job.error_count or 0,
+    )
+
+
+@router.get(
+    "/{job_id}/rejections",
+    response_model=RejectionListResponse,
+    summary="Get rejected ingestion records",
+    description=(
+        "Returns rejected records in stable order "
+        "with structured rejection reasons and "
+        "limit/offset pagination."
+    ),
+    responses={
+        404: {
+            "description": "Ingestion job not found"
+        },
+        422: {
+            "description": (
+                "Invalid pagination parameters"
+            )
+        },
+    },
+)
+def get_ingestion_rejections(
+    job_id: str,
+    limit: int = Query(
+        default=50,
+        ge=1,
+        le=200,
+    ),
+    offset: int = Query(
+        default=0,
+        ge=0,
+    ),
+    database_session: Session = Depends(get_db),
+    current_user: dict = Depends(
+    require_authenticated_user
+),
+):
+    try:
+        rows, total = get_rejection_page(
+            database_session=database_session,
+            job_id=job_id,
+            limit=limit,
+            offset=offset,
+        )
+
+    except ValueError:
+        raise HTTPException(
+            status_code=404,
+            detail="Ingestion job not found",
+        )
+
+    rejections: list[RejectionReason] = []
+
+    for row in rows:
+        structured_errors = sorted(
+            list(
+                row.validation_errors
+                or []
+            ),
+            key=lambda error: (
+                error.id or 0
+            ),
+        )
+
+        if structured_errors:
+            for error in structured_errors:
+                rejections.append(
+                    RejectionReason(
+                        record_index=(
+                            row.row_number
+                        ),
+                        source_line=(
+                            error.source_line
+                            if (
+                                error.source_line
+                                is not None
+                            )
+                            else row.source_line
+                        ),
+                        field_path=(
+                            error.field_path
+                        ),
+                        reason_code=(
+                            error.reason_code
+                        ),
+                        message=error.message,
+                    )
+                )
+
+            continue
+
+        rejections.append(
+            RejectionReason(
+                record_index=row.row_number,
+                source_line=row.source_line,
+                field_path=None,
+                reason_code=(
+                    "VALIDATION_ERROR"
+                ),
+                message=row.error_reason,
+            )
+        )
+
+    return RejectionListResponse(
+        job_id=job_id,
+        total=total,
+        limit=limit,
+        offset=offset,
+        rejections=rejections,
+    )
+
+
+@router.post(
+    "/{job_id}/retry",
+    response_model=RetryIngestionResponse,
+    summary="Retry a failed ingestion job",
+    description=(
+        "Prepares a failed ingestion job for "
+        "checkpoint-safe retry and queues only "
+        "its job ID."
+    ),
+    responses={
+        404: {
+            "description": "Ingestion job not found"
+        },
+        409: {
+            "description": (
+                "Ingestion job cannot currently "
+                "be retried"
+            )
+        },
+        503: {
+            "description": (
+                "Ingestion queue is unavailable"
+            )
+        },
+    },
+)
+def retry_ingestion(
+    job_id: str,
+    database_session: Session = Depends(get_db),
+    current_user: dict = Depends(
+        require_role("ADMIN")
+    ),
+):
+    try:
+        job = get_ingestion_job(
+            database_session=database_session,
+            job_id=job_id,
+        )
+
+    except ValueError:
+        raise HTTPException(
+            status_code=404,
+            detail="Ingestion job not found",
+        )
+
+    if job is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Ingestion job not found",
+        )
+
+    if job.status in {
+        "running",
+        "processing",
+    }:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Ingestion job is already running"
+            ),
+        )
+
+    if job.status != "failed":
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Only failed ingestion jobs "
+                "can be retried"
+            ),
+        )
+
+    try:
+        queued_job = prepare_job_retry(
+            database_session=database_session,
+            job_id=job_id,
+        )
+
+    except ValueError:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Ingestion job cannot currently "
+                "be retried"
+            ),
+        )
+
+    queued_job_id = str(
+        queued_job.job_id
+    )
+
+    try:
+        process_ingestion_job.delay(
+            queued_job_id
+        )
+
+    except Exception:
+        try:
+            update_job_status(
+                database_session=(
+                    database_session
+                ),
+                job_id=queued_job_id,
+                status="failed",
+                error_message=(
+                    "Queue submission failed"
+                ),
+            )
+
+        except Exception:
+            database_session.rollback()
+
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Ingestion queue is unavailable"
+            ),
+        )
+
+    return RetryIngestionResponse(
+        job_id=queued_job_id,
+        status="queued",
+        message="Ingestion retry queued",
+    )

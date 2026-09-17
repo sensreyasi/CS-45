@@ -1,24 +1,48 @@
+import os
+import tempfile
+from pathlib import Path
+
 from fastapi import (
     APIRouter,
     Depends,
     File,
+    Form,
     HTTPException,
+    Response,
     UploadFile,
 )
+from pydantic import ValidationError
 from sqlalchemy.orm import Session
+from app.auth.security import require_role
 
 
 from app.database.connection import get_db
-from app.auth.security import require_role
-from app.schemas.ingestion import IngestionResponse
-from app.services.csv_parser import CSVParseError
+from app.schemas.async_ingestion import (
+    QueuedIngestionResponse,
+)
+from app.schemas.validation_config import (
+    ValidationConfig,
+)
+from app.services.async_upload_service import (
+    IngestionQueueError,
+    create_and_queue_ingestion,
+)
 from app.services.file_security import (
     FileSecurityError,
     validate_uploaded_file,
 )
-from app.services.ingestion_service import process_upload
 from app.services.safe_messages import sanitise_rejection_message
-from app.services.record_validator import CSVValidationError
+from app.services.s3_storage_service import (
+    S3StorageService,
+)
+from app.services.secure_intake_service import (
+    StorageBackend,
+    store_secure_raw_upload,
+)
+from app.services.storage_service import (
+    LocalStorageService,
+    StorageError,
+)
 
 
 router = APIRouter(
@@ -27,34 +51,128 @@ router = APIRouter(
 )
 
 
+def get_storage_service() -> StorageBackend:
+    enabled = os.getenv(
+        "OBJECT_STORAGE_ENABLED",
+        "false",
+    ).strip().lower()
+
+    if enabled in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }:
+        try:
+            return S3StorageService.from_environment()
+
+        except StorageError as error:
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "Upload storage is unavailable"
+                ),
+            ) from error
+
+    default_directory = (
+        Path(tempfile.gettempdir())
+        / "genengine-uploads"
+    )
+
+    storage_directory = os.getenv(
+        "LOCAL_STORAGE_DIRECTORY",
+        str(default_directory),
+    )
+
+    return LocalStorageService(
+        storage_directory
+    )
+
+
 @router.post(
     "/upload",
-    response_model=IngestionResponse,
-    summary="Upload and ingest a CSV file",
+    response_model=QueuedIngestionResponse,
+    status_code=202,
+    summary="Upload and queue scientific data",
     description=(
-        "Validates a CSV upload, parses and validates its records, "
-        "persists the ingestion result in PostgreSQL, and returns "
-        "the completed ingestion summary."
+        "Validates and stores a CSV, JSON or NDJSON "
+        "upload, creates an ingestion job and queues "
+        "asynchronous processing."
     ),
     responses={
+        200: {
+            "description": (
+                "An identical completed ingestion "
+                "already exists"
+            )
+        },
         400: {
-            "description": "Invalid CSV filename, content, or structure"
+            "description": (
+                "Invalid filename, content or "
+                "document structure"
+            )
         },
         413: {
-            "description": "Uploaded file exceeds the 10 MiB limit"
+            "description": (
+                "Uploaded file exceeds the "
+                "configured size limit"
+            )
         },
         415: {
-            "description": "Unsupported upload content type"
+            "description": (
+                "Unsupported upload content type"
+            )
+        },
+        422: {
+            "description": (
+                "Invalid validation configuration"
+            )
+        },
+        503: {
+            "description": (
+                "Storage or ingestion queue is "
+                "unavailable"
+            )
         },
     },
 )
 async def upload_file(
+    response: Response,
     file: UploadFile = File(...),
+    validation_config: str | None = Form(
+        default=None
+    ),
     database_session: Session = Depends(get_db),
     current_user: dict = Depends(require_role("ADMIN")),
+    storage_service: StorageBackend = Depends(
+        get_storage_service
+    ),
 ):
+    parsed_validation_config = None
+
+    if (
+        validation_config is not None
+        and validation_config.strip()
+    ):
+        try:
+            parsed_validation_config = (
+                ValidationConfig.model_validate_json(
+                    validation_config
+                )
+            )
+
+        except ValidationError as error:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "Invalid validation configuration"
+                ),
+            ) from error
+
     try:
-        upload_metadata = await validate_uploaded_file(file)
+        upload_metadata = await validate_uploaded_file(
+            file
+        )
 
     except FileSecurityError as error:
         error_message = str(error)
@@ -62,9 +180,14 @@ async def upload_file(
         if error_message.startswith("UPLOAD-001"):
             status_code = 400
             detail = "No file provided"
+
         elif error_message.startswith("UPLOAD-002"):
             status_code = 400
-            detail = "Only CSV files are allowed"
+            detail = (
+                "Only CSV, JSON, and NDJSON "
+                "files are allowed"
+            )
+
         elif error_message.startswith("UPLOAD-003"):
             status_code = 415
             detail = sanitise_rejection_message(error_message)
@@ -80,13 +203,100 @@ async def upload_file(
         ) from error
 
     try:
-        return await process_upload(
-            file=file,
-            database_session=database_session,
-            upload_metadata=upload_metadata,
+        storage_metadata = (
+            await store_secure_raw_upload(
+                file=file,
+                storage_service=storage_service,
+            )
         )
-    except (CSVParseError, CSVValidationError) as error:
+
+        if (
+            str(storage_metadata["sha256"]).lower()
+            != str(upload_metadata["sha256"]).lower()
+            or int(storage_metadata["size_bytes"])
+            != int(upload_metadata["size_bytes"])
+        ):
+            try:
+                storage_service.delete_object(
+                    storage_metadata[
+                        "storage_reference"
+                    ]
+                )
+            except Exception:
+                pass
+
+            raise StorageError(
+                "Stored upload verification failed"
+            )
+
+    except StorageError as error:
         raise HTTPException(
-            status_code=400,
-            detail=sanitise_rejection_message(str(error)),
+            status_code=503,
+            detail="Upload storage is unavailable",
         ) from error
+
+    try:
+        queue_result = create_and_queue_ingestion(
+            database_session=database_session,
+            original_filename=(
+                storage_metadata[
+                    "original_filename"
+                ]
+            ),
+            stored_filename=(
+                storage_metadata[
+                    "storage_reference"
+                ]
+            ),
+            file_size=(
+                storage_metadata["size_bytes"]
+            ),
+            checksum_sha256=(
+                storage_metadata["sha256"]
+            ),
+            validation_config=(
+                parsed_validation_config.model_dump(
+                    mode="json"
+                )
+                if parsed_validation_config
+                is not None
+                else None
+            ),
+            storage_service=storage_service,
+        )
+
+    except IngestionQueueError as error:
+        raise HTTPException(
+            status_code=503,
+            detail="Ingestion queue is unavailable",
+        ) from error
+
+    except StorageError as error:
+        raise HTTPException(
+            status_code=503,
+            detail="Upload storage is unavailable",
+        ) from error
+
+    except Exception as error:
+        raise HTTPException(
+            status_code=500,
+            detail="Ingestion setup failed",
+        ) from error
+
+    if queue_result.duplicate:
+        response.status_code = 200
+
+        return QueuedIngestionResponse(
+            job_id=queue_result.job_id,
+            status=queue_result.status,
+            message=(
+                "Identical completed ingestion "
+                "already exists"
+            ),
+        )
+
+    return QueuedIngestionResponse(
+        job_id=queue_result.job_id,
+        status="queued",
+        message="Ingestion queued",
+    )

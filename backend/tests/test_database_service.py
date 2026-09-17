@@ -137,6 +137,12 @@ def test_complete_database_ingestion_flow():
             total_records=3,
             accepted_count=2,
             rejected_count=1,
+            accepted_output_location=(
+                "results/test-job/accepted.ndjson"
+            ),
+            rejected_output_location=(
+                "results/test-job/rejected.ndjson"
+            ),
         )
 
         assert completed_job.status == "completed"
@@ -144,6 +150,16 @@ def test_complete_database_ingestion_flow():
         assert completed_job.accepted_records == 2
         assert completed_job.rejected_records == 1
         assert completed_job.completed_at is not None
+
+        assert (
+            completed_job.accepted_output_location
+            == "results/test-job/accepted.ndjson"
+        )
+
+        assert (
+            completed_job.rejected_output_location
+            == "results/test-job/rejected.ndjson"
+        )
 
         accepted_count = database_session.scalar(
             select(func.count(AcceptedRecord.id)).where(
@@ -220,6 +236,83 @@ def test_duplicate_job_rolls_back_transaction():
         assert saved_job is not None
         assert saved_job.job_id == job_id
         assert saved_job.status == "received"
+
+    finally:
+        if dataset_id is not None:
+            remove_test_dataset(
+                database_session,
+                dataset_id,
+            )
+
+        database_session.close()
+
+
+
+@pytest.mark.parametrize(
+    ("status", "expects_started_at"),
+    [
+        ("queued", False),
+        ("processing", True),
+        ("completed_with_errors", False),
+    ],
+)
+def test_create_job_supports_week_6_statuses(
+    status,
+    expects_started_at,
+):
+    """Confirm asynchronous Week 6 statuses can be persisted."""
+
+    database_session = SessionLocal()
+    dataset_id = None
+
+    try:
+        dataset = create_dataset(
+            database_session=database_session,
+            name=f"Week 6 Status Test {uuid4()}",
+            description="Asynchronous job-status test",
+        )
+        dataset_id = dataset.id
+
+        sample_content = (
+            f"status-test-{status}-{uuid4()}".encode("utf-8")
+        )
+        checksum = sha256(sample_content).hexdigest()
+
+        file_asset = create_file_asset(
+            database_session=database_session,
+            dataset_id=dataset.id,
+            original_filename=f"{status}.json",
+            stored_filename=(
+                f"temporary/{status}-{uuid4()}.json"
+            ),
+            file_size=len(sample_content),
+            checksum_sha256=checksum,
+        )
+
+        job_id = str(uuid4())
+
+        ingestion_job = create_ingestion_job(
+            database_session=database_session,
+            job_id=job_id,
+            file_id=file_asset.id,
+            status=status,
+        )
+
+        assert ingestion_job.job_id == job_id
+        assert ingestion_job.status == status
+
+        if expects_started_at:
+            assert ingestion_job.started_at is not None
+        else:
+            assert ingestion_job.started_at is None
+
+        retrieved_job = get_ingestion_job(
+            database_session=database_session,
+            job_id=job_id,
+        )
+
+        assert retrieved_job is not None
+        assert retrieved_job.status == status
 
     finally:
         if dataset_id is not None:

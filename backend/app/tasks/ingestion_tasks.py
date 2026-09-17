@@ -1,0 +1,740 @@
+import os
+import tempfile
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from typing import Any, BinaryIO
+
+from sqlalchemy import select
+
+from app.celery_app import celery_app
+from app.database.connection import SessionLocal
+from app.models.database_models import (
+    AcceptedRecord,
+    RejectedRecord,
+)
+from app.schemas.validation_config import (
+    ValidationConfig,
+    default_scientific_validation_config,
+)
+from app.services.batch_persistence_service import (
+    commit_ingestion_batch,
+)
+from app.services.checkpoint_service import (
+    get_latest_checkpoint,
+    update_job_status,
+)
+from app.services.database_service import (
+    complete_job,
+    get_ingestion_job,
+)
+from app.services.file_processor import process_file
+from app.services.record_validator import (
+    build_validator,
+)
+from app.services.result_storage_service import (
+    append_result_batch,
+    store_result_streams,
+)
+from app.services.s3_storage_service import (
+    S3StorageService,
+)
+from app.services.secure_intake_service import (
+    StorageBackend,
+)
+from app.services.storage_service import (
+    LocalStorageService,
+)
+
+
+SUPPORTED_FORMATS = {
+    ".csv": "csv",
+    ".json": "json",
+    ".ndjson": "ndjson",
+}
+
+BATCH_SIZE = 1000
+
+
+def _detect_source_format(
+    original_filename: str,
+) -> str:
+    extension = Path(
+        original_filename
+    ).suffix.lower()
+
+    source_format = SUPPORTED_FORMATS.get(
+        extension
+    )
+
+    if source_format is None:
+        raise ValueError(
+            "Unsupported ingestion source format"
+        )
+
+    return source_format
+
+
+def _get_storage_service() -> StorageBackend:
+    enabled = os.getenv(
+        "OBJECT_STORAGE_ENABLED",
+        "false",
+    ).strip().lower()
+
+    if enabled in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }:
+        return S3StorageService.from_environment()
+
+    default_directory = (
+        Path(tempfile.gettempdir())
+        / "genengine-uploads"
+    )
+
+    storage_directory = os.getenv(
+        "LOCAL_STORAGE_DIRECTORY",
+        str(default_directory),
+    )
+
+    return LocalStorageService(
+        storage_directory
+    )
+
+
+def _download_source_file(
+    storage_service: StorageBackend,
+    storage_reference: str,
+    original_filename: str,
+) -> Path:
+    suffix = Path(
+        original_filename
+    ).suffix.lower()
+
+    temporary_file = NamedTemporaryFile(
+        mode="w+b",
+        suffix=suffix,
+        delete=False,
+    )
+
+    temporary_path = Path(
+        temporary_file.name
+    )
+
+    try:
+        with temporary_file:
+            storage_service.download_to_stream(
+                storage_reference,
+                temporary_file,
+            )
+
+        return temporary_path
+
+    except Exception:
+        temporary_path.unlink(
+            missing_ok=True
+        )
+        raise
+
+
+def _normalise_record_data(
+    payload: Any,
+) -> dict[str, Any]:
+    if isinstance(payload, dict):
+        return payload
+
+    return {
+        "value": payload,
+    }
+
+
+def _normalise_errors(
+    errors: list[Any],
+) -> list[dict[str, Any]]:
+    normalised_errors: list[
+        dict[str, Any]
+    ] = []
+
+    for error in errors:
+        if isinstance(error, dict):
+            reason_code = str(
+                error.get(
+                    "reason_code",
+                    error.get(
+                        "code",
+                        "VALIDATION_ERROR",
+                    ),
+                )
+                or "VALIDATION_ERROR"
+            ).strip()
+
+            message = str(
+                error.get(
+                    "message",
+                    "Record validation failed",
+                )
+                or "Record validation failed"
+            ).strip()
+
+            normalised_errors.append(
+                {
+                    "field_path": error.get(
+                        "field_path"
+                    ),
+                    "reason_code": reason_code,
+                    "message": message,
+                    "value_preview": error.get(
+                        "value_preview"
+                    ),
+                }
+            )
+
+            continue
+
+        message = str(error).strip()
+
+        normalised_errors.append(
+            {
+                "field_path": None,
+                "reason_code": "VALIDATION_ERROR",
+                "message": (
+                    message
+                    or "Record validation failed"
+                ),
+                "value_preview": None,
+            }
+        )
+
+    return normalised_errors
+
+
+def _create_batch_writer(
+    database_session,
+):
+    def _write_batch(
+        job_id: str,
+        batch_number: int,
+        accepted_batch: list[
+            dict[str, Any]
+        ],
+        rejected_batch: list[
+            dict[str, Any]
+        ],
+    ) -> None:
+        accepted_records = [
+            {
+                "record_index": item[
+                    "record_index"
+                ],
+                "source_line": item.get(
+                    "source_line"
+                ),
+                "record_data": (
+                    _normalise_record_data(
+                        item.get(
+                            "record_data",
+                            item.get("payload"),
+                        )
+                    )
+                ),
+            }
+            for item in accepted_batch
+        ]
+
+        rejected_records = [
+            {
+                "record_index": item[
+                    "record_index"
+                ],
+                "source_line": item.get(
+                    "source_line"
+                ),
+                "record_data": (
+                    _normalise_record_data(
+                        item.get(
+                            "record_data",
+                            item.get("payload"),
+                        )
+                    )
+                ),
+                "errors": (
+                    _normalise_errors(
+                        list(
+                            item.get("errors")
+                            or []
+                        )
+                    )
+                ),
+            }
+            for item in rejected_batch
+        ]
+
+        all_records = (
+            accepted_records
+            + rejected_records
+        )
+
+        if not all_records:
+            raise ValueError(
+                "Cannot commit an empty batch"
+            )
+
+        last_record_index = max(
+            record["record_index"]
+            for record in all_records
+        )
+
+        source_lines = [
+            record["source_line"]
+            for record in all_records
+            if record["source_line"]
+            is not None
+        ]
+
+        last_source_line = (
+            max(source_lines)
+            if source_lines
+            else None
+        )
+
+        commit_ingestion_batch(
+            database_session=database_session,
+            job_id=job_id,
+            batch_number=batch_number,
+            last_record_index=(
+                last_record_index
+            ),
+            last_source_line=(
+                last_source_line
+            ),
+            accepted_records=(
+                accepted_records
+            ),
+            rejected_records=(
+                rejected_records
+            ),
+        )
+
+    return _write_batch
+
+
+def _write_persisted_results(
+    database_session,
+    job_id: str,
+    accepted_output: BinaryIO,
+    rejected_output: BinaryIO,
+) -> None:
+    offset = 0
+
+    while True:
+        rows = database_session.scalars(
+            select(AcceptedRecord)
+            .where(
+                AcceptedRecord.job_id == job_id
+            )
+            .order_by(
+                AcceptedRecord.row_number.asc()
+            )
+            .offset(offset)
+            .limit(BATCH_SIZE)
+        ).all()
+
+        if not rows:
+            break
+
+        accepted_records = [
+            {
+                "record_index": row.row_number,
+                "source_line": row.source_line,
+                "record_data": row.record_data,
+            }
+            for row in rows
+        ]
+
+        append_result_batch(
+            accepted_output=accepted_output,
+            rejected_output=rejected_output,
+            accepted_records=accepted_records,
+            rejected_records=[],
+        )
+
+        offset += len(rows)
+
+    offset = 0
+
+    while True:
+        rows = database_session.scalars(
+            select(RejectedRecord)
+            .where(
+                RejectedRecord.job_id == job_id
+            )
+            .order_by(
+                RejectedRecord.row_number.asc()
+            )
+            .offset(offset)
+            .limit(BATCH_SIZE)
+        ).all()
+
+        if not rows:
+            break
+
+        rejected_records = []
+
+        for row in rows:
+            structured_errors = sorted(
+                list(
+                    row.validation_errors
+                    or []
+                ),
+                key=lambda error: (
+                    error.id or 0
+                ),
+            )
+
+            errors = [
+                {
+                    "field_path": (
+                        error.field_path
+                    ),
+                    "reason_code": (
+                        error.reason_code
+                    ),
+                    "message": error.message,
+                    "value_preview": (
+                        error.value_preview
+                    ),
+                }
+                for error in structured_errors
+            ]
+
+            if not errors:
+                errors = [
+                    {
+                        "field_path": None,
+                        "reason_code": (
+                            "VALIDATION_ERROR"
+                        ),
+                        "message": (
+                            row.error_reason
+                            or (
+                                "Record validation "
+                                "failed"
+                            )
+                        ),
+                        "value_preview": None,
+                    }
+                ]
+
+            rejected_records.append(
+                {
+                    "record_index": (
+                        row.row_number
+                    ),
+                    "source_line": (
+                        row.source_line
+                    ),
+                    "record_data": (
+                        row.record_data
+                    ),
+                    "errors": errors,
+                }
+            )
+
+        append_result_batch(
+            accepted_output=accepted_output,
+            rejected_output=rejected_output,
+            accepted_records=[],
+            rejected_records=(
+                rejected_records
+            ),
+        )
+
+        offset += len(rows)
+
+
+@celery_app.task(
+    name="process_ingestion_job"
+)
+def process_ingestion_job(
+    job_id: str,
+):
+    database_session = SessionLocal()
+
+    job = None
+    storage_service = None
+    source_path = None
+    accepted_output = None
+    rejected_output = None
+    stored_result_keys: list[str] = []
+
+    try:
+        job = get_ingestion_job(
+            database_session=database_session,
+            job_id=job_id,
+        )
+
+        if job is None:
+            return {
+                "job_id": job_id,
+                "status": "failed",
+                "message": (
+                    "Ingestion job not found"
+                ),
+            }
+
+        if job.status in {
+            "completed",
+            "completed_with_errors",
+        }:
+            return {
+                "job_id": str(job.job_id),
+                "status": job.status,
+                "processed_records": (
+                    job.processed_records or 0
+                ),
+                "accepted_records": (
+                    job.accepted_records or 0
+                ),
+                "rejected_records": (
+                    job.rejected_records or 0
+                ),
+                "error_count": (
+                    job.error_count or 0
+                ),
+            }
+
+        if job.status == "failed":
+            return {
+                "job_id": str(job.job_id),
+                "status": "failed",
+                "message": (
+                    "Ingestion job must be "
+                    "retried before processing"
+                ),
+            }
+
+        file_asset = job.file_asset
+
+        if file_asset is None:
+            raise ValueError(
+                "Ingestion source file is unavailable"
+            )
+
+        source_format = (
+            _detect_source_format(
+                file_asset.original_filename
+            )
+        )
+
+        storage_service = (
+            _get_storage_service()
+        )
+
+        source_path = (
+            _download_source_file(
+                storage_service=storage_service,
+                storage_reference=(
+                    file_asset.stored_filename
+                ),
+                original_filename=(
+                    file_asset.original_filename
+                ),
+            )
+        )
+
+        checkpoint = get_latest_checkpoint(
+            database_session=database_session,
+            job_id=job_id,
+        )
+
+        start_batch = (
+            checkpoint.batch_number + 1
+            if checkpoint is not None
+            else 1
+        )
+
+        update_job_status(
+            database_session=database_session,
+            job_id=job_id,
+            status="processing",
+        )
+
+        validation_config = (
+            ValidationConfig.model_validate(
+                job.validation_config
+                or (
+                    default_scientific_validation_config()
+                    .model_dump(mode="json")
+                )
+            )
+        )
+
+        validator = build_validator(
+            validation_config
+        )
+
+        process_file(
+            file_location=source_path,
+            source_format=source_format,
+            job_id=job_id,
+            validation_config=(
+                validation_config.model_dump(
+                    mode="json"
+                )
+            ),
+            validator=validator,
+            batch_writer=(
+                _create_batch_writer(
+                    database_session
+                )
+            ),
+            checkpoint_callback=None,
+            batch_size=BATCH_SIZE,
+            start_batch=start_batch,
+        )
+
+        job = get_ingestion_job(
+            database_session=database_session,
+            job_id=job_id,
+        )
+
+        if job is None:
+            raise ValueError(
+                "Ingestion job disappeared"
+            )
+
+        accepted_output = NamedTemporaryFile(
+            mode="w+b",
+            suffix=".ndjson",
+        )
+
+        rejected_output = NamedTemporaryFile(
+            mode="w+b",
+            suffix=".ndjson",
+        )
+
+        _write_persisted_results(
+            database_session=database_session,
+            job_id=job_id,
+            accepted_output=accepted_output,
+            rejected_output=rejected_output,
+        )
+
+        result_locations = store_result_streams(
+            storage_service=storage_service,
+            job_id=job_id,
+            accepted_output=accepted_output,
+            rejected_output=rejected_output,
+        )
+
+        accepted_location = result_locations[
+            "accepted_output_location"
+        ]
+
+        rejected_location = result_locations[
+            "rejected_output_location"
+        ]
+
+        stored_result_keys.extend(
+            [
+                accepted_location,
+                rejected_location,
+            ]
+        )
+
+        final_status = (
+            "completed_with_errors"
+            if (job.rejected_records or 0) > 0
+            else "completed"
+        )
+
+        job = complete_job(
+            database_session=database_session,
+            job_id=job_id,
+            total_records=(
+                job.processed_records or 0
+            ),
+            accepted_count=(
+                job.accepted_records or 0
+            ),
+            rejected_count=(
+                job.rejected_records or 0
+            ),
+            accepted_output_location=(
+                accepted_location
+            ),
+            rejected_output_location=(
+                rejected_location
+            ),
+            status=final_status,
+        )
+
+        return {
+            "job_id": str(job.job_id),
+            "status": job.status,
+            "processed_records": (
+                job.processed_records or 0
+            ),
+            "accepted_records": (
+                job.accepted_records or 0
+            ),
+            "rejected_records": (
+                job.rejected_records or 0
+            ),
+            "error_count": (
+                job.error_count or 0
+            ),
+        }
+
+    except Exception as error:
+
+        database_session.rollback()
+
+        if storage_service is not None:
+            for storage_key in reversed(
+                stored_result_keys
+            ):
+                try:
+                    storage_service.delete_object(
+                        storage_key
+                    )
+                except Exception:
+                    pass
+
+        if job is not None:
+            try:
+                update_job_status(
+                    database_session=(
+                        database_session
+                    ),
+                    job_id=job_id,
+                    status="failed",
+                    error_message=(
+                        "Worker processing failed"
+                    ),
+                )
+            except Exception:
+                database_session.rollback()
+
+        return {
+            "job_id": job_id,
+            "status": "failed",
+            "message": (
+                "Worker processing failed"
+            ),
+        }
+
+    finally:
+        if accepted_output is not None:
+            accepted_output.close()
+
+        if rejected_output is not None:
+            rejected_output.close()
+
+        if source_path is not None:
+            source_path.unlink(
+                missing_ok=True
+            )
+
+        database_session.close()
