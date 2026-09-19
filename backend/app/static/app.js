@@ -459,6 +459,41 @@ function createTableCell(value) {
 }
 
 
+function getRejectionPageSummary(
+  rejections,
+  total,
+  offset,
+  pageSize
+) {
+  // The API paginates rejected records. One record may
+  // have several validation reasons (table rows).
+  const recordIndices = new Set(
+    rejections.map(
+      (rejection) => rejection.record_index
+    )
+  );
+  const recordCount = recordIndices.size;
+
+  const firstRecord = (
+    recordCount === 0
+      ? 0
+      : offset + 1
+  );
+  const lastRecord = (
+    recordCount === 0
+      ? 0
+      : Math.min(offset + recordCount, total)
+  );
+
+  return {
+    firstRecord,
+    lastRecord,
+    hasPrevious: offset > 0,
+    hasNext: offset + pageSize < total,
+  };
+}
+
+
 function renderRejections(payload) {
   clearRejectionTable();
 
@@ -525,35 +560,30 @@ function renderRejections(payload) {
     });
   }
 
-  const firstRecord = (
-    rejectionTotal === 0
-      ? 0
-      : rejectionOffset + 1
-  );
-
-  const lastRecord = Math.min(
-    rejectionOffset
-      + rejections.length,
-    rejectionTotal
+  const page = getRejectionPageSummary(
+    rejections,
+    rejectionTotal,
+    rejectionOffset,
+    REJECTION_PAGE_SIZE
   );
 
   rejectionPageStatus.textContent = (
     rejectionTotal === 0
       ? "No rejected records"
-      : (
-        `${firstRecord}-${lastRecord} `
-        + `of ${rejectionTotal}`
-      )
+      : page.firstRecord === 0
+        ? "No rejected records on this page"
+        : (
+          `${page.firstRecord}-${page.lastRecord} `
+          + `of ${rejectionTotal}`
+        )
   );
 
   previousRejectionsButton.disabled = (
-    rejectionOffset === 0
+    !page.hasPrevious
   );
 
   nextRejectionsButton.disabled = (
-    rejectionOffset
-      + REJECTION_PAGE_SIZE
-      >= rejectionTotal
+    !page.hasNext
   );
 
   rejectionPanel.hidden = false;
