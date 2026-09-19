@@ -31,6 +31,7 @@ from app.services.file_processor import process_file
 from app.services.record_validator import (
     build_validator,
 )
+from app.services.job_recovery_lock import try_job_lock
 from app.services.result_storage_service import (
     append_result_batch,
     store_result_streams,
@@ -453,10 +454,7 @@ def _write_persisted_results(
         offset += len(rows)
 
 
-@celery_app.task(
-    name="process_ingestion_job"
-)
-def process_ingestion_job(
+def _run_ingestion_job(
     job_id: str,
 ):
     database_session = SessionLocal()
@@ -738,3 +736,21 @@ def process_ingestion_job(
             )
 
         database_session.close()
+
+
+@celery_app.task(
+    name="process_ingestion_job"
+)
+def process_ingestion_job(job_id: str):
+    """Execute only while holding the crash-released per-job database lock."""
+    with try_job_lock(job_id) as acquired:
+        if not acquired:
+            # Another worker or recovery request already owns this job.
+            # Do not modify its status or replay a committed batch.
+            return {
+                "job_id": job_id,
+                "status": "processing",
+                "message": "Ingestion job already processing",
+            }
+
+        return _run_ingestion_job(job_id)
