@@ -2,12 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from app.services.csv_parser import (
-    CSVParseError,
-    parse_csv,
-    process_csv
-)
-
+from app.services.csv_parser import CSVParseError, parse_csv, process_csv
 
 SAMPLE_DATA_DIRECTORY = (
     Path(__file__).parent / "sample_data"

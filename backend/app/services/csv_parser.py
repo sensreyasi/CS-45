@@ -8,7 +8,6 @@ from app.services.record_validator import (
     validate_required_columns,
 )
 
-
 Record = dict[str, str]
 Validator = Callable[
     [Record],

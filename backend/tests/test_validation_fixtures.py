@@ -13,7 +13,6 @@ from app.services.file_processor import process_file
 from app.services.json_reader import JSONParseError
 from app.services.record_validator import build_validator
 
-
 FIXTURE_DIR = (
     Path(__file__).parent
     / "fixtures"

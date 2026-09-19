@@ -22,7 +22,6 @@ from app.tasks.ingestion_tasks import (
     process_ingestion_job,
 )
 
-
 client = TestClient(
     app,
     raise_server_exceptions=False,

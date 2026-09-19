@@ -11,7 +11,6 @@ from app.tasks.ingestion_tasks import (
     process_ingestion_job,
 )
 
-
 TEST_JOB_ID = "11111111-1111-1111-1111-111111111111"
 
 

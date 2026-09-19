@@ -9,7 +9,6 @@ from app.models.database_models import (
     JobCheckpoint,
 )
 
-
 VALID_JOB_STATUSES = {
     "received",
     "queued",

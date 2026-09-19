@@ -6,7 +6,6 @@ actually contend for the same PostgreSQL session advisory lock.
 
 from app.services.job_recovery_lock import try_job_lock
 
-
 FIRST_JOB = "11111111-1111-1111-1111-111111111111"
 SECOND_JOB = "22222222-2222-2222-2222-222222222222"
 

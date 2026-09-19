@@ -4,7 +4,6 @@ import uuid
 from pathlib import Path
 from typing import BinaryIO
 
-
 DEFAULT_MAX_UPLOAD_SIZE_MB = 10
 
 MAX_UPLOAD_SIZE_MB = int(

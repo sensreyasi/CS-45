@@ -19,7 +19,6 @@ from app.tasks.ingestion_tasks import (
     process_ingestion_job,
 )
 
-
 client = TestClient(app)
 
 ADMIN_HEADERS = {

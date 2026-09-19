@@ -9,7 +9,6 @@ from app.schemas.validation_config import (
     default_scientific_validation_config,
 )
 
-
 MAX_VALUE_PREVIEW_LENGTH = 200
 
 SENSITIVE_FIELD_NAMES = {

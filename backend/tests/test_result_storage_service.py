@@ -11,7 +11,6 @@ from app.services.storage_service import (
     StorageError,
 )
 
-
 JOB_ID = (
     "123e4567-e89b-12d3-a456-426614174000"
 )

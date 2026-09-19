@@ -6,7 +6,6 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 
-
 client = TestClient(app)
 
 TEST_JOB_ID = "11111111-1111-1111-1111-111111111111"

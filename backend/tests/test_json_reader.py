@@ -8,7 +8,6 @@ from app.services.json_reader import (
     iterate_json_records,
 )
 
-
 SAMPLE_DATA_DIRECTORY = (
     Path(__file__).parent / "sample_data"
 )

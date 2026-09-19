@@ -12,7 +12,6 @@ from app.models.database_models import (
     ValidationError,
 )
 
-
 MAX_PAGE_SIZE = 200
 MAX_VALUE_PREVIEW_LENGTH = 200
 

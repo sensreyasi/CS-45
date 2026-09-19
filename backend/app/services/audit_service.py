@@ -13,7 +13,6 @@ from app.services.audit_security import (
     sanitise_audit_details,
 )
 
-
 MAX_AUDIT_PAGE_SIZE = 200
 
 

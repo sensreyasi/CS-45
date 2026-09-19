@@ -39,15 +39,14 @@ from app.services.record_validator import (
     build_validator,
     validate_record,
 )
-from app.services.secure_intake_service import (
-    StorageBackend,
-    store_secure_raw_upload,
-)
 from app.services.result_storage_service import (
     append_result_batch,
     store_result_streams,
 )
-
+from app.services.secure_intake_service import (
+    StorageBackend,
+    store_secure_raw_upload,
+)
 
 UPLOAD_CHUNK_SIZE = 1024 * 1024
 DEFAULT_BATCH_SIZE = 1000

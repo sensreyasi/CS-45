@@ -7,7 +7,6 @@ from app.auth.security import (
     require_role,
 )
 
-
 app = FastAPI()
 
 

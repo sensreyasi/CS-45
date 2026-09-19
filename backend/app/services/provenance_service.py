@@ -11,7 +11,6 @@ from app.models.database_models import (
     IngestionJob,
 )
 
-
 VALID_SOURCE_FORMATS = {
     "csv",
     "json",

@@ -1,6 +1,5 @@
 from typing import Any
 
-
 SENSITIVE_AUDIT_KEYS = {
     "password",
     "passwd",

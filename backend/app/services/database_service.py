@@ -13,7 +13,6 @@ from app.models.database_models import (
     RejectedRecord,
 )
 
-
 VALID_JOB_STATUSES = {
     "received",
     "queued",
