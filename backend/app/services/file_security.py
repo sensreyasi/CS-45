@@ -34,6 +34,7 @@ ALLOWED_CONTENT_TYPES_BY_EXTENSION = {
         "application/x-ndjson",
         "application/ndjson",
         "application/json",
+        "application/octet-stream",
         "text/plain",
     },
 }
