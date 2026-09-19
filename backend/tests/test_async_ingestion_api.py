@@ -11,6 +11,14 @@ client = TestClient(app)
 
 TEST_JOB_ID = "11111111-1111-1111-1111-111111111111"
 
+ADMIN_HEADERS = {
+    "Authorization": "Bearer admin-local-test-token"
+}
+
+VIEWER_HEADERS = {
+    "Authorization": "Bearer viewer-local-test-token"
+}
+
 
 def test_get_ingestion_status_uses_real_progress_counts():
     job = SimpleNamespace(
@@ -28,7 +36,8 @@ def test_get_ingestion_status_uses_real_progress_counts():
         return_value=job,
     ):
         response = client.get(
-            f"/api/v1/ingestions/{TEST_JOB_ID}"
+            f"/api/v1/ingestions/{TEST_JOB_ID}",
+            headers=VIEWER_HEADERS,
         )
 
     assert response.status_code == 200
@@ -50,7 +59,8 @@ def test_get_missing_ingestion_returns_404():
         return_value=None,
     ):
         response = client.get(
-            f"/api/v1/ingestions/{TEST_JOB_ID}"
+            f"/api/v1/ingestions/{TEST_JOB_ID}",
+             headers=VIEWER_HEADERS,
         )
 
     assert response.status_code == 404
@@ -68,7 +78,8 @@ def test_invalid_status_job_id_returns_404():
         ),
     ):
         response = client.get(
-            "/api/v1/ingestions/not-a-valid-job-id"
+            "/api/v1/ingestions/not-a-valid-job-id",
+            headers=VIEWER_HEADERS,
         )
 
     assert response.status_code == 404
@@ -76,6 +87,93 @@ def test_invalid_status_job_id_returns_404():
     assert response.json() == {
         "detail": "Ingestion job not found"
     }
+
+def test_get_ingestion_status_requires_authentication():
+    response = client.get(
+        f"/api/v1/ingestions/{TEST_JOB_ID}",
+
+    )
+
+    assert response.status_code == 401
+
+def test_get_ingestion_rejections_requires_authentication():
+    response = client.get(
+        f"/api/v1/ingestions/{TEST_JOB_ID}/rejections"
+    )
+
+    assert response.status_code == 401
+
+def test_retry_ingestion_requires_admin():
+    response = client.post(
+        f"/api/v1/ingestions/{TEST_JOB_ID}/retry",
+        headers={
+            "Authorization": "Bearer viewer-local-test-token"
+        },
+    )
+
+    assert response.status_code == 403
+
+def test_get_ingestion_status_allows_admin():
+    job = SimpleNamespace(
+        job_id=TEST_JOB_ID,
+        status="processing",
+        total_records=10,
+        processed_records=5,
+        accepted_records=4,
+        rejected_records=1,
+        error_count=0,
+    )
+
+    with patch(
+        "app.api.ingestions.get_ingestion_job",
+        return_value=job,
+    ):
+        response = client.get(
+            f"/api/v1/ingestions/{TEST_JOB_ID}",
+            headers={
+                "Authorization": "Bearer admin-local-test-token"
+            },
+        )
+
+    assert response.status_code == 200
+
+def test_get_ingestion_status_allows_viewer():
+    job = SimpleNamespace(
+        job_id=TEST_JOB_ID,
+        status="processing",
+        total_records=10,
+        processed_records=5,
+        accepted_records=4,
+        rejected_records=1,
+        error_count=0,
+    )
+
+    with patch(
+        "app.api.ingestions.get_ingestion_job",
+        return_value=job,
+    ):
+        response = client.get(
+            f"/api/v1/ingestions/{TEST_JOB_ID}",
+            headers={
+                "Authorization": "Bearer viewer-local-test-token"
+            },
+        )
+
+    assert response.status_code == 200
+
+def test_get_ingestion_rejections_allows_viewer():
+    with patch(
+        "app.api.ingestions.get_rejection_page",
+        return_value=([], 0),
+    ):
+        response = client.get(
+            f"/api/v1/ingestions/{TEST_JOB_ID}/rejections",
+            headers={
+                "Authorization": "Bearer viewer-local-test-token"
+            },
+        )
+
+    assert response.status_code == 200
 
 
 def test_get_rejections_returns_structured_reasons():
@@ -114,12 +212,9 @@ def test_get_rejections_returns_structured_reasons():
             1,
         ),
     ) as rejection_page:
-        response = client.get(
-            (
-                f"/api/v1/ingestions/"
-                f"{TEST_JOB_ID}/rejections"
-                "?limit=10&offset=0"
-            )
+       response = client.get(
+           f"/api/v1/ingestions/{TEST_JOB_ID}/rejections?limit=10&offset=0",
+           headers=VIEWER_HEADERS,
         )
 
     assert response.status_code == 200
@@ -176,11 +271,9 @@ def test_get_rejections_uses_legacy_fallback():
         ),
     ):
         response = client.get(
-            (
-                f"/api/v1/ingestions/"
-                f"{TEST_JOB_ID}/rejections"
-            )
-        )
+            f"/api/v1/ingestions/{TEST_JOB_ID}/rejections",
+            headers=VIEWER_HEADERS,
+       )
 
     assert response.status_code == 200
 
@@ -203,10 +296,8 @@ def test_get_rejections_missing_job_returns_404():
         ),
     ):
         response = client.get(
-            (
-                f"/api/v1/ingestions/"
-                f"{TEST_JOB_ID}/rejections"
-            )
+            f"/api/v1/ingestions/{TEST_JOB_ID}/rejections",
+            headers=VIEWER_HEADERS,
         )
 
     assert response.status_code == 404
@@ -218,11 +309,8 @@ def test_get_rejections_missing_job_returns_404():
 
 def test_rejection_pagination_rejects_invalid_limit():
     response = client.get(
-        (
-            f"/api/v1/ingestions/"
-            f"{TEST_JOB_ID}/rejections"
-            "?limit=0"
-        )
+        f"/api/v1/ingestions/{TEST_JOB_ID}/rejections?limit=0",
+        headers=VIEWER_HEADERS,
     )
 
     assert response.status_code == 422
@@ -250,13 +338,10 @@ def test_retry_refuses_running_job(status):
         "app.api.ingestions."
         "process_ingestion_job.delay"
     ) as queue_task:
-        response = client.post(
-            (
-                f"/api/v1/ingestions/"
-                f"{TEST_JOB_ID}/retry"
-            )
-        )
-
+       response = client.post(
+           f"/api/v1/ingestions/{TEST_JOB_ID}/retry",
+            headers=ADMIN_HEADERS,
+    )
     assert response.status_code == 409
 
     assert response.json() == {
@@ -280,10 +365,8 @@ def test_retry_refuses_non_failed_job():
         "app.api.ingestions.prepare_job_retry"
     ) as prepare_retry:
         response = client.post(
-            (
-                f"/api/v1/ingestions/"
-                f"{TEST_JOB_ID}/retry"
-            )
+            f"/api/v1/ingestions/{TEST_JOB_ID}/retry",
+            headers=ADMIN_HEADERS,
         )
 
     assert response.status_code == 409
@@ -320,10 +403,8 @@ def test_retry_failed_job_prepares_and_queues_job():
         "process_ingestion_job.delay"
     ) as queue_task:
         response = client.post(
-            (
-                f"/api/v1/ingestions/"
-                f"{TEST_JOB_ID}/retry"
-            )
+            f"/api/v1/ingestions/{TEST_JOB_ID}/retry",
+            headers=ADMIN_HEADERS,
         )
 
     assert response.status_code == 200
@@ -362,11 +443,9 @@ def test_retry_prepare_failure_returns_409():
         "app.api.ingestions."
         "process_ingestion_job.delay"
     ) as queue_task:
-        response = client.post(
-            (
-                f"/api/v1/ingestions/"
-                f"{TEST_JOB_ID}/retry"
-            )
+       response = client.post(
+           f"/api/v1/ingestions/{TEST_JOB_ID}/retry",
+           headers=ADMIN_HEADERS,
         )
 
     assert response.status_code == 409
@@ -408,10 +487,8 @@ def test_retry_queue_failure_marks_job_failed():
         "app.api.ingestions.update_job_status"
     ) as update_status:
         response = client.post(
-            (
-                f"/api/v1/ingestions/"
-                f"{TEST_JOB_ID}/retry"
-            )
+            f"/api/v1/ingestions/{TEST_JOB_ID}/retry",
+            headers=ADMIN_HEADERS,
         )
 
     assert response.status_code == 503
@@ -436,10 +513,8 @@ def test_retry_missing_job_returns_404():
         "app.api.ingestions.prepare_job_retry"
     ) as prepare_retry:
         response = client.post(
-            (
-                f"/api/v1/ingestions/"
-                f"{TEST_JOB_ID}/retry"
-            )
+             f"/api/v1/ingestions/{TEST_JOB_ID}/retry",
+             headers=ADMIN_HEADERS,
         )
 
     assert response.status_code == 404

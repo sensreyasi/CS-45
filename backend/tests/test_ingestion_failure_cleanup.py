@@ -28,6 +28,10 @@ client = TestClient(
     raise_server_exceptions=False,
 )
 
+ADMIN_HEADERS = {
+    "Authorization": "Bearer admin-local-test-token"
+}
+
 
 def upload_and_run_worker(
     *,
@@ -41,6 +45,7 @@ def upload_and_run_worker(
     ) as queue_task:
         response = client.post(
             "/api/files/upload",
+            headers=ADMIN_HEADERS,
             files={
                 "file": (
                     filename,

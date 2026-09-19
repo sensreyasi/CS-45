@@ -16,6 +16,15 @@ from app.tasks.ingestion_tasks import process_ingestion_job
 
 
 TEST_JOB_ID = "11111111-1111-1111-1111-111111111111"
+
+ADMIN_HEADERS = {"Authorization": "Bearer admin-local-test-token"}
+VIEWER_HEADERS = {"Authorization": "Bearer viewer-local-test-token"}
+
+
+@pytest.fixture(autouse=True)
+def configure_recovery_test_tokens(monkeypatch):
+    monkeypatch.setenv("AUTH_ADMIN_TOKEN", "admin-local-test-token")
+    monkeypatch.setenv("AUTH_VIEWER_TOKEN", "viewer-local-test-token")
 client = TestClient(app)
 
 
@@ -51,7 +60,8 @@ def test_interrupted_processing_job_recovers_without_deleting_checkpoint():
         "app.api.ingestions.process_ingestion_job.delay",
     ) as delay:
         response = client.post(
-            f"/api/v1/ingestions/{TEST_JOB_ID}/recover"
+            f"/api/v1/ingestions/{TEST_JOB_ID}/recover",
+            headers=ADMIN_HEADERS,
         )
 
     assert response.status_code == 200
@@ -89,7 +99,8 @@ def test_recovery_refuses_active_worker_without_changing_job_state():
         "app.api.ingestions.process_ingestion_job.delay",
     ) as delay:
         response = client.post(
-            f"/api/v1/ingestions/{TEST_JOB_ID}/recover"
+            f"/api/v1/ingestions/{TEST_JOB_ID}/recover",
+            headers=ADMIN_HEADERS,
         )
 
     assert response.status_code == 409
@@ -113,7 +124,8 @@ def test_recovery_refuses_jobs_that_are_not_processing(status):
         "app.api.ingestions.process_ingestion_job.delay",
     ) as delay:
         response = client.post(
-            f"/api/v1/ingestions/{TEST_JOB_ID}/recover"
+            f"/api/v1/ingestions/{TEST_JOB_ID}/recover",
+            headers=ADMIN_HEADERS,
         )
 
     assert response.status_code == 409
@@ -134,7 +146,8 @@ def test_recovery_does_not_restart_job_completed_during_lock_acquisition():
         "app.api.ingestions.process_ingestion_job.delay",
     ) as delay:
         response = client.post(
-            f"/api/v1/ingestions/{TEST_JOB_ID}/recover"
+            f"/api/v1/ingestions/{TEST_JOB_ID}/recover",
+            headers=ADMIN_HEADERS,
         )
 
     assert response.status_code == 409
@@ -159,7 +172,8 @@ def test_recovery_queue_failure_returns_safe_503_and_keeps_failed_job():
         side_effect=RuntimeError("private broker details"),
     ):
         response = client.post(
-            f"/api/v1/ingestions/{TEST_JOB_ID}/recover"
+            f"/api/v1/ingestions/{TEST_JOB_ID}/recover",
+            headers=ADMIN_HEADERS,
         )
 
     assert response.status_code == 503
@@ -184,7 +198,8 @@ def test_recovery_missing_job_returns_404():
         "app.api.ingestions.try_job_lock",
     ) as lock:
         response = client.post(
-            f"/api/v1/ingestions/{TEST_JOB_ID}/recover"
+            f"/api/v1/ingestions/{TEST_JOB_ID}/recover",
+            headers=ADMIN_HEADERS,
         )
 
     assert response.status_code == 404
@@ -307,9 +322,35 @@ def test_recovery_releases_lock_before_enqueueing():
         side_effect=queue_when_unlocked,
     ) as queue:
         response = client.post(
-            f"/api/v1/ingestions/{TEST_JOB_ID}/recover"
+            f"/api/v1/ingestions/{TEST_JOB_ID}/recover",
+            headers=ADMIN_HEADERS,
         )
 
     assert response.status_code == 200
     assert state["locked"] is False
     queue.assert_called_once_with(TEST_JOB_ID)
+
+
+@pytest.mark.parametrize(
+    "headers, expected_status",
+    [({}, 401), (VIEWER_HEADERS, 403)],
+)
+def test_recovery_rejects_unauthorised_requests_before_job_lookup(
+    headers, expected_status
+):
+    with patch(
+        "app.api.ingestions.get_ingestion_job"
+    ) as get_job, patch(
+        "app.api.ingestions.try_job_lock"
+    ) as lock, patch(
+        "app.api.ingestions.process_ingestion_job.delay"
+    ) as delay:
+        response = client.post(
+            f"/api/v1/ingestions/{TEST_JOB_ID}/recover",
+            headers=headers,
+        )
+
+    assert response.status_code == expected_status
+    get_job.assert_not_called()
+    lock.assert_not_called()
+    delay.assert_not_called()

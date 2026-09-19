@@ -6,6 +6,10 @@ from fastapi import (
 )
 from sqlalchemy.orm import Session
 
+from app.auth.security import (
+    require_authenticated_user,
+    require_role,
+)
 from app.database.connection import get_db
 from app.schemas.async_ingestion import (
     IngestionJobStatusResponse,
@@ -53,11 +57,15 @@ router = APIRouter(
 def get_ingestion_status(
     job_id: str,
     database_session: Session = Depends(get_db),
+    current_user: dict = Depends(
+        require_authenticated_user
+    ),
 ):
     try:
         job = get_ingestion_job(
             database_session=database_session,
             job_id=job_id,
+
         )
 
     except ValueError:
@@ -121,6 +129,9 @@ def get_ingestion_rejections(
         ge=0,
     ),
     database_session: Session = Depends(get_db),
+    current_user: dict = Depends(
+    require_authenticated_user
+),
 ):
     try:
         rows, total = get_rejection_page(
@@ -226,6 +237,9 @@ def get_ingestion_rejections(
 def retry_ingestion(
     job_id: str,
     database_session: Session = Depends(get_db),
+    current_user: dict = Depends(
+        require_role("ADMIN")
+    ),
 ):
     try:
         job = get_ingestion_job(
@@ -336,6 +350,7 @@ def retry_ingestion(
 def recover_interrupted_ingestion(
     job_id: str,
     database_session: Session = Depends(get_db),
+    current_user: dict = Depends(require_role("ADMIN")),
 ):
     """Allow recovery after worker termination, never alongside a live worker."""
     try:

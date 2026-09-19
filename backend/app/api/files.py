@@ -13,6 +13,8 @@ from fastapi import (
 )
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
+from app.auth.security import require_role
+
 
 from app.database.connection import get_db
 from app.schemas.async_ingestion import (
@@ -29,6 +31,7 @@ from app.services.file_security import (
     FileSecurityError,
     validate_uploaded_file,
 )
+from app.services.safe_messages import sanitise_rejection_message
 from app.services.s3_storage_service import (
     S3StorageService,
 )
@@ -140,6 +143,7 @@ async def upload_file(
         default=None
     ),
     database_session: Session = Depends(get_db),
+    current_user: dict = Depends(require_role("ADMIN")),
     storage_service: StorageBackend = Depends(
         get_storage_service
     ),
@@ -186,16 +190,13 @@ async def upload_file(
 
         elif error_message.startswith("UPLOAD-003"):
             status_code = 415
-            detail = error_message
-
+            detail = sanitise_rejection_message(error_message)
         elif error_message.startswith("UPLOAD-005"):
             status_code = 413
-            detail = error_message
-
+            detail = sanitise_rejection_message(error_message)
         else:
             status_code = 400
-            detail = error_message
-
+            detail = sanitise_rejection_message(error_message)
         raise HTTPException(
             status_code=status_code,
             detail=detail,

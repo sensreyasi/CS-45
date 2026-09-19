@@ -22,6 +22,8 @@ jobs:
       POSTGRES_DB: genengine
       POSTGRES_USER: app_user
       POSTGRES_PASSWORD: ci_test_password
+      AUTH_ADMIN_TOKEN: admin-local-test-token
+      AUTH_VIEWER_TOKEN: viewer-local-test-token
 
     services:
       postgres:

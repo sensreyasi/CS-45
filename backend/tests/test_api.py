@@ -8,6 +8,46 @@ from app.main import app
 
 client = TestClient(app)
 
+ADMIN_HEADERS = {
+    "Authorization": "Bearer admin-local-test-token"
+}
+VIEWER_HEADERS = {
+    "Authorization": "Bearer viewer-local-test-token"
+}
+
+
+def test_upload_requires_authentication():
+    response = client.post(
+        "/api/files/upload",
+    )
+
+    assert response.status_code == 401
+    assert response.json()["detail"] == "Authentication required"
+
+
+def test_upload_rejects_invalid_token():
+    response = client.post(
+        "/api/files/upload",
+        headers={
+            "Authorization": "Bearer invalid-token"
+        },
+    )
+
+    assert response.status_code == 401
+    assert response.json()["detail"] == (
+        "Invalid authentication credentials"
+    )
+
+
+def test_viewer_cannot_upload():
+    response = client.post(
+        "/api/files/upload",
+        headers=VIEWER_HEADERS,
+    )
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == "Insufficient permissions"
+
 
 def test_health_check():
     response = client.get("/health")
@@ -17,9 +57,13 @@ def test_health_check():
 
 
 def test_reject_missing_file_upload():
-    response = client.post("/api/files/upload")
+    response = client.post(
+        "/api/files/upload",
+        headers=ADMIN_HEADERS,
+    )
 
     assert response.status_code == 422
+
 
     errors = response.json()["detail"]
     assert any(
@@ -44,6 +88,7 @@ def test_csv_upload():
     ) as queue_task:
         response = client.post(
             "/api/files/upload",
+            headers=ADMIN_HEADERS,
             files={
                 "file": (
                     filename,
@@ -81,6 +126,7 @@ def test_csv_upload_with_rejected_record():
     ) as queue_task:
         response = client.post(
             "/api/files/upload",
+            headers=ADMIN_HEADERS,
             files={
                 "file": (
                     filename,
@@ -104,6 +150,7 @@ def test_csv_upload_with_rejected_record():
 def test_reject_non_csv_file():
     response = client.post(
         "/api/files/upload",
+        headers=ADMIN_HEADERS,
         files={
             "file": (
                 "test_data.txt",
@@ -122,6 +169,7 @@ def test_reject_non_csv_file():
 def test_reject_empty_csv():
     response = client.post(
         "/api/files/upload",
+        headers=ADMIN_HEADERS,
         files={
             "file": (
                 "empty.csv",
@@ -155,6 +203,7 @@ def test_reject_missing_required_column():
     ) as queue_task:
         response = client.post(
             "/api/files/upload",
+            headers=ADMIN_HEADERS,
             files={
                 "file": (
                     filename,
@@ -191,6 +240,7 @@ def test_reject_inconsistent_csv_columns():
     ) as queue_task:
         response = client.post(
             "/api/files/upload",
+            headers=ADMIN_HEADERS,
             files={
                 "file": (
                     filename,
@@ -219,6 +269,7 @@ def test_reject_unsupported_content_type():
 
     response = client.post(
         "/api/files/upload",
+        headers=ADMIN_HEADERS,
         files={
             "file": (
                 "sample.csv",
@@ -238,6 +289,7 @@ def test_reject_unsupported_content_type():
 def test_reject_binary_file_renamed_as_csv():
     response = client.post(
         "/api/files/upload",
+        headers=ADMIN_HEADERS,
         files={
             "file": (
                 "malware.csv",
@@ -263,6 +315,7 @@ def test_reject_file_larger_than_ten_megabytes():
 
     response = client.post(
         "/api/files/upload",
+        headers=ADMIN_HEADERS,
         files={
             "file": (
                 "large.csv",
@@ -297,6 +350,7 @@ def test_reject_malformed_json():
     ) as queue_task:
         response = client.post(
             "/api/files/upload",
+            headers=ADMIN_HEADERS,
             files={
                 "file": (
                     filename,
@@ -335,6 +389,7 @@ def test_reject_top_level_json_object():
     ) as queue_task:
         response = client.post(
             "/api/files/upload",
+            headers=ADMIN_HEADERS,
             files={
                 "file": (
                     filename,
@@ -362,6 +417,7 @@ def test_reject_invalid_validation_config():
 
     response = client.post(
         "/api/files/upload",
+        headers=ADMIN_HEADERS,
         data={
             "validation_config": (
                 '{"rules":{"score":'

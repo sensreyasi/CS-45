@@ -515,3 +515,43 @@ def test_audit_pagination_validation():
 
     finally:
         database_session.close()
+
+def test_audit_event_removes_sensitive_details():
+    database_session = SessionLocal()
+    audit_event_id = None
+
+    try:
+        audit_event = record_audit_event(
+            database_session=database_session,
+            actor="test-admin",
+            action="SECURITY_TEST",
+            event_details={
+                "description": "safe value",
+                "password": "super-secret",
+                "token": "secret-token",
+                "authorization": "Bearer secret-token",
+                "api_key": "secret-api-key",
+                "nested": {
+                    "secret": "nested-secret",
+                    "visible": "keep this",
+                },
+            },
+        )
+
+        audit_event_id = audit_event.id
+
+        assert audit_event.event_details == {
+            "description": "safe value",
+            "nested": {
+                "visible": "keep this",
+            },
+        }
+
+    finally:
+        if audit_event_id is not None:
+            database_session.query(AuditEvent).filter(
+                AuditEvent.id == audit_event_id
+            ).delete()
+            database_session.commit()
+
+        database_session.close()

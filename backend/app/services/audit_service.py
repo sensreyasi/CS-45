@@ -9,6 +9,9 @@ from app.models.database_models import (
     AuditEvent,
     IngestionJob,
 )
+from app.services.audit_security import (
+    sanitise_audit_details,
+)
 
 
 MAX_AUDIT_PAGE_SIZE = 200
@@ -54,8 +57,7 @@ def _normalise_event_details(
     """
     Return an independent JSON-compatible details dictionary.
 
-    Callers must avoid including passwords, access tokens, raw
-    authorization headers, or other secrets in audit details.
+    Sensitive fields are removed before audit details are persisted.
     """
 
     if event_details is None:
@@ -66,9 +68,13 @@ def _normalise_event_details(
             "event_details must be a dictionary"
         )
 
+    safe_details = sanitise_audit_details(
+        event_details
+    )
+
     try:
         serialised_details = json.dumps(
-            event_details,
+            safe_details,
             sort_keys=True,
             ensure_ascii=False,
         )
@@ -82,7 +88,6 @@ def _normalise_event_details(
     )
 
     return deserialised_details
-
 
 def record_audit_event(
     database_session: Session,
