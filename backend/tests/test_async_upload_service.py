@@ -1,5 +1,6 @@
+from contextlib import nullcontext
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 
@@ -7,9 +8,21 @@ from app.schemas.validation_config import (
     default_scientific_validation_config,
 )
 from app.services.async_upload_service import (
+    _duplicate_upload_lock,
     _get_source_format,
     create_and_queue_ingestion,
 )
+
+
+@pytest.fixture(autouse=True)
+def isolate_unit_tests_from_postgres_advisory_lock():
+    # These mock-only tests exercise intake behavior without a live database.
+    # The lock itself is tested separately with a mocked engine below.
+    with patch(
+        "app.services.async_upload_service._duplicate_upload_lock",
+        return_value=nullcontext(),
+    ):
+        yield
 
 
 @pytest.mark.parametrize(
@@ -272,3 +285,94 @@ def test_duplicate_upload_reuses_completed_job():
     )
 
     queue_task.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "status",
+    ["received", "queued", "running", "processing"],
+)
+def test_duplicate_upload_reuses_an_in_progress_job(status):
+    database_session = Mock()
+    storage_service = Mock()
+    existing_job = SimpleNamespace(
+        job_id="22222222-2222-2222-2222-222222222222",
+        status=status,
+    )
+
+    with patch(
+        "app.services.async_upload_service._find_existing_dataset",
+        return_value=SimpleNamespace(id=10),
+    ), patch(
+        "app.services.async_upload_service._find_completed_duplicate_job",
+        return_value=None,
+    ), patch(
+        "app.services.async_upload_service._find_pending_duplicate_job",
+        return_value=existing_job,
+    ) as find_pending, patch(
+        "app.services.async_upload_service.process_ingestion_job.delay",
+    ) as enqueue:
+        result = create_and_queue_ingestion(
+            database_session=database_session,
+            original_filename="sample.csv",
+            stored_filename="raw/new-upload.csv",
+            file_size=123,
+            checksum_sha256="a" * 64,
+            storage_service=storage_service,
+        )
+
+    assert result.job_id == existing_job.job_id
+    assert result.status == status
+    assert result.duplicate is True
+    find_pending.assert_called_once_with(
+        database_session=database_session,
+        dataset_id=10,
+        checksum_sha256="a" * 64,
+    )
+    storage_service.delete_object.assert_called_once_with(
+        "raw/new-upload.csv"
+    )
+    enqueue.assert_not_called()
+
+
+def test_duplicate_upload_lock_serializes_normalized_identity():
+    connection = MagicMock()
+    mock_engine = MagicMock()
+    mock_engine.connect.return_value.__enter__.return_value = connection
+
+    with patch(
+        "app.services.async_upload_service.engine", mock_engine
+    ):
+        with _duplicate_upload_lock(" Sample   Data ", "A" * 64):
+            assert connection.rollback.call_count == 0
+
+        with _duplicate_upload_lock("sample data", "a" * 64):
+            pass
+
+        with _duplicate_upload_lock("sample data", "b" * 64):
+            pass
+
+    calls = connection.execute.call_args_list
+    assert len(calls) == 3
+    assert all(
+        "pg_advisory_xact_lock" in str(call.args[0])
+        for call in calls
+    )
+    first_key = calls[0].args[1]["lock_key"]
+    assert first_key == calls[1].args[1]["lock_key"]
+    assert first_key != calls[2].args[1]["lock_key"]
+    assert connection.rollback.call_count == 3
+
+
+def test_duplicate_upload_lock_releases_on_error():
+    connection = MagicMock()
+    mock_engine = MagicMock()
+    mock_engine.connect.return_value.__enter__.return_value = connection
+
+    with patch(
+        "app.services.async_upload_service.engine", mock_engine
+    ):
+        with pytest.raises(RuntimeError, match="setup failed"):
+            with _duplicate_upload_lock("sample", "a" * 64):
+                raise RuntimeError("setup failed")
+
+    connection.rollback.assert_called_once()
