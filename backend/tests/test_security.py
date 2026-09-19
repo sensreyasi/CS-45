@@ -2,7 +2,6 @@ from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
 from app.auth.security import (
-    get_current_user,
     require_authenticated_user,
     require_role,
 )

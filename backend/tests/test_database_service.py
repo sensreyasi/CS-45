@@ -9,7 +9,6 @@ from app.database.connection import SessionLocal
 from app.models.database_models import (
     AcceptedRecord,
     Dataset,
-    IngestionJob,
     RejectedRecord,
 )
 from app.services.database_service import (

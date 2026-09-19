@@ -5,7 +5,7 @@ import pytest
 from fastapi import UploadFile
 from starlette.datastructures import Headers
 
-import app.services.file_security as file_security
+from app.services import file_security
 from app.services.file_security import (
     FileSecurityError,
     detect_source_format,

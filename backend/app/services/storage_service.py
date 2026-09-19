@@ -26,12 +26,10 @@ ALLOWED_FORMATS = {
 
 class StorageError(Exception):
     """Raised when controlled storage fails."""
-    pass
 
 
 class UploadTooLargeError(StorageError):
     """Raised when an upload exceeds the configured size limit."""
-    pass
 
 
 def detect_source_format(filename: str) -> str:
