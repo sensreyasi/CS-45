@@ -1,3 +1,5 @@
+# FastAPI intentionally uses dependency calls in parameter defaults.
+# ruff: noqa: B008
 import os
 import secrets
 from collections.abc import Callable
