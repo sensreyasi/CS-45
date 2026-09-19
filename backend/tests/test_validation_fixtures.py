@@ -279,6 +279,7 @@ def test_equivalent_data_has_same_outcome_across_formats():
             batch_number,
             accepted,
             rejected,
+            rejected_records=rejected_records,
         ):
             del job_id
             del batch_number

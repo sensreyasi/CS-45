@@ -396,10 +396,8 @@ def test_failure_after_first_batch_preserves_committed_batch(
         fail_second_batch,
     )
 
-    job_id = None
-
     try:
-        job_id, worker_result = (
+        _, worker_result = (
             upload_and_run_worker(
                 filename=filename,
                 content=csv_content,

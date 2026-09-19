@@ -190,8 +190,7 @@ class S3StorageService:
             )
 
         if (
-            storage_key.startswith("/")
-            or storage_key.startswith("\\")
+            storage_key.startswith(("/", "\\"))
             or "\\" in storage_key
         ):
             raise StorageError(
