@@ -2,215 +2,40 @@
 
 ## Scalable Scientific Data Ingestion and Provenance Platform for Drug Discovery
 
-This repository contains the integrated local MVP for the CS-45 capstone project. It provides a browser-based CSV upload interface backed by FastAPI, validation services and PostgreSQL persistence.
+This repository contains the CS-45 scientific-data ingestion platform. The shared `integration/mvp` branch holds the reviewed MVP; Week 6 security, recovery, and API/UI updates are being reviewed in [PR #13](https://github.com/sensreyasi/CS-45/pull/13), [PR #17](https://github.com/sensreyasi/CS-45/pull/17), and the combined **draft integration preview** [PR #18](https://github.com/sensreyasi/CS-45/pull/18). The combined preview is **not** an independently approved release or merge.
 
-## Current MVP Workflow
+### Week 6 implementation preview
 
-```text
-CSV upload
-→ file security validation
-→ CSV parsing
-→ record validation
-→ accepted and rejected record separation
-→ PostgreSQL persistence
-→ ingestion summary
-```
+On `feature/sreya-week6-auth-integration`, the local preview includes:
 
-## Implemented Features
+- Authenticated FastAPI endpoints with separate ADMIN and VIEWER bearer-token roles. Upload, retry, and interrupted-worker recovery require ADMIN; permitted status and rejection reads accept either role.
+- Asynchronous CSV, JSON, and NDJSON ingestion using a Celery worker, PostgreSQL checkpoints and metadata, and MinIO object storage. Uploaded data has format and content-type checks and a configurable upload-size limit (10 MiB by default).
+- Idempotent upload handling: identical pending uploads reuse the existing job (HTTP 202), completed duplicates reuse the completed job (HTTP 200), and changed content under the same dataset filename creates a new dataset version.
+- Checkpoint-based retry for failed jobs, exclusive-lock protection for interrupted-worker recovery, and record-based rejection pagination in the browser UI.
+- Audit logging and security checks for ingestion operations.
 
-### Browser UI and API
+These describe the **draft preview branch**, not features already deployed or approved on the shared branch. Local verification and outstanding independent acceptance are documented in [Sreya's Week 6 verification report](qa/week6_sreya_verification.md).
 
-* Local browser-based CSV upload interface
-* FastAPI health endpoint
-* CSV upload endpoint
-* Swagger/OpenAPI documentation
-* Ingestion summary containing:
+### Local setup for the Week 6 preview
 
-  * Job ID
-  * Filename
-  * Processing status
-  * Total records
-  * Accepted records
-  * Rejected records
+Copy `.env.example` to `.env` if needed. Replace the placeholder PostgreSQL and MinIO credentials and set distinct, private `AUTH_ADMIN_TOKEN` and `AUTH_VIEWER_TOKEN` values in `.env`. Do not commit `.env` or share credentials or tokens. The Compose backend receives both authentication settings from `.env`.
 
-### CSV Processing
+From the repository root, build and start the services using `docker compose up -d --build --wait`. Check service status using `docker compose ps`. The local UI, API documentation, and health endpoint are available at `http://127.0.0.1:8000/`, `http://127.0.0.1:8000/docs`, and `http://127.0.0.1:8000/health`, respectively. Services are intended for a trusted local environment, not public deployment.
 
-* CSV metadata extraction
-* Required-column validation
-* Record-level validation for:
+Upload a sample CSV to `POST /api/files/upload` as multipart form data using an ADMIN bearer token. The endpoint returns an ingestion job ID; processing continues asynchronously. Query `GET /api/v1/ingestions/{job_id}` to check status, `GET /api/v1/ingestions/{job_id}/rejections?limit=50&offset=0` to page through rejected records, or use the UI. ADMIN can call `POST /api/v1/ingestions/{job_id}/retry` for a failed job and `POST /api/v1/ingestions/{job_id}/recover` for an interrupted job when no worker owns its processing lock. Retry and recovery are different operations; do not use recovery for an active worker.
 
-  * `variant_id`
-  * `chromosome`
-  * `position`
-  * `p_value`
-* Accepted and rejected record separation
-* Clear rejection reasons
+### Checks and acceptance
 
-### PostgreSQL Persistence
+The preview's 400 backend tests, enforced Ruff, Bandit, dependency audit, database migrations, and secret scan have passed in GitHub Actions. The dated local duplicate/versioning and storage evidence is in [the Week 6 verification report](qa/week6_sreya_verification.md). Independent PR review, controlled integration into `integration/mvp`, and final real-service acceptance on that merged branch remain required before claiming overall Week 6 completion.
 
-* Dataset records
-* File metadata
-* SHA-256 file checksums
-* Ingestion jobs
-* Accepted records
-* Rejected records
-* Alembic schema migration
-* Transaction rollback and session management
+### Security and deployment limits
 
-### File Security
+Authentication uses configured local bearer tokens. This local configuration is **not** a production identity service. The PostgreSQL application account still requires a restricted role before shared or production deployment; TLS, rate limiting, and other production network controls also remain outstanding. Do not expose the local demo publicly.
 
-* CSV extension validation
-* Content-type validation
-* Empty-file rejection
-* Binary-content detection
-* UTF-8 and CSV structure validation
-* Filename sanitisation and randomised server-side names
-* Fixed 10 MiB upload limit
+### More documentation
 
-### Local Operations
-
-* Dockerized FastAPI and PostgreSQL services
-* Container health checks
-* Services restricted to `127.0.0.1`
-* Backend container runs as a non-root user
-* Environment-based database configuration
-
-## Run the Local MVP
-
-Copy the environment template:
-
-```bash
-cp .env.example .env
-```
-
-Set a private PostgreSQL password in `.env`. Do not commit this file.
-
-Build and start the services:
-
-```bash
-docker compose up -d --build --wait
-docker compose ps
-```
-
-Both containers should report as healthy.
-
-## Access the Application
-
-| Component                 | Address                        |
-| ------------------------- | ------------------------------ |
-| Browser demonstration UI  | `http://127.0.0.1:8000/`       |
-| Swagger API documentation | `http://127.0.0.1:8000/docs`   |
-| Health endpoint           | `http://127.0.0.1:8000/health` |
-
-## Demonstrate CSV Ingestion
-
-Open the browser UI and select:
-
-```text
-backend/tests/sample_data/mixed_sample.csv
-```
-
-Alternatively, upload it with curl:
-
-```bash
-curl -X POST \
-  -F "file=@backend/tests/sample_data/mixed_sample.csv;type=text/csv" \
-  http://127.0.0.1:8000/api/files/upload
-```
-
-Expected ingestion summary:
-
-```text
-Status: completed
-Total records: 8
-Accepted records: 4
-Rejected records: 4
-```
-
-The response also returns a unique ingestion job ID, which can be verified in PostgreSQL.
-
-## Automated Testing
-
-The automated suite covers:
-
-* API behaviour
-* File-upload security
-* CSV parsing
-* Record validation
-* Database services
-* End-to-end PostgreSQL persistence
-* Browser UI and static assets
-
-Run the complete suite:
-
-```bash
-cd backend
-python -m pip install -r requirements.txt
-python -m pytest -q
-```
-
-Current verified result:
-
-```text
-63 passed
-```
-
-A non-blocking Starlette `TestClient` deprecation warning may also be displayed.
-
-## API Endpoints
-
-| Method | Endpoint            | Purpose                                    |
-| ------ | ------------------- | ------------------------------------------ |
-| `GET`  | `/`                 | Serve the local demonstration UI           |
-| `GET`  | `/health`           | Report backend health                      |
-| `POST` | `/api/files/upload` | Validate, process and persist a CSV upload |
-| `GET`  | `/docs`             | Display Swagger documentation              |
-
-## Project Structure
-
-```text
-backend/
-├── alembic/
-├── app/
-│   ├── api/
-│   ├── database/
-│   ├── models/
-│   ├── schemas/
-│   ├── services/
-│   ├── static/
-│   └── main.py
-├── tests/
-├── Dockerfile
-└── requirements.txt
-
-docs/
-├── database/
-└── security/
-```
-
-## Documentation
-
-* [Database Design](docs/database/database-design.md)
-* [Local MVP Runbook](docs/database/mvp-runbook.md)
-* [Security Documentation](docs/security/README.md)
-* [Week 4 Security Assessment](docs/security/week4-security-assessment.md)
-* [API Security Review](docs/security/api-security-review.md)
-* [Database Security Review](docs/security/database-security-review.md)
-* [Authentication and RBAC Design](docs/security/auth-rbac-design.md)
-
-## Current Security Position
-
-The implemented controls are appropriate for an isolated local MVP demonstration. The application must not be described as publicly deployable or production-ready.
-
-The current PostgreSQL `app_user` has excessive privileges and must be replaced with a restricted application role before shared or production deployment.
-
-## Known MVP Limitations
-
-* Only CSV files are currently supported.
-* Validation uses the prototype scientific schema.
-* Processing is synchronous.
-* One dataset is created automatically for each upload.
-* The browser interface is a local demonstration UI.
-* Authentication and RBAC are not implemented.
-* Asynchronous workers and cloud deployment are not implemented.
-* Rate limiting, TLS and production network controls remain pending.
+- [Database design](docs/database/database-design.md)
+- [Local MVP runbook](docs/database/mvp-runbook.md)
+- [Security documentation](docs/security/README.md)
+- [QA acceptance criteria](qa/acceptance_criteria.md)
+- [Week 6 local verification and remaining approvals](qa/week6_sreya_verification.md)
