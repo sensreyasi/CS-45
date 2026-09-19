@@ -413,26 +413,29 @@ def recover_interrupted_ingestion(
         )
         queued_job_id = str(queued_job.job_id)
 
+    # Release the ownership lock before enqueueing: an eager Celery worker
+    # could otherwise consume the message while the API still owns the lock,
+    # skip the job, and leave it permanently queued.
+    try:
+        process_ingestion_job.delay(queued_job_id)
+    except Exception:
         try:
-            process_ingestion_job.delay(queued_job_id)
-        except Exception:
-            try:
-                update_job_status(
-                    database_session=database_session,
-                    job_id=queued_job_id,
-                    status="failed",
-                    error_message="Queue submission failed",
-                )
-            except Exception:
-                database_session.rollback()
-
-            raise HTTPException(
-                status_code=503,
-                detail="Ingestion queue is unavailable",
+            update_job_status(
+                database_session=database_session,
+                job_id=queued_job_id,
+                status="failed",
+                error_message="Queue submission failed",
             )
+        except Exception:
+            database_session.rollback()
 
-        return RetryIngestionResponse(
-            job_id=queued_job_id,
-            status="queued",
-            message="Interrupted ingestion recovery queued",
+        raise HTTPException(
+            status_code=503,
+            detail="Ingestion queue is unavailable",
         )
+
+    return RetryIngestionResponse(
+        job_id=queued_job_id,
+        status="queued",
+        message="Interrupted ingestion recovery queued",
+    )
