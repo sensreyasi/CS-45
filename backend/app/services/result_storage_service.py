@@ -1,4 +1,5 @@
 import json
+from contextlib import suppress
 from typing import Any, BinaryIO
 
 from app.services.secure_intake_service import (
@@ -141,13 +142,11 @@ def store_result_streams(
         for storage_key in reversed(
             stored_keys
         ):
-            try:
+            # Cleanup must not mask the original upload failure.
+            with suppress(Exception):
                 storage_service.delete_object(
                     storage_key
                 )
-            except Exception:
-                # Preserve the original upload failure.
-                pass
 
         raise
 

@@ -1,3 +1,4 @@
+from contextlib import suppress
 from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -196,7 +197,7 @@ def _cleanup_created_metadata(
         database_session.commit()
         return True
 
-    except Exception:
+    except Exception:  # noqa: BLE001 - rollback must handle any failure
         database_session.rollback()
         return False
 
@@ -214,7 +215,7 @@ async def _stage_upload(
     digest = sha256()
     size_bytes = 0
 
-    temporary_file = NamedTemporaryFile(
+    temporary_file = NamedTemporaryFile(  # noqa: SIM115
         mode="wb",
         suffix=suffix,
         delete=False,
@@ -772,13 +773,11 @@ async def process_upload(
                     "raw/"
                 )
             ):
-                try:
+                # Best-effort cleanup must not mask the database failure.
+                with suppress(Exception):
                     storage_service.delete_object(
                         stored_filename
                     )
-                except Exception:
-                    # Preserve the database failure.
-                    pass
 
             raise
 
@@ -790,14 +789,14 @@ async def process_upload(
 
             if storage_service is not None:
                 accepted_result_output = (
-                    NamedTemporaryFile(
+                    NamedTemporaryFile(  # noqa: SIM115
                         mode="w+b",
                         suffix=".ndjson",
                     )
                 )
 
                 rejected_result_output = (
-                    NamedTemporaryFile(
+                    NamedTemporaryFile(  # noqa: SIM115
                         mode="w+b",
                         suffix=".ndjson",
                     )
@@ -931,25 +930,24 @@ async def process_upload(
                 ),
             )
 
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - record any processing failure
             if storage_service is not None:
                 for result_key in reversed(
                     stored_result_keys
                 ):
-                    try:
+                    # Preserve the original processing failure.
+                    with suppress(Exception):
                         storage_service.delete_object(
                             result_key
                         )
-                    except Exception:
-                        # Preserve the processing failure.
-                        pass
 
             error_message = (
                 str(error).strip()
                 or error.__class__.__name__
             )
 
-            try:
+            # Preserve the original processing failure if status update fails.
+            with suppress(Exception):
                 fail_job(
                     database_session=(
                         database_session
@@ -957,8 +955,6 @@ async def process_upload(
                     job_id=job_id,
                     error_message=error_message,
                 )
-            except Exception:
-                pass
 
             raise
 
