@@ -1,3 +1,5 @@
+# FastAPI intentionally uses dependency calls in parameter defaults.
+# ruff: noqa: B008
 from fastapi import (
     APIRouter,
     Depends,
@@ -150,10 +152,7 @@ def get_ingestion_rejections(
 
     for row in rows:
         structured_errors = sorted(
-            list(
-                row.validation_errors
-                or []
-            ),
+            row.validation_errors or [],
             key=lambda error: (
                 error.id or 0
             ),
@@ -302,7 +301,7 @@ def retry_ingestion(
             queued_job_id
         )
 
-    except Exception:
+    except Exception:  # noqa: BLE001
         try:
             update_job_status(
                 database_session=(
@@ -315,7 +314,7 @@ def retry_ingestion(
                 ),
             )
 
-        except Exception:
+        except Exception:  # noqa: BLE001
             database_session.rollback()
 
         raise HTTPException(
@@ -432,7 +431,7 @@ def recover_interrupted_ingestion(
     # skip the job, and leave it permanently queued.
     try:
         process_ingestion_job.delay(queued_job_id)
-    except Exception:
+    except Exception:  # noqa: BLE001
         try:
             update_job_status(
                 database_session=database_session,
@@ -440,7 +439,7 @@ def recover_interrupted_ingestion(
                 status="failed",
                 error_message="Queue submission failed",
             )
-        except Exception:
+        except Exception:  # noqa: BLE001
             database_session.rollback()
 
         raise HTTPException(
