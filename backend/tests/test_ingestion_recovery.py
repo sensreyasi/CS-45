@@ -251,9 +251,11 @@ def test_database_lock_releases_after_success():
     engine = MagicMock()
     engine.connect.return_value.__enter__.return_value = connection
 
-    with patch("app.services.job_recovery_lock.engine", engine):
-        with try_job_lock(TEST_JOB_ID) as acquired:
-            assert acquired is True
+    with (
+        patch("app.services.job_recovery_lock.engine", engine),
+        try_job_lock(TEST_JOB_ID) as acquired,
+    ):
+        assert acquired is True
 
     assert connection.execute.call_count == 2
     assert connection.commit.call_count == 2
@@ -266,9 +268,11 @@ def test_database_lock_does_not_unlock_another_workers_lock():
     engine = MagicMock()
     engine.connect.return_value.__enter__.return_value = connection
 
-    with patch("app.services.job_recovery_lock.engine", engine):
-        with try_job_lock(TEST_JOB_ID) as acquired:
-            assert acquired is False
+    with (
+        patch("app.services.job_recovery_lock.engine", engine),
+        try_job_lock(TEST_JOB_ID) as acquired,
+    ):
+        assert acquired is False
 
     connection.execute.assert_called_once()
     connection.commit.assert_called_once()
@@ -280,11 +284,13 @@ def test_database_lock_releases_even_if_protected_work_raises():
     engine = MagicMock()
     engine.connect.return_value.__enter__.return_value = connection
 
-    with patch("app.services.job_recovery_lock.engine", engine):
-        with pytest.raises(RuntimeError):
-            with try_job_lock(TEST_JOB_ID) as acquired:
-                assert acquired is True
-                raise RuntimeError("worker interrupted")
+    with (
+        patch("app.services.job_recovery_lock.engine", engine),
+        pytest.raises(RuntimeError),
+        try_job_lock(TEST_JOB_ID) as acquired,
+    ):
+        assert acquired is True
+        raise RuntimeError("worker interrupted")
 
     assert connection.execute.call_count == 2
     assert connection.commit.call_count == 2

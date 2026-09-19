@@ -320,12 +320,11 @@ def _cast_value(
             if isinstance(value, bool):
                 return False, value
 
-            if isinstance(value, float):
-                if (
-                    not math.isfinite(value)
-                    or not value.is_integer()
-                ):
-                    return False, value
+            if isinstance(value, float) and (
+                not math.isfinite(value)
+                or not value.is_integer()
+            ):
+                return False, value
 
             return True, int(value)
 
