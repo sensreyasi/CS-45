@@ -24,14 +24,13 @@ from app.services.checkpoint_service import (
 from app.services.database_service import (
     get_ingestion_job,
 )
+from app.services.job_recovery_lock import try_job_lock
 from app.services.rejection_service import (
     get_rejection_page,
 )
-from app.services.job_recovery_lock import try_job_lock
 from app.tasks.ingestion_tasks import (
     process_ingestion_job,
 )
-
 
 router = APIRouter(
     prefix="/api/v1/ingestions",

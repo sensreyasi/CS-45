@@ -10,7 +10,6 @@ from sqlalchemy.orm import Session
 
 from app.database.connection import engine
 from app.models.database_models import FileAsset, IngestionJob
-
 from app.schemas.validation_config import (
     default_scientific_validation_config,
 )
@@ -36,7 +35,6 @@ from app.services.secure_intake_service import (
 from app.tasks.ingestion_tasks import (
     process_ingestion_job,
 )
-
 
 SUPPORTED_SOURCE_FORMATS = {
     ".csv": "csv",

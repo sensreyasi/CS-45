@@ -28,10 +28,10 @@ from app.services.database_service import (
     get_ingestion_job,
 )
 from app.services.file_processor import process_file
+from app.services.job_recovery_lock import try_job_lock
 from app.services.record_validator import (
     build_validator,
 )
-from app.services.job_recovery_lock import try_job_lock
 from app.services.result_storage_service import (
     append_result_batch,
     store_result_streams,
@@ -45,7 +45,6 @@ from app.services.secure_intake_service import (
 from app.services.storage_service import (
     LocalStorageService,
 )
-
 
 SUPPORTED_FORMATS = {
     ".csv": "csv",
