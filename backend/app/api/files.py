@@ -102,7 +102,7 @@ def get_storage_service() -> StorageBackend:
     responses={
         200: {
             "description": (
-                "An identical completed ingestion "
+                "An identical ingestion "
                 "already exists"
             )
         },
@@ -290,7 +290,7 @@ async def upload_file(
             job_id=queue_result.job_id,
             status=queue_result.status,
             message=(
-                "Identical completed ingestion "
+                "Identical ingestion "
                 "already exists"
             ),
         )
