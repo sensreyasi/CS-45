@@ -1,5 +1,6 @@
 import os
 import tempfile
+from contextlib import suppress
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any, BinaryIO
@@ -112,7 +113,7 @@ def _download_source_file(
         original_filename
     ).suffix.lower()
 
-    temporary_file = NamedTemporaryFile(
+    temporary_file = NamedTemporaryFile(  # noqa: SIM115 - closed by with below
         mode="w+b",
         suffix=suffix,
         delete=False,
@@ -383,10 +384,7 @@ def _write_persisted_results(
 
         for row in rows:
             structured_errors = sorted(
-                list(
-                    row.validation_errors
-                    or []
-                ),
+                row.validation_errors or [],
                 key=lambda error: (
                     error.id or 0
                 ),
@@ -601,12 +599,12 @@ def _run_ingestion_job(
                 "Ingestion job disappeared"
             )
 
-        accepted_output = NamedTemporaryFile(
+        accepted_output = NamedTemporaryFile(  # noqa: SIM115 - closed in finally
             mode="w+b",
             suffix=".ndjson",
         )
 
-        rejected_output = NamedTemporaryFile(
+        rejected_output = NamedTemporaryFile(  # noqa: SIM115 - closed in finally
             mode="w+b",
             suffix=".ndjson",
         )
@@ -684,7 +682,7 @@ def _run_ingestion_job(
             ),
         }
 
-    except Exception as error:
+    except Exception:  # noqa: BLE001 - catch all worker failures for rollback
 
         database_session.rollback()
 
@@ -692,12 +690,10 @@ def _run_ingestion_job(
             for storage_key in reversed(
                 stored_result_keys
             ):
-                try:
+                with suppress(Exception):
                     storage_service.delete_object(
                         storage_key
                     )
-                except Exception:
-                    pass
 
         if job is not None:
             try:
@@ -711,7 +707,7 @@ def _run_ingestion_job(
                         "Worker processing failed"
                     ),
                 )
-            except Exception:
+            except Exception:  # noqa: BLE001 - rollback after any status-update failure
                 database_session.rollback()
 
         return {

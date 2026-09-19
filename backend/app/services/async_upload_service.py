@@ -1,4 +1,4 @@
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
@@ -352,13 +352,11 @@ def _create_and_queue_ingestion_locked(
         # Raw storage happens before database setup.
         # Therefore it must be removed even when setup
         # fails before any database metadata is created.
-        try:
+        with suppress(Exception):
             _delete_raw_object(
                 storage_service=storage_service,
                 storage_reference=stored_filename,
             )
-        except Exception:
-            pass
 
         raise
 
