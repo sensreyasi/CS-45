@@ -92,3 +92,12 @@ worker or storage failure was reproduced.
 
 Independent review, integration into the shared branch, and final
 team QA sign-off remain outstanding.
+
+## Latest-build controlled worker recovery — PASS
+
+- Local isolated test using the same image as the Week 6 preview API and worker; separate Redis broker, shared test PostgreSQL and MinIO services.
+- Job 57050cc5-9ab6-49eb-b6ff-0f252b80440a: worker stopped after a committed 1,000-record checkpoint (exit 137).
+- Before recovery: processing, 1,000 accepted, 1,000 stored and 1,000 distinct row numbers.
+- ADMIN recovery returned HTTP 200 with the original job ID; the isolated worker resumed processing.
+- Final database verification: completed; 100,000 processed and accepted; zero rejected and errors; checkpoint batch 100 at 100,000; 100,000 stored accepted rows and 100,000 distinct row numbers; both output locations recorded.
+- Scope: Sreya local final-build verification, not independent QA or shared-branch release sign-off.
