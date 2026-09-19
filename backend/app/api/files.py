@@ -284,7 +284,14 @@ async def upload_file(
         ) from error
 
     if queue_result.duplicate:
-        response.status_code = 200
+        response.status_code = (
+            200
+            if queue_result.status in (
+                "completed",
+                "completed_with_errors",
+            )
+            else 202
+        )
 
         return QueuedIngestionResponse(
             job_id=queue_result.job_id,
