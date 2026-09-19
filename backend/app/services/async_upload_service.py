@@ -1,9 +1,15 @@
+from contextlib import contextmanager
 from dataclasses import dataclass
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
+
+from app.database.connection import engine
+from app.models.database_models import FileAsset, IngestionJob
 
 from app.schemas.validation_config import (
     default_scientific_validation_config,
@@ -84,6 +90,69 @@ def _delete_raw_object(
     )
 
 
+@contextmanager
+def _duplicate_upload_lock(
+    dataset_name: str,
+    checksum_sha256: str,
+):
+    """Serialize identical async intake before looking up or creating a job.
+
+    The lock uses a dedicated PostgreSQL transaction, because the metadata
+    service commits on the upload's ordinary database session several times.
+    It is released on successful queue submission and on every error path.
+    """
+    normalized_name = " ".join(
+        dataset_name.strip().lower().split()
+    )
+    lock_material = (
+        "cs45-async-intake:v1\0"
+        + normalized_name
+        + "\0"
+        + checksum_sha256.strip().lower()
+    ).encode("utf-8")
+    lock_key = int.from_bytes(
+        sha256(lock_material).digest()[:8],
+        byteorder="big",
+        signed=True,
+    )
+
+    with engine.connect() as connection:
+        connection.execute(
+            text("SELECT pg_advisory_xact_lock(:lock_key)"),
+            {"lock_key": lock_key},
+        )
+        try:
+            yield
+        finally:
+            connection.rollback()
+
+
+def _find_pending_duplicate_job(
+    database_session: Session,
+    dataset_id: int,
+    checksum_sha256: str,
+) -> IngestionJob | None:
+    """Reuse jobs already queued or executing the same dataset and bytes."""
+    return database_session.scalars(
+        select(IngestionJob)
+        .join(
+            FileAsset,
+            IngestionJob.file_id == FileAsset.id,
+        )
+        .where(
+            FileAsset.dataset_id == dataset_id,
+            FileAsset.checksum_sha256 == checksum_sha256,
+            IngestionJob.status.in_(
+                ("received", "queued", "running", "processing")
+            ),
+        )
+        .order_by(
+            FileAsset.uploaded_at.asc(),
+            FileAsset.id.asc(),
+        )
+    ).first()
+
+
 def create_and_queue_ingestion(
     database_session: Session,
     original_filename: str,
@@ -116,6 +185,31 @@ def create_and_queue_ingestion(
         .model_dump(mode="json")
     )
 
+    with _duplicate_upload_lock(dataset_name, checksum_sha256):
+        return _create_and_queue_ingestion_locked(
+            database_session=database_session,
+            filename=filename,
+            dataset_name=dataset_name,
+            source_format=source_format,
+            stored_filename=stored_filename,
+            file_size=file_size,
+            checksum_sha256=checksum_sha256,
+            effective_validation_config=effective_validation_config,
+            storage_service=storage_service,
+        )
+
+
+def _create_and_queue_ingestion_locked(
+    database_session: Session,
+    filename: str,
+    dataset_name: str,
+    source_format: str,
+    stored_filename: str,
+    file_size: int,
+    checksum_sha256: str,
+    effective_validation_config: dict[str, Any],
+    storage_service: StorageBackend | None,
+) -> QueueIngestionResult:
     dataset = _find_existing_dataset(
         database_session=database_session,
         dataset_name=dataset_name,
@@ -133,6 +227,13 @@ def create_and_queue_ingestion(
                 ),
             )
         )
+
+        if existing_job is None:
+            existing_job = _find_pending_duplicate_job(
+                database_session=database_session,
+                dataset_id=dataset.id,
+                checksum_sha256=checksum_sha256,
+            )
 
         if existing_job is not None:
             _delete_raw_object(
