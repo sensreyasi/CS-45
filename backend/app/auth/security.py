@@ -1,6 +1,6 @@
 import os
 import secrets
-from typing import Callable
+from collections.abc import Callable
 
 from dotenv import load_dotenv
 from fastapi import Depends, HTTPException, status
