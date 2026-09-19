@@ -274,3 +274,42 @@ def test_database_lock_releases_even_if_protected_work_raises():
 
     assert connection.execute.call_count == 2
     assert connection.commit.call_count == 2
+
+
+def test_recovery_releases_lock_before_enqueueing():
+    """A worker must be able to acquire the lock as soon as it is queued."""
+    state = {"locked": False}
+
+    @contextmanager
+    def tracked_lock(_job_id):
+        state["locked"] = True
+        try:
+            yield True
+        finally:
+            state["locked"] = False
+
+    def queue_when_unlocked(_job_id):
+        assert state["locked"] is False
+
+    with patch(
+        "app.api.ingestions.get_ingestion_job",
+        side_effect=[_job("processing"), _job("processing")],
+    ), patch(
+        "app.api.ingestions.try_job_lock",
+        tracked_lock,
+    ), patch(
+        "app.api.ingestions.update_job_status",
+    ), patch(
+        "app.api.ingestions.prepare_job_retry",
+        return_value=_job("queued"),
+    ), patch(
+        "app.api.ingestions.process_ingestion_job.delay",
+        side_effect=queue_when_unlocked,
+    ) as queue:
+        response = client.post(
+            f"/api/v1/ingestions/{TEST_JOB_ID}/recover"
+        )
+
+    assert response.status_code == 200
+    assert state["locked"] is False
+    queue.assert_called_once_with(TEST_JOB_ID)
