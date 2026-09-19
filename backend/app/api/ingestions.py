@@ -372,7 +372,7 @@ def recover_interrupted_ingestion(
 
         # Expire the cached ORM row so the second read sees another worker's
         # most recently committed status, not the first lookup's old value.
-        database_session.expire(job)
+        database_session.expire_all()
 
         # Recheck under the lock: the original worker could have finished
         # between the initial status lookup and lock acquisition.
