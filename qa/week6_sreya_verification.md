@@ -52,8 +52,8 @@ Still required before claiming overall Week 6 completion:
   merged shared branch, including Yuze's required QA evidence.
 - Final release documentation and handoff.
 
-A live failed-job retry has not yet been verified on this latest
-preview; automated retry tests passed in the backend suite.
+A later QA-simulated failed-job retry completed successfully on this
+preview; see the live retry evidence below.
 
 ## Additional API acceptance and retry-safety checks
 
@@ -69,9 +69,26 @@ Live checks on the auth-enabled preview at port 8103:
 Two pre-existing failed jobs were examined for live retry.
 Their source objects were missing from object storage (404), so
 neither was retried. Automated retry tests passed in the backend
-suite; a successful live failed-job retry on this preview remains
-unverified. No existing services were restarted for these checks.
+suite; the subsequent QA-simulated failed-job retry succeeded (see below). No existing services were restarted for these checks.
 
 The later documentation and Compose changes also passed GitHub
 Actions CI run #117. Independent review, shared-branch integration,
 and final QA sign-off remain outstanding.
+
+## Live failed-job retry evidence
+
+A QA-only job was placed in a simulated failed state after verifying
+that its source object was available. This tests the live retry route
+and worker processing; it does not claim that a naturally occurring
+worker or storage failure was reproduced.
+
+- QA job ID: `2703e1fb-d736-47f3-8a05-e0b0251be317`.
+- ADMIN retry returned HTTP 200 and reused that job ID.
+- The retried job completed: 5,000 accepted, 0 rejected, 0 errors.
+- PostgreSQL confirmed 5,000 stored rows and 5,000 distinct row numbers.
+- The original completed job remained unchanged at 5,000 stored rows.
+- Result: live retry with verified source **PASS**
+  (QA-simulated failed state).
+
+Independent review, integration into the shared branch, and final
+team QA sign-off remain outstanding.
