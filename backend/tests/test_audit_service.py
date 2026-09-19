@@ -25,7 +25,7 @@ def create_test_job(database_session):
     """Create a dataset, file asset, and ingestion job."""
 
     content = (
-        f"audit-service-test-{uuid4()}".encode("utf-8")
+        f"audit-service-test-{uuid4()}".encode()
     )
     checksum = sha256(content).hexdigest()
 

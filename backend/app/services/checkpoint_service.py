@@ -332,11 +332,9 @@ def save_checkpoint(
 
     if batch_number != expected_batch_number:
         raise ValueError(
-            (
-                f"Expected checkpoint batch "
-                f"{expected_batch_number}, "
-                f"received {batch_number}"
-            )
+            f"Expected checkpoint batch "
+            f"{expected_batch_number}, "
+            f"received {batch_number}"
         )
 
     if latest_checkpoint is not None:

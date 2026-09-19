@@ -40,7 +40,7 @@ def create_test_job(database_session):
     """Create the database records required for a batch test."""
 
     content = (
-        f"batch-persistence-test-{uuid4()}".encode("utf-8")
+        f"batch-persistence-test-{uuid4()}".encode()
     )
     checksum = sha256(content).hexdigest()
 
