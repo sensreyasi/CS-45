@@ -23,6 +23,7 @@ from app.services.database_service import (
 from app.services.rejection_service import (
     get_rejection_page,
 )
+from app.services.job_recovery_lock import try_job_lock
 from app.tasks.ingestion_tasks import (
     process_ingestion_job,
 )
@@ -316,3 +317,118 @@ def retry_ingestion(
         status="queued",
         message="Ingestion retry queued",
     )
+
+@router.post(
+    "/{job_id}/recover",
+    response_model=RetryIngestionResponse,
+    summary="Recover an interrupted ingestion worker",
+    description=(
+        "Requeues an interrupted processing job only when no worker holds "
+        "the job's exclusive database lock. Committed checkpoints and "
+        "record counts are preserved."
+    ),
+    responses={
+        404: {"description": "Ingestion job not found"},
+        409: {"description": "The job is active or cannot be recovered"},
+        503: {"description": "Ingestion queue is unavailable"},
+    },
+)
+def recover_interrupted_ingestion(
+    job_id: str,
+    database_session: Session = Depends(get_db),
+):
+    """Allow recovery after worker termination, never alongside a live worker."""
+    try:
+        job = get_ingestion_job(
+            database_session=database_session,
+            job_id=job_id,
+        )
+    except ValueError:
+        raise HTTPException(
+            status_code=404,
+            detail="Ingestion job not found",
+        )
+
+    if job is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Ingestion job not found",
+        )
+
+    if job.status not in {"processing", "running"}:
+        raise HTTPException(
+            status_code=409,
+            detail="Only an interrupted processing job can be recovered",
+        )
+
+    # A live worker holds this lock until it finishes or its DB connection
+    # terminates. A long-running batch alone never qualifies as stale.
+    with try_job_lock(job_id) as acquired:
+        if not acquired:
+            raise HTTPException(
+                status_code=409,
+                detail="Ingestion job is already running",
+            )
+
+        # Recheck under the lock: the original worker could have finished
+        # between the initial status lookup and lock acquisition.
+        try:
+            job = get_ingestion_job(
+                database_session=database_session,
+                job_id=job_id,
+            )
+        except ValueError:
+            raise HTTPException(
+                status_code=404,
+                detail="Ingestion job not found",
+            )
+
+        if job is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Ingestion job not found",
+            )
+
+        if job.status not in {"processing", "running"}:
+            raise HTTPException(
+                status_code=409,
+                detail="Ingestion job cannot currently be recovered",
+            )
+
+        # Existing retry preserves committed checkpoint and record counters.
+        update_job_status(
+            database_session=database_session,
+            job_id=job_id,
+            status="failed",
+            error_message="Worker execution interrupted",
+        )
+
+        queued_job = prepare_job_retry(
+            database_session=database_session,
+            job_id=job_id,
+        )
+        queued_job_id = str(queued_job.job_id)
+
+        try:
+            process_ingestion_job.delay(queued_job_id)
+        except Exception:
+            try:
+                update_job_status(
+                    database_session=database_session,
+                    job_id=queued_job_id,
+                    status="failed",
+                    error_message="Queue submission failed",
+                )
+            except Exception:
+                database_session.rollback()
+
+            raise HTTPException(
+                status_code=503,
+                detail="Ingestion queue is unavailable",
+            )
+
+        return RetryIngestionResponse(
+            job_id=queued_job_id,
+            status="queued",
+            message="Interrupted ingestion recovery queued",
+        )
