@@ -54,3 +54,24 @@ Still required before claiming overall Week 6 completion:
 
 A live failed-job retry has not yet been verified on this latest
 preview; automated retry tests passed in the backend suite.
+
+## Additional API acceptance and retry-safety checks
+
+Live checks on the auth-enabled preview at port 8103:
+
+- Missing or invalid bearer token on job read: HTTP 401.
+- VIEWER job read: HTTP 200; VIEWER retry: HTTP 403.
+- ADMIN retry of a completed job: HTTP 409.
+- ADMIN recovery of a completed job: HTTP 409.
+- Unknown job read: safe HTTP 404.
+- Authentication, RBAC, and safe-error checks: PASS.
+
+Two pre-existing failed jobs were examined for live retry.
+Their source objects were missing from object storage (404), so
+neither was retried. Automated retry tests passed in the backend
+suite; a successful live failed-job retry on this preview remains
+unverified. No existing services were restarted for these checks.
+
+The later documentation and Compose changes also passed GitHub
+Actions CI run #117. Independent review, shared-branch integration,
+and final QA sign-off remain outstanding.
