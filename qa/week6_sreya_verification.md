@@ -1,0 +1,56 @@
+# Week 6 — Sreya's implementation verification
+
+Date: 2026-09-19
+Branch: `feature/sreya-week6-auth-integration`
+Verified implementation commit: `ec090be`
+Review PR: https://github.com/sensreyasi/CS-45/pull/18
+
+## Automated checks
+
+- Full local backend suite: 400 passed, 1 dependency deprecation warning.
+- GitHub Actions run #111: passed, including pytest, enforced Ruff,
+  Bandit, dependency audit, secret scan, and database migrations.
+- CI evidence: https://github.com/sensreyasi/CS-45/actions/runs/35443342458
+
+## Local real-service verification
+
+The latest implementation was built as `cs45-week6-preview:ec090be`
+and started on port 8103 without replacing the existing services.
+
+- Health endpoint: healthy.
+- Two simultaneous identical 5,000-record CSV uploads:
+  both returned HTTP 202 and the same job ID.
+- Shared job `36eb88a7-9602-4955-a384-c41c8fb8c7b5`:
+  completed with 5,000 accepted, 0 rejected, and 0 errors.
+- PostgreSQL confirmed 5,000 accepted rows and 5,000 distinct
+  row numbers for that shared job.
+- Uploading the same content after completion:
+  HTTP 200 with the original job ID.
+- Uploading changed content under the same filename:
+  HTTP 202 with a new job ID,
+  `f88608b7-f3a4-4536-9ea9-f0e89a7838de`.
+- PostgreSQL confirmed two dataset versions with distinct checksums.
+- The new-version job completed with 5,000 accepted records,
+  0 rejected records, and 0 errors.
+- PostgreSQL confirmed 5,000 accepted rows and 5,000 distinct
+  row numbers for the new-version job.
+
+## Scope and outstanding acceptance
+
+These are local implementation checks, not independent QA sign-off.
+The earlier 100,000-record interrupted-worker recovery test was run
+on the recovery worktree; it has not been repeated on this latest
+combined preview.
+
+Still required before claiming overall Week 6 completion:
+- Independent review and controlled integration of security PR #13
+  and recovery/pagination PR #17.
+- Review of combined authentication, recovery, and database
+  transaction behavior. Draft PR #18 is an integration preview,
+  not an independently approved merge.
+- Final PostgreSQL and real-service acceptance on the reviewed,
+  merged shared branch, including Yuze's required QA evidence.
+- Final release documentation and handoff.
+
+A live failed-job retry has not yet been verified on this latest
+preview; automated retry tests passed in the backend suite.
