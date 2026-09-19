@@ -79,7 +79,6 @@ jobs:
 
       - name: Run Ruff code-quality check
         working-directory: backend
-        continue-on-error: true
         run: |
           ruff check app tests
 
