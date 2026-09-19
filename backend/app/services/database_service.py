@@ -205,7 +205,7 @@ def save_accepted_records(
             )
 
         if not isinstance(record_data, dict):
-            raise ValueError(
+            raise TypeError(
                 "Each accepted record requires record_data"
             )
 
@@ -268,7 +268,7 @@ def save_rejected_records(
             )
 
         if not isinstance(record_data, dict):
-            raise ValueError(
+            raise TypeError(
                 "Each rejected record requires record_data"
             )
 

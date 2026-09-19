@@ -77,5 +77,5 @@ def test_audit_details_remove_sensitive_fields_from_lists():
 
 
 def test_audit_details_reject_non_dictionary():
-    with pytest.raises(ValueError, match="Audit details must be a dictionary"):
+    with pytest.raises(TypeError, match="Audit details must be a dictionary"):
         sanitise_audit_details("not-a-dictionary")

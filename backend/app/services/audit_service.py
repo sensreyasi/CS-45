@@ -63,7 +63,7 @@ def _normalise_event_details(
         return {}
 
     if not isinstance(event_details, dict):
-        raise ValueError(
+        raise TypeError(
             "event_details must be a dictionary"
         )
 

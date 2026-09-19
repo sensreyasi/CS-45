@@ -283,7 +283,7 @@ def test_audit_input_validation():
             )
 
         with pytest.raises(
-            ValueError,
+            TypeError,
             match="event_details must be a dictionary",
         ):
             record_audit_event(

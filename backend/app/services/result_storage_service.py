@@ -55,7 +55,7 @@ def append_result_batch(
         accepted_records,
         list,
     ):
-        raise ValueError(
+        raise TypeError(
             "accepted_records must be a list"
         )
 
@@ -63,13 +63,13 @@ def append_result_batch(
         rejected_records,
         list,
     ):
-        raise ValueError(
+        raise TypeError(
             "rejected_records must be a list"
         )
 
     for record in accepted_records:
         if not isinstance(record, dict):
-            raise ValueError(
+            raise TypeError(
                 "Each accepted result must be a dictionary"
             )
 
@@ -80,7 +80,7 @@ def append_result_batch(
 
     for record in rejected_records:
         if not isinstance(record, dict):
-            raise ValueError(
+            raise TypeError(
                 "Each rejected result must be a dictionary"
             )
 

@@ -21,7 +21,7 @@ def sanitise_audit_details(
         return {}
 
     if not isinstance(details, dict):
-        raise ValueError("Audit details must be a dictionary")
+        raise TypeError("Audit details must be a dictionary")
 
     safe_details: dict[str, Any] = {}
 

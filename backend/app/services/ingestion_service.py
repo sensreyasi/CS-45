@@ -930,7 +930,7 @@ async def process_upload(
                 ),
             )
 
-        except Exception as error:  # noqa: BLE001 - record any processing failure
+        except Exception as error:
             if storage_service is not None:
                 for result_key in reversed(
                     stored_result_keys
