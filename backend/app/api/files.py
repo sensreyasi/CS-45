@@ -1,5 +1,6 @@
 import os
 import tempfile
+from contextlib import suppress
 from pathlib import Path
 
 from fastapi import (
@@ -13,9 +14,8 @@ from fastapi import (
 )
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
+
 from app.auth.security import require_role
-
-
 from app.database.connection import get_db
 from app.schemas.async_ingestion import (
     QueuedIngestionResponse,
@@ -31,10 +31,10 @@ from app.services.file_security import (
     FileSecurityError,
     validate_uploaded_file,
 )
-from app.services.safe_messages import sanitise_rejection_message
 from app.services.s3_storage_service import (
     S3StorageService,
 )
+from app.services.safe_messages import sanitise_rejection_message
 from app.services.secure_intake_service import (
     StorageBackend,
     store_secure_raw_upload,
@@ -43,7 +43,6 @@ from app.services.storage_service import (
     LocalStorageService,
     StorageError,
 )
-
 
 router = APIRouter(
     prefix="/api/files",
@@ -216,14 +215,13 @@ async def upload_file(
             or int(storage_metadata["size_bytes"])
             != int(upload_metadata["size_bytes"])
         ):
-            try:
+            # Cleanup is best-effort; the verification error must still be raised.
+            with suppress(Exception):
                 storage_service.delete_object(
                     storage_metadata[
                         "storage_reference"
                     ]
                 )
-            except Exception:
-                pass
 
             raise StorageError(
                 "Stored upload verification failed"
