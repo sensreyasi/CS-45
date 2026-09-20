@@ -113,6 +113,26 @@
           method="post"
           enctype="multipart/form-data"
         >
+        <div class="auth-token-field">
+          <label for="api-access-token">
+            API access token
+          </label>
+
+          <input
+            id="api-access-token"
+            type="password"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="Enter your access token"
+            aria-describedby="api-token-note"
+          >
+
+          <small id="api-token-note">
+            ADMIN access is required to upload.
+            ADMIN or VIEWER access can view job results.
+            The token is not saved.
+          </small>
+        </div>
           <label
             id="drop-zone"
             class="drop-zone"

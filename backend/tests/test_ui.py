@@ -1,8 +1,6 @@
 import pytest
-from fastapi.testclient import TestClient
-
 from app.main import app
-
+from fastapi.testclient import TestClient
 
 client = TestClient(app)
 
@@ -333,4 +331,50 @@ def test_demo_static_asset_is_served(
         in response.text
     )
 
-    
+def test_demo_ui_has_access_token_control():
+    response = client.get("/")
+
+    assert response.status_code == 200
+    assert (
+        'id="api-access-token"'
+        in response.text
+    )
+    assert (
+        'type="password"'
+        in response.text
+    )
+    assert (
+        "The token is not saved."
+        in response.text
+    )
+
+
+def test_demo_javascript_sends_bearer_token():
+    response = client.get(
+        "/static/app.js"
+    )
+
+    assert response.status_code == 200
+
+    javascript = response.text
+
+    assert (
+        "browserApiHeaders"
+        in javascript
+    )
+    assert (
+        "headers.Authorization"
+        in javascript
+    )
+    assert (
+        "`Bearer ${token}`"
+        in javascript
+    )
+
+    # Upload, status and rejection requests.
+    assert (
+        javascript.count(
+            "headers: browserApiHeaders()"
+        )
+        == 3
+    )

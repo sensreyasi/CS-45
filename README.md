@@ -33,6 +33,10 @@ CSV upload
   * Accepted records
   * Rejected records
 
+* Token-based authentication
+* ADMIN and VIEWER role-based access control
+* Protected upload, status, retry and rejection endpoints
+
 ### CSV Processing
 
 * CSV metadata extraction
@@ -83,7 +87,22 @@ Copy the environment template:
 cp .env.example .env
 ```
 
-Set a private PostgreSQL password in `.env`. Do not commit this file.
+Set private values in `.env`. Do not commit this file.
+
+Generate two different authentication tokens by running the following command twice:
+
+```bash
+python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+Add the generated values to `.env`:
+
+```env
+AUTH_ADMIN_TOKEN=<first-generated-token>
+AUTH_VIEWER_TOKEN=<second-generated-token>
+```
+
+Replace the values inside angle brackets with the generated tokens. The two tokens must be non-empty and different. Also replace the example PostgreSQL, MinIO and object-storage passwords before starting Docker.
 
 Build and start the services:
 
@@ -114,6 +133,7 @@ Alternatively, upload it with curl:
 
 ```bash
 curl -X POST \
+  -H "Authorization: Bearer YOUR_ADMIN_TOKEN" \
   -F "file=@backend/tests/sample_data/mixed_sample.csv;type=text/csv" \
   http://127.0.0.1:8000/api/files/upload
 ```
@@ -211,6 +231,6 @@ The current PostgreSQL `app_user` has excessive privileges and must be replaced 
 * Processing is synchronous.
 * One dataset is created automatically for each upload.
 * The browser interface is a local demonstration UI.
-* Authentication and RBAC are not implemented.
+* Authentication uses local static bearer tokens for the MVP; integration with a production identity provider remains pending.
 * Asynchronous workers and cloud deployment are not implemented.
 * Rate limiting, TLS and production network controls remain pending.
