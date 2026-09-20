@@ -1,10 +1,11 @@
 import pytest
+from fastapi import Depends, FastAPI
+from fastapi.testclient import TestClient
+
 from app.auth.security import (
     require_authenticated_user,
     require_role,
 )
-from fastapi import Depends, FastAPI
-from fastapi.testclient import TestClient
 
 app = FastAPI()
 

@@ -1,4 +1,5 @@
 import pytest
+
 from app.services.audit_security import sanitise_audit_details
 
 

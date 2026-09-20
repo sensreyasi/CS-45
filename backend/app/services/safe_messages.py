@@ -1,7 +1,6 @@
 import html
 import re
 
-
 MAX_DISPLAY_LENGTH = 500
 
 
