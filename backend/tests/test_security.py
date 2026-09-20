@@ -1,26 +1,24 @@
-from fastapi import Depends, FastAPI
-from fastapi.testclient import TestClient
-
+import pytest
 from app.auth.security import (
-    get_current_user,
     require_authenticated_user,
     require_role,
 )
-
+from fastapi import Depends, FastAPI
+from fastapi.testclient import TestClient
 
 app = FastAPI()
 
 
 @app.get("/authenticated")
 def authenticated_endpoint(
-    current_user: dict = Depends(require_authenticated_user),
+    current_user: dict = Depends(require_authenticated_user),  # noqa: B008,
 ):
     return current_user
 
 
 @app.get("/admin-only")
 def admin_endpoint(
-    current_user: dict = Depends(require_role("ADMIN")),
+    current_user: dict = Depends(require_role("ADMIN")),  # noqa: B008,
 ):
     return current_user
 
@@ -94,3 +92,78 @@ def test_authenticated_endpoint_rejects_invalid_token():
     assert response.json()["detail"] == (
         "Invalid authentication credentials"
     )
+
+@pytest.mark.parametrize(
+    "missing_variable",
+    [
+        "AUTH_ADMIN_TOKEN",
+        "AUTH_VIEWER_TOKEN",
+    ],
+)
+def test_missing_role_token_fails_closed(
+    monkeypatch,
+    missing_variable,
+):
+    monkeypatch.delenv(
+        missing_variable,
+        raising=False,
+    )
+
+    response = client.get(
+        "/authenticated",
+        headers=ADMIN_HEADERS,
+    )
+
+    assert response.status_code == 503
+    assert response.json() == {
+        "detail": (
+            "Authentication service is unavailable"
+        )
+    }
+
+
+def test_identical_role_tokens_fail_closed(
+    monkeypatch,
+):
+    shared_token = "shared-role-token"
+
+    monkeypatch.setenv(
+        "AUTH_ADMIN_TOKEN",
+        shared_token,
+    )
+
+    monkeypatch.setenv(
+        "AUTH_VIEWER_TOKEN",
+        shared_token,
+    )
+
+    response = client.get(
+        "/authenticated",
+        headers={
+            "Authorization": (
+                f"Bearer {shared_token}"
+            )
+        },
+    )
+
+    assert response.status_code == 503
+    assert response.json() == {
+        "detail": (
+            "Authentication service is unavailable"
+        )
+    }
+
+def test_whitespace_role_token_fails_closed(
+    monkeypatch,
+):
+    monkeypatch.setenv(
+        "AUTH_ADMIN_TOKEN",
+        "   ",
+    )
+
+    response = client.get(
+        "/authenticated",
+        headers=VIEWER_HEADERS,
+    )
+
+    assert response.status_code == 503
