@@ -1,0 +1,118 @@
+name: CS45 CI
+
+on:
+  push:
+    branches:
+      - main
+      - integration/mvp
+      - feature/**
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  test-and-security:
+    runs-on: ubuntu-latest
+
+    env:
+      POSTGRES_HOST: localhost
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: genengine
+      POSTGRES_USER: app_user
+      POSTGRES_PASSWORD: ci_test_password
+      AUTH_ADMIN_TOKEN: admin-local-test-token
+      AUTH_VIEWER_TOKEN: viewer-local-test-token
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: genengine
+          POSTGRES_USER: app_user
+          POSTGRES_PASSWORD: ci_test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U app_user -d genengine"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run Gitleaks secret scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: "pip"
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install application dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r backend/requirements.txt
+
+      - name: Install CI security tools
+        run: |
+          python -m pip install ruff bandit pip-audit
+
+      - name: Run database migrations
+        working-directory: backend
+        run: |
+          alembic upgrade head
+
+      - name: Run Pytest
+        working-directory: backend
+        run: |
+          python -m pytest -q
+
+      - name: Run Ruff on changed Python files
+        working-directory: backend
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            base_sha="${{ github.event.pull_request.base.sha }}"
+          else
+            base_sha="${{ github.event.before }}"
+          fi
+
+          if [[ "$base_sha" =~ ^0+$ ]]; then
+            base_sha="${{ github.sha }}^"
+          fi
+
+          mapfile -t changed_python_files < <(
+            git diff --name-only --relative \
+              --diff-filter=ACMR \
+              "$base_sha" \
+              "${{ github.sha }}" \
+              -- . |
+            grep -E '\.py$' || true
+          )
+
+          if (( ${#changed_python_files[@]} == 0 )); then
+            echo "No changed Python files to lint."
+            exit 0
+          fi
+
+          printf 'Linting %s\n' "${changed_python_files[@]}"
+          ruff check "${changed_python_files[@]}"
+
+      - name: Run Bandit security scan
+        working-directory: backend
+        run: |
+          bandit -r app -ll
+
+      - name: Run dependency vulnerability scan
+        run: |
+          pip-audit -r backend/requirements.txt

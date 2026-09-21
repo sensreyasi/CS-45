@@ -1,0 +1,106 @@
+{
+  "valid.json": {
+    "source_format": "json",
+    "validation_config": "default_scientific",
+    "accepted": 2,
+    "rejected": 0,
+    "error_count": 0,
+    "reason_codes": []
+  },
+  "mixed.json": {
+    "source_format": "json",
+    "validation_config": "default_scientific",
+    "accepted": 1,
+    "rejected": 2,
+    "error_count": 4,
+    "reason_codes": [
+      "NULL_NOT_ALLOWED",
+      "MINIMUM_VALUE",
+      "MAXIMUM_VALUE",
+      "INVALID_TYPE"
+    ]
+  },
+  "all_invalid.json": {
+    "source_format": "json",
+    "validation_config": "default_scientific",
+    "accepted": 0,
+    "rejected": 2,
+    "error_count": 6,
+    "reason_codes": [
+      "REQUIRED_FIELD",
+      "MINIMUM_VALUE",
+      "MAXIMUM_VALUE",
+      "NULL_NOT_ALLOWED",
+      "INVALID_TYPE",
+      "INVALID_TYPE"
+    ]
+  },
+  "multiple_errors.json": {
+    "source_format": "json",
+    "validation_config": "default_scientific",
+    "accepted": 0,
+    "rejected": 1,
+    "error_count": 3,
+    "reason_codes": [
+      "NULL_NOT_ALLOWED",
+      "MINIMUM_VALUE",
+      "MAXIMUM_VALUE"
+    ]
+  },
+  "missing_null_type.json": {
+    "source_format": "json",
+    "validation_config": "default_scientific",
+    "accepted": 0,
+    "rejected": 3,
+    "error_count": 3,
+    "reason_codes": [
+      "REQUIRED_FIELD",
+      "NULL_NOT_ALLOWED",
+      "INVALID_TYPE"
+    ]
+  },
+  "nested.json": {
+    "source_format": "json",
+    "validation_config": "nested_gene_score",
+    "accepted": 1,
+    "rejected": 1,
+    "error_count": 1,
+    "reason_codes": [
+      "MINIMUM_VALUE"
+    ]
+  },
+  "malformed.json": {
+    "source_format": "json",
+    "expected_exception": "JSONParseError"
+  },
+  "valid.ndjson": {
+    "source_format": "ndjson",
+    "validation_config": "default_scientific",
+    "accepted": 2,
+    "rejected": 0,
+    "error_count": 0,
+    "reason_codes": []
+  },
+  "mixed.ndjson": {
+    "source_format": "ndjson",
+    "validation_config": "default_scientific",
+    "accepted": 1,
+    "rejected": 2,
+    "error_count": 2,
+    "reason_codes": [
+      "MINIMUM_VALUE",
+      "MAXIMUM_VALUE"
+    ]
+  },
+  "malformed_line.ndjson": {
+    "source_format": "ndjson",
+    "validation_config": "default_scientific",
+    "accepted": 1,
+    "rejected": 2,
+    "error_count": 2,
+    "reason_codes": [
+      "PARSE_ERROR",
+      "MAXIMUM_VALUE"
+    ]
+  }
+}
