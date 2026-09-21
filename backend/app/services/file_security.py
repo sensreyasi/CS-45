@@ -11,7 +11,6 @@ from typing import Any
 
 from fastapi import UploadFile
 
-
 ALLOWED_EXTENSIONS = {
     ".csv",
     ".json",
@@ -63,7 +62,6 @@ UPLOAD_VALIDATION_CHUNK_SIZE = 1024 * 1024
 class FileSecurityError(Exception):
     """Raised when an uploaded file fails a security check."""
 
-    pass
 
 
 def get_extension(filename: str) -> str:

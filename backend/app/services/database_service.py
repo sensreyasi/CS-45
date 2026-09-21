@@ -2,7 +2,6 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.database_models import (
@@ -12,7 +11,6 @@ from app.models.database_models import (
     IngestionJob,
     RejectedRecord,
 )
-
 
 VALID_JOB_STATUSES = {
     "received",
@@ -207,7 +205,7 @@ def save_accepted_records(
             )
 
         if not isinstance(record_data, dict):
-            raise ValueError(
+            raise TypeError(
                 "Each accepted record requires record_data"
             )
 
@@ -270,7 +268,7 @@ def save_rejected_records(
             )
 
         if not isinstance(record_data, dict):
-            raise ValueError(
+            raise TypeError(
                 "Each rejected record requires record_data"
             )
 

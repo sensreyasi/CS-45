@@ -1,6 +1,6 @@
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import ANY, MagicMock, call, patch
+from unittest.mock import MagicMock, call, patch
 
 import pytest
 
@@ -9,7 +9,6 @@ from app.tasks.ingestion_tasks import (
     _detect_source_format,
     process_ingestion_job,
 )
-
 
 TEST_JOB_ID = "11111111-1111-1111-1111-111111111111"
 

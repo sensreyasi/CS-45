@@ -1,12 +1,11 @@
 import asyncio
 import io
 
+import pytest
 from fastapi import UploadFile
 from starlette.datastructures import Headers
 
-import pytest
-
-import app.services.file_security as file_security
+from app.services import file_security
 from app.services.file_security import (
     FileSecurityError,
     detect_source_format,
@@ -15,6 +14,7 @@ from app.services.file_security import (
     validate_json_structure,
     validate_ndjson_structure,
 )
+
 
 class TrackingStream(io.BytesIO):
     """Record every requested read size."""

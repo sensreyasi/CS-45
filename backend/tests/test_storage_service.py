@@ -15,6 +15,7 @@ from app.services.storage_service import (
     generate_storage_key,
 )
 
+
 class TrackingOutput(io.BytesIO):
     """Record the size of every downloaded chunk."""
 

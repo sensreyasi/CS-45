@@ -4,7 +4,6 @@ from app.services.ndjson_reader import (
     iterate_ndjson_records,
 )
 
-
 SAMPLE_DATA_DIRECTORY = (
     Path(__file__).parent / "sample_data"
 )

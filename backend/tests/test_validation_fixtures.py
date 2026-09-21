@@ -13,7 +13,6 @@ from app.services.file_processor import process_file
 from app.services.json_reader import JSONParseError
 from app.services.record_validator import build_validator
 
-
 FIXTURE_DIR = (
     Path(__file__).parent
     / "fixtures"
@@ -116,6 +115,7 @@ def test_validation_fixture_matches_manifest(
         batch_number,
         accepted,
         rejected,
+        rejected_records=rejected_records,
     ):
         del job_id
         del batch_number
@@ -203,6 +203,7 @@ def test_malformed_ndjson_retains_source_line():
         batch_number,
         accepted,
         rejected,
+        rejected_records=rejected_records,
     ):
         del job_id
         del batch_number
@@ -280,6 +281,7 @@ def test_equivalent_data_has_same_outcome_across_formats():
             batch_number,
             accepted,
             rejected,
+            rejected_records=rejected_records,
         ):
             del job_id
             del batch_number
