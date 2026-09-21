@@ -1,3 +1,6 @@
+# FastAPI intentionally uses dependency calls in parameter defaults.
+# ruff: noqa: B008
+
 from fastapi import (
     APIRouter,
     Depends,
@@ -6,6 +9,10 @@ from fastapi import (
 )
 from sqlalchemy.orm import Session
 
+from app.auth.security import (
+    require_authenticated_user,
+    require_role,
+)
 from app.database.connection import get_db
 from app.schemas.async_ingestion import (
     IngestionJobStatusResponse,
@@ -23,10 +30,12 @@ from app.services.database_service import (
 from app.services.rejection_service import (
     get_rejection_page,
 )
+from app.services.safe_messages import (
+    sanitise_rejection_message,
+)
 from app.tasks.ingestion_tasks import (
     process_ingestion_job,
 )
-
 
 router = APIRouter(
     prefix="/api/v1/ingestions",
@@ -52,11 +61,15 @@ router = APIRouter(
 def get_ingestion_status(
     job_id: str,
     database_session: Session = Depends(get_db),
+    current_user: dict = Depends(
+        require_authenticated_user
+    ),
 ):
     try:
         job = get_ingestion_job(
             database_session=database_session,
             job_id=job_id,
+
         )
 
     except ValueError:
@@ -120,6 +133,9 @@ def get_ingestion_rejections(
         ge=0,
     ),
     database_session: Session = Depends(get_db),
+    current_user: dict = Depends(
+    require_authenticated_user
+),
 ):
     try:
         rows, total = get_rejection_page(
@@ -139,10 +155,7 @@ def get_ingestion_rejections(
 
     for row in rows:
         structured_errors = sorted(
-            list(
-                row.validation_errors
-                or []
-            ),
+            row.validation_errors or [],
             key=lambda error: (
                 error.id or 0
             ),
@@ -169,7 +182,9 @@ def get_ingestion_rejections(
                         reason_code=(
                             error.reason_code
                         ),
-                        message=error.message,
+                        message=sanitise_rejection_message(
+                            error.message
+                        ),
                     )
                 )
 
@@ -183,7 +198,9 @@ def get_ingestion_rejections(
                 reason_code=(
                     "VALIDATION_ERROR"
                 ),
-                message=row.error_reason,
+                message=sanitise_rejection_message(
+                    row.error_reason
+                ),
             )
         )
 
@@ -225,6 +242,9 @@ def get_ingestion_rejections(
 def retry_ingestion(
     job_id: str,
     database_session: Session = Depends(get_db),
+    current_user: dict = Depends(
+        require_role("ADMIN")
+    ),
 ):
     try:
         job = get_ingestion_job(
@@ -288,7 +308,8 @@ def retry_ingestion(
             queued_job_id
         )
 
-    except Exception:
+    except Exception:  # noqa: BLE001
+        # Broker failures can use different exception types.
         try:
             update_job_status(
                 database_session=(
@@ -301,7 +322,8 @@ def retry_ingestion(
                 ),
             )
 
-        except Exception:
+        except Exception:  # noqa: BLE001
+            # Preserve the original queue failure if cleanup also fails.
             database_session.rollback()
 
         raise HTTPException(
