@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import (
@@ -6,6 +7,8 @@ from unittest.mock import (
     patch,
 )
 
+import pytest
+
 from app.tasks.ingestion_tasks import (
     process_ingestion_job,
 )
@@ -13,6 +16,22 @@ from app.tasks.ingestion_tasks import (
 TEST_JOB_ID = (
     "11111111-1111-1111-1111-111111111111"
 )
+
+
+@pytest.fixture(autouse=True)
+def mock_worker_recovery_lock():
+    """Keep worker unit tests isolated from the real PostgreSQL lock."""
+
+    @contextmanager
+    def acquired_lock(_job_id):
+        yield True
+
+    with patch(
+        "app.tasks.ingestion_tasks.try_job_lock",
+        acquired_lock,
+    ):
+        yield
+
 
 
 def _queued_job(
