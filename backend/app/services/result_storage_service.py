@@ -1,4 +1,5 @@
 import json
+import logging
 from typing import Any, BinaryIO
 
 from app.services.secure_intake_service import (
@@ -8,6 +9,7 @@ from app.services.storage_service import (
     generate_result_storage_key,
 )
 
+logger = logging.getLogger(__name__)
 
 def _write_ndjson_record(
     output_stream: BinaryIO,
@@ -54,7 +56,7 @@ def append_result_batch(
         accepted_records,
         list,
     ):
-        raise ValueError(
+        raise TypeError(
             "accepted_records must be a list"
         )
 
@@ -62,13 +64,13 @@ def append_result_batch(
         rejected_records,
         list,
     ):
-        raise ValueError(
+        raise TypeError(
             "rejected_records must be a list"
         )
 
     for record in accepted_records:
         if not isinstance(record, dict):
-            raise ValueError(
+            raise TypeError(
                 "Each accepted result must be a dictionary"
             )
 
@@ -79,7 +81,7 @@ def append_result_batch(
 
     for record in rejected_records:
         if not isinstance(record, dict):
-            raise ValueError(
+            raise TypeError(
                 "Each rejected result must be a dictionary"
             )
 
@@ -147,7 +149,9 @@ def store_result_streams(
                 )
             except Exception:
                 # Preserve the original upload failure.
-                pass
+                logger.exception(
+                    "Failed to remove partially stored result"
+                )
 
         raise
 

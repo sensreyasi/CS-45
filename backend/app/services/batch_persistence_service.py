@@ -90,7 +90,7 @@ def _prepare_accepted_records(
     """Validate and normalise accepted batch records."""
 
     if not isinstance(records, list):
-        raise ValueError(
+        raise TypeError(
             "accepted_records must be a list"
         )
 
@@ -98,7 +98,7 @@ def _prepare_accepted_records(
 
     for record in records:
         if not isinstance(record, dict):
-            raise ValueError(
+            raise TypeError(
                 "Each accepted record must be a dictionary"
             )
 
@@ -123,7 +123,7 @@ def _prepare_accepted_records(
         )
 
         if not isinstance(record_data, dict):
-            raise ValueError(
+            raise TypeError(
                 "Each accepted record requires record_data"
             )
 
@@ -154,7 +154,7 @@ def _prepare_rejected_records(
     """Validate and normalise rejected batch records."""
 
     if not isinstance(records, list):
-        raise ValueError(
+        raise TypeError(
             "rejected_records must be a list"
         )
 
@@ -162,7 +162,7 @@ def _prepare_rejected_records(
 
     for record in records:
         if not isinstance(record, dict):
-            raise ValueError(
+            raise TypeError(
                 "Each rejected record must be a dictionary"
             )
 
@@ -188,7 +188,7 @@ def _prepare_rejected_records(
         )
 
         if not isinstance(record_data, dict):
-            raise ValueError(
+            raise TypeError(
                 "Each rejected record requires record_data"
             )
 

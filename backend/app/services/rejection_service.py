@@ -12,7 +12,6 @@ from app.models.database_models import (
     ValidationError,
 )
 
-
 MAX_PAGE_SIZE = 200
 MAX_VALUE_PREVIEW_LENGTH = 200
 
@@ -140,7 +139,7 @@ def _normalise_validation_error(
     """Validate one structured rejection reason."""
 
     if not isinstance(validation_error, dict):
-        raise ValueError(
+        raise TypeError(
             "Each validation error must be a dictionary"
         )
 
@@ -259,7 +258,7 @@ def _persist_rejection_without_commit(
     )
 
     if not isinstance(record_data, dict):
-        raise ValueError(
+        raise TypeError(
             "record_data must be a dictionary"
         )
 
@@ -446,7 +445,7 @@ def save_structured_rejections(
     )
 
     if not isinstance(records, list):
-        raise ValueError(
+        raise TypeError(
             "records must be a list"
         )
 
@@ -458,7 +457,7 @@ def save_structured_rejections(
     try:
         for record in records:
             if not isinstance(record, dict):
-                raise ValueError(
+                raise TypeError(
                     "Each rejected record must be a dictionary"
                 )
 

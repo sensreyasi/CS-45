@@ -9,7 +9,6 @@ from app.database.connection import SessionLocal
 from app.models.database_models import (
     AcceptedRecord,
     Dataset,
-    IngestionJob,
     RejectedRecord,
 )
 from app.services.database_service import (
@@ -274,7 +273,7 @@ def test_create_job_supports_week_6_statuses(
         dataset_id = dataset.id
 
         sample_content = (
-            f"status-test-{status}-{uuid4()}".encode("utf-8")
+            f"status-test-{status}-{uuid4()}".encode()
         )
         checksum = sha256(sample_content).hexdigest()
 

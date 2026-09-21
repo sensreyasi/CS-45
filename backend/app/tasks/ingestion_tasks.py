@@ -1,3 +1,4 @@
+import logging
 import os
 import tempfile
 from pathlib import Path
@@ -45,6 +46,7 @@ from app.services.storage_service import (
     LocalStorageService,
 )
 
+logger = logging.getLogger(__name__)
 
 SUPPORTED_FORMATS = {
     ".csv": "csv",
@@ -112,7 +114,9 @@ def _download_source_file(
         original_filename
     ).suffix.lower()
 
-    temporary_file = NamedTemporaryFile(
+    # The path remains in use after download. The stream itself is closed by
+    # the nested context manager below.
+    temporary_file = NamedTemporaryFile(  # noqa: SIM115
         mode="w+b",
         suffix=suffix,
         delete=False,
@@ -383,10 +387,8 @@ def _write_persisted_results(
 
         for row in rows:
             structured_errors = sorted(
-                list(
-                    row.validation_errors
-                    or []
-                ),
+                row.validation_errors
+                    or [],
                 key=lambda error: (
                     error.id or 0
                 ),
@@ -604,12 +606,14 @@ def process_ingestion_job(
                 "Ingestion job disappeared"
             )
 
-        accepted_output = NamedTemporaryFile(
+        # These streams span result generation and object storage. They are
+        # closed in the function's finally block.
+        accepted_output = NamedTemporaryFile(  # noqa: SIM115
             mode="w+b",
             suffix=".ndjson",
         )
 
-        rejected_output = NamedTemporaryFile(
+        rejected_output = NamedTemporaryFile(  # noqa: SIM115
             mode="w+b",
             suffix=".ndjson",
         )
@@ -687,7 +691,10 @@ def process_ingestion_job(
             ),
         }
 
-    except Exception as error:
+    except Exception:
+        logger.exception(
+            "Ingestion worker processing failed"
+        )
 
         database_session.rollback()
 
@@ -700,7 +707,11 @@ def process_ingestion_job(
                         storage_key
                     )
                 except Exception:
-                    pass
+                    # Cleanup must not hide the original worker failure.
+                    logger.exception(
+                        "Failed to remove result object "
+                        "during worker cleanup"
+                    )
 
         if job is not None:
             try:
@@ -715,6 +726,10 @@ def process_ingestion_job(
                     ),
                 )
             except Exception:
+                # Preserve the original worker failure.
+                logger.exception(
+                    "Failed to record worker job failure"
+                )
                 database_session.rollback()
 
         return {
