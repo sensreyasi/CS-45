@@ -78,6 +78,7 @@ jobs:
           python -m pytest -q
 
       - name: Run Ruff on changed Python files
+        working-directory: backend
         shell: bash
         run: |
           if [[ "${{ github.event_name }}" == "pull_request" ]]; then
@@ -91,10 +92,11 @@ jobs:
           fi
 
           mapfile -t changed_python_files < <(
-            git diff --name-only --diff-filter=ACMR \
+            git diff --name-only --relative \
+              --diff-filter=ACMR \
               "$base_sha" \
               "${{ github.sha }}" \
-              -- backend |
+              -- . |
             grep -E '\.py$' || true
           )
 
