@@ -22,7 +22,6 @@ from app.tasks.ingestion_tasks import (
     process_ingestion_job,
 )
 
-
 client = TestClient(
     app,
     raise_server_exceptions=False,
@@ -111,7 +110,6 @@ def test_fatal_failure_removes_partial_output(
         force_fatal_failure,
     )
 
-    job_id = None
 
     try:
         job_id, worker_result = (
@@ -397,10 +395,9 @@ def test_failure_after_first_batch_preserves_committed_batch(
         fail_second_batch,
     )
 
-    job_id = None
 
     try:
-        job_id, worker_result = (
+        _job_id, worker_result = (
             upload_and_run_worker(
                 filename=filename,
                 content=csv_content,

@@ -77,11 +77,36 @@ jobs:
         run: |
           python -m pytest -q
 
-      - name: Run Ruff code-quality check
+      - name: Run Ruff on changed Python files
         working-directory: backend
-        continue-on-error: true
+        shell: bash
         run: |
-          ruff check app tests
+          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            base_sha="${{ github.event.pull_request.base.sha }}"
+          else
+            base_sha="${{ github.event.before }}"
+          fi
+
+          if [[ "$base_sha" =~ ^0+$ ]]; then
+            base_sha="${{ github.sha }}^"
+          fi
+
+          mapfile -t changed_python_files < <(
+            git diff --name-only --relative \
+              --diff-filter=ACMR \
+              "$base_sha" \
+              "${{ github.sha }}" \
+              -- . |
+            grep -E '\.py$' || true
+          )
+
+          if (( ${#changed_python_files[@]} == 0 )); then
+            echo "No changed Python files to lint."
+            exit 0
+          fi
+
+          printf 'Linting %s\n' "${changed_python_files[@]}"
+          ruff check "${changed_python_files[@]}"
 
       - name: Run Bandit security scan
         working-directory: backend

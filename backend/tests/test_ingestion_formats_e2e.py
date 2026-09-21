@@ -1,10 +1,6 @@
 from hashlib import sha256
-from uuid import uuid4
 from unittest.mock import patch
-
-from app.tasks.ingestion_tasks import (
-    process_ingestion_job,
-)
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -21,7 +17,9 @@ from app.models.database_models import (
     RejectedRecord,
     ValidationError,
 )
-
+from app.tasks.ingestion_tasks import (
+    process_ingestion_job,
+)
 
 client = TestClient(app)
 

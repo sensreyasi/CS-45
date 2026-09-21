@@ -6,7 +6,6 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 
-
 client = TestClient(app)
 
 TEST_JOB_ID = "11111111-1111-1111-1111-111111111111"
@@ -287,6 +286,68 @@ def test_get_rejections_uses_legacy_fallback():
         }
     ]
 
+
+def test_get_rejections_sanitises_messages():
+    unsafe_message = (
+        "password=SuperSecret123 at "
+        "/var/lib/app/secrets/data.csv "
+        "<script>alert('x')</script>"
+    )
+
+    structured_error = SimpleNamespace(
+        id=1,
+        source_line=7,
+        field_path="variant_id",
+        reason_code="VALIDATION_ERROR",
+        message=unsafe_message,
+    )
+
+    structured_row = SimpleNamespace(
+        row_number=1,
+        source_line=7,
+        error_reason="Legacy error",
+        validation_errors=[structured_error],
+    )
+
+    legacy_row = SimpleNamespace(
+        row_number=2,
+        source_line=8,
+        error_reason=unsafe_message,
+        validation_errors=[],
+    )
+
+    with patch(
+        "app.api.ingestions.get_rejection_page",
+        return_value=(
+            [structured_row, legacy_row],
+            2,
+        ),
+    ):
+        response = client.get(
+            (
+                f"/api/v1/ingestions/"
+                f"{TEST_JOB_ID}/rejections"
+            ),
+            headers=VIEWER_HEADERS,
+        )
+
+    assert response.status_code == 200
+
+    messages = [
+        rejection["message"]
+        for rejection
+        in response.json()["rejections"]
+    ]
+
+    assert len(messages) == 2
+
+    for message in messages:
+        assert "SuperSecret123" not in message
+        assert "/var/lib/app/secrets" not in message
+        assert "<script>" not in message
+        assert "[redacted]" in message
+        assert "[internal path removed]" in message
+        assert "&lt;script&gt;" in message
 
 def test_get_rejections_missing_job_returns_404():
     with patch(

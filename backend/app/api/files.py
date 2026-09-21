@@ -1,3 +1,7 @@
+# FastAPI intentionally uses dependency calls in parameter defaults.
+# ruff: noqa: B008
+
+import logging
 import os
 import tempfile
 from pathlib import Path
@@ -13,9 +17,8 @@ from fastapi import (
 )
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
+
 from app.auth.security import require_role
-
-
 from app.database.connection import get_db
 from app.schemas.async_ingestion import (
     QueuedIngestionResponse,
@@ -31,10 +34,10 @@ from app.services.file_security import (
     FileSecurityError,
     validate_uploaded_file,
 )
-from app.services.safe_messages import sanitise_rejection_message
 from app.services.s3_storage_service import (
     S3StorageService,
 )
+from app.services.safe_messages import sanitise_rejection_message
 from app.services.secure_intake_service import (
     StorageBackend,
     store_secure_raw_upload,
@@ -44,6 +47,7 @@ from app.services.storage_service import (
     StorageError,
 )
 
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/api/files",
@@ -223,7 +227,9 @@ async def upload_file(
                     ]
                 )
             except Exception:
-                pass
+                logger.exception(
+                    "Failed to remove an invalid stored upload"
+                )
 
             raise StorageError(
                 "Stored upload verification failed"

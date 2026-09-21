@@ -13,7 +13,6 @@ from app.services.audit_security import (
     sanitise_audit_details,
 )
 
-
 MAX_AUDIT_PAGE_SIZE = 200
 
 
@@ -64,7 +63,7 @@ def _normalise_event_details(
         return {}
 
     if not isinstance(event_details, dict):
-        raise ValueError(
+        raise TypeError(
             "event_details must be a dictionary"
         )
 
