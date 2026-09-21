@@ -20,8 +20,11 @@ from app.tasks.ingestion_tasks import (
     process_ingestion_job,
 )
 
-
 client = TestClient(app)
+
+ADMIN_HEADERS = {
+    "Authorization": "Bearer admin-local-test-token"
+}
 
 
 class FakeStorageService:
@@ -135,6 +138,7 @@ def test_api_stores_raw_upload_in_object_storage():
         ) as queue_task:
             response = client.post(
                 "/api/files/upload",
+                headers=ADMIN_HEADERS,
                 files={
                     "file": (
                         filename,
@@ -321,6 +325,7 @@ def test_database_failure_removes_raw_storage_object(
     try:
         response = failure_client.post(
             "/api/files/upload",
+            headers=ADMIN_HEADERS,
             files={
                 "file": (
                     f"{unique_name}.json",
@@ -382,6 +387,7 @@ def test_result_upload_failure_removes_partial_result():
         ) as queue_task:
             response = failure_client.post(
                 "/api/files/upload",
+                headers=ADMIN_HEADERS,
                 files={
                     "file": (
                         f"{unique_name}.json",

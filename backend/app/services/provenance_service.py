@@ -11,7 +11,6 @@ from app.models.database_models import (
     IngestionJob,
 )
 
-
 VALID_SOURCE_FORMATS = {
     "csv",
     "json",
@@ -134,10 +133,10 @@ def create_dataset_version(
 
     if existing_number is not None:
         raise ValueError(
-            (
+
                 f"Dataset {dataset_id} already has "
                 f"version {version_number}"
-            )
+
         )
 
     dataset_version = DatasetVersion(

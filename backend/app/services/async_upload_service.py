@@ -1,3 +1,4 @@
+import logging
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -31,6 +32,7 @@ from app.tasks.ingestion_tasks import (
     process_ingestion_job,
 )
 
+logger = logging.getLogger(__name__)
 
 SUPPORTED_SOURCE_FORMATS = {
     ".csv": "csv",
@@ -259,7 +261,10 @@ def create_and_queue_ingestion(
                 storage_reference=stored_filename,
             )
         except Exception:
-            pass
+            # Cleanup must not hide the original ingestion failure.
+            logger.exception(
+                "Failed to remove raw upload during cleanup"
+            )
 
         raise
 

@@ -19,8 +19,13 @@ from app.tasks.ingestion_tasks import (
     process_ingestion_job,
 )
 
-
 client = TestClient(app)
+
+ADMIN_HEADERS = {
+
+    "Authorization": "Bearer admin-local-test-token"
+
+}
 
 
 def upload_and_run_worker(
@@ -31,6 +36,7 @@ def upload_and_run_worker(
     data=None,
 ):
     request_kwargs = {
+        "headers": ADMIN_HEADERS,
         "files": {
             "file": (
                 filename,
@@ -52,7 +58,7 @@ def upload_and_run_worker(
             **request_kwargs,
         )
 
-    assert response.status_code == 202
+    assert response.status_code == 202, response.text
 
     response_data = response.json()
     job_id = response_data["job_id"]

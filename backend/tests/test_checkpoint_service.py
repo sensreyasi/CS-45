@@ -42,7 +42,7 @@ def create_test_job(database_session):
     """Create a dataset, file, and ingestion job for one test."""
 
     content = (
-        f"checkpoint-service-test-{uuid4()}".encode("utf-8")
+        f"checkpoint-service-test-{uuid4()}".encode()
     )
     checksum = sha256(content).hexdigest()
 

@@ -1,3 +1,4 @@
+import logging
 from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -39,15 +40,16 @@ from app.services.record_validator import (
     build_validator,
     validate_record,
 )
-from app.services.secure_intake_service import (
-    StorageBackend,
-    store_secure_raw_upload,
-)
 from app.services.result_storage_service import (
     append_result_batch,
     store_result_streams,
 )
+from app.services.secure_intake_service import (
+    StorageBackend,
+    store_secure_raw_upload,
+)
 
+logger = logging.getLogger(__name__)
 
 UPLOAD_CHUNK_SIZE = 1024 * 1024
 DEFAULT_BATCH_SIZE = 1000
@@ -198,6 +200,9 @@ def _cleanup_created_metadata(
         return True
 
     except Exception:
+        logger.exception(
+            "Failed to clean up ingestion metadata"
+        )
         database_session.rollback()
         return False
 
@@ -215,7 +220,9 @@ async def _stage_upload(
     digest = sha256()
     size_bytes = 0
 
-    temporary_file = NamedTemporaryFile(
+    # The file is closed by the nested context manager below, while its path
+    # remains available for processing after the upload has been staged.
+    temporary_file = NamedTemporaryFile(  # noqa: SIM115
         mode="wb",
         suffix=suffix,
         delete=False,
@@ -778,8 +785,10 @@ async def process_upload(
                         stored_filename
                     )
                 except Exception:
-                    # Preserve the database failure.
-                    pass
+                    # Preserve the original database failure.
+                    logger.exception(
+                        "Failed to remove raw upload after database failure"
+                    )
 
             raise
 
@@ -791,14 +800,16 @@ async def process_upload(
 
             if storage_service is not None:
                 accepted_result_output = (
-                    NamedTemporaryFile(
+                    # These streams intentionally remain open across batch
+                    # processing and are closed in the outer finally block.
+                    NamedTemporaryFile(  # noqa: SIM115
                         mode="w+b",
                         suffix=".ndjson",
                     )
                 )
 
                 rejected_result_output = (
-                    NamedTemporaryFile(
+                    NamedTemporaryFile(  # noqa: SIM115
                         mode="w+b",
                         suffix=".ndjson",
                     )
@@ -942,8 +953,10 @@ async def process_upload(
                             result_key
                         )
                     except Exception:
-                        # Preserve the processing failure.
-                        pass
+                        # Preserve the original processing failure.
+                        logger.exception(
+                            "Failed to remove result object during cleanup"
+                        )
 
             error_message = (
                 str(error).strip()
@@ -959,7 +972,10 @@ async def process_upload(
                     error_message=error_message,
                 )
             except Exception:
-                pass
+                # Preserve the original processing failure.
+                logger.exception(
+                    "Failed to record ingestion job failure"
+                )
 
             raise
 

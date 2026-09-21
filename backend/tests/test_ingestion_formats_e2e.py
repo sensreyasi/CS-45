@@ -1,10 +1,6 @@
 from hashlib import sha256
-from uuid import uuid4
 from unittest.mock import patch
-
-from app.tasks.ingestion_tasks import (
-    process_ingestion_job,
-)
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -21,9 +17,15 @@ from app.models.database_models import (
     RejectedRecord,
     ValidationError,
 )
-
+from app.tasks.ingestion_tasks import (
+    process_ingestion_job,
+)
 
 client = TestClient(app)
+
+ADMIN_HEADERS = {
+    "Authorization": "Bearer admin-local-test-token"
+}
 
 def upload_and_run_worker(
     *,
@@ -37,6 +39,7 @@ def upload_and_run_worker(
     ) as queue_task:
         response = client.post(
             "/api/files/upload",
+            headers=ADMIN_HEADERS,
             files={
                 "file": (
                     filename,
@@ -342,6 +345,7 @@ def test_completed_duplicate_upload_reuses_existing_job():
         ) as queue_task:
             second_response = client.post(
                 "/api/files/upload",
+                headers=ADMIN_HEADERS,
                 files={
                     "file": (
                         filename,

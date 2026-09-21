@@ -12,7 +12,6 @@ from app.services.ndjson_reader import (
     iterate_ndjson_records,
 )
 
-
 Validator = Callable[
     [
         dict[str, Any],

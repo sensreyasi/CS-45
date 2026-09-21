@@ -7,7 +7,6 @@ from pathlib import Path
 
 import pytest
 
-
 APP_JS = (
     Path(__file__).resolve().parents[1]
     / "app"
