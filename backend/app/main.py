@@ -7,7 +7,6 @@ from fastapi.staticfiles import StaticFiles
 from app.api.files import router as files_router
 from app.api.ingestions import router as ingestions_router
 
-
 STATIC_DIRECTORY = (
     Path(__file__).resolve().parent / "static"
 )

@@ -14,8 +14,16 @@ from app.services.job_recovery_lock import (
 )
 from app.tasks.ingestion_tasks import process_ingestion_job
 
-
 TEST_JOB_ID = "11111111-1111-1111-1111-111111111111"
+
+ADMIN_HEADERS = {
+    "Authorization": "Bearer admin-local-test-token"
+}
+
+VIEWER_HEADERS = {
+    "Authorization": "Bearer viewer-local-test-token"
+}
+
 client = TestClient(app)
 
 
@@ -30,7 +38,27 @@ def _busy_lock(_job_id):
 
 
 def _job(status):
-    return SimpleNamespace(job_id=TEST_JOB_ID, status=status)
+    return SimpleNamespace(
+        job_id=TEST_JOB_ID,
+        status=status,
+    )
+
+
+def test_recovery_requires_authentication():
+    response = client.post(
+        f"/api/v1/ingestions/{TEST_JOB_ID}/recover"
+    )
+
+    assert response.status_code == 401
+
+
+def test_recovery_rejects_viewer_role():
+    response = client.post(
+        f"/api/v1/ingestions/{TEST_JOB_ID}/recover",
+        headers=VIEWER_HEADERS,
+    )
+
+    assert response.status_code == 403
 
 
 def test_interrupted_processing_job_recovers_without_deleting_checkpoint():
@@ -38,7 +66,10 @@ def test_interrupted_processing_job_recovers_without_deleting_checkpoint():
 
     with patch(
         "app.api.ingestions.get_ingestion_job",
-        side_effect=[_job("processing"), _job("processing")],
+        side_effect=[
+            _job("processing"),
+            _job("processing"),
+        ],
     ) as get_job, patch(
         "app.api.ingestions.try_job_lock",
         _owned_lock,
@@ -51,27 +82,38 @@ def test_interrupted_processing_job_recovers_without_deleting_checkpoint():
         "app.api.ingestions.process_ingestion_job.delay",
     ) as delay:
         response = client.post(
-            f"/api/v1/ingestions/{TEST_JOB_ID}/recover"
+            f"/api/v1/ingestions/{TEST_JOB_ID}/recover",
+            headers=ADMIN_HEADERS,
         )
 
     assert response.status_code == 200
     assert response.json() == {
         "job_id": TEST_JOB_ID,
         "status": "queued",
-        "message": "Interrupted ingestion recovery queued",
+        "message": (
+            "Interrupted ingestion recovery queued"
+        ),
     }
+
     assert get_job.call_count == 2
+
     update_status.assert_called_once_with(
         database_session=ANY,
         job_id=TEST_JOB_ID,
         status="failed",
-        error_message="Worker execution interrupted",
+        error_message=(
+            "Worker execution interrupted"
+        ),
     )
+
     prepare.assert_called_once_with(
         database_session=ANY,
         job_id=TEST_JOB_ID,
     )
-    delay.assert_called_once_with(TEST_JOB_ID)
+
+    delay.assert_called_once_with(
+        TEST_JOB_ID
+    )
 
 
 def test_recovery_refuses_active_worker_without_changing_job_state():
@@ -89,21 +131,35 @@ def test_recovery_refuses_active_worker_without_changing_job_state():
         "app.api.ingestions.process_ingestion_job.delay",
     ) as delay:
         response = client.post(
-            f"/api/v1/ingestions/{TEST_JOB_ID}/recover"
+            f"/api/v1/ingestions/{TEST_JOB_ID}/recover",
+            headers=ADMIN_HEADERS,
         )
 
     assert response.status_code == 409
     assert response.json() == {
-        "detail": "Ingestion job is already running",
+        "detail": (
+            "Ingestion job is already running"
+        ),
     }
+
     get_job.assert_called_once()
     update_status.assert_not_called()
     prepare.assert_not_called()
     delay.assert_not_called()
 
 
-@pytest.mark.parametrize("status", ["completed", "completed_with_errors", "failed", "queued"])
-def test_recovery_refuses_jobs_that_are_not_processing(status):
+@pytest.mark.parametrize(
+    "status",
+    [
+        "completed",
+        "completed_with_errors",
+        "failed",
+        "queued",
+    ],
+)
+def test_recovery_refuses_jobs_that_are_not_processing(
+    status,
+):
     with patch(
         "app.api.ingestions.get_ingestion_job",
         return_value=_job(status),
@@ -113,7 +169,8 @@ def test_recovery_refuses_jobs_that_are_not_processing(status):
         "app.api.ingestions.process_ingestion_job.delay",
     ) as delay:
         response = client.post(
-            f"/api/v1/ingestions/{TEST_JOB_ID}/recover"
+            f"/api/v1/ingestions/{TEST_JOB_ID}/recover",
+            headers=ADMIN_HEADERS,
         )
 
     assert response.status_code == 409
@@ -124,7 +181,10 @@ def test_recovery_refuses_jobs_that_are_not_processing(status):
 def test_recovery_does_not_restart_job_completed_during_lock_acquisition():
     with patch(
         "app.api.ingestions.get_ingestion_job",
-        side_effect=[_job("processing"), _job("completed")],
+        side_effect=[
+            _job("processing"),
+            _job("completed"),
+        ],
     ), patch(
         "app.api.ingestions.try_job_lock",
         _owned_lock,
@@ -134,7 +194,8 @@ def test_recovery_does_not_restart_job_completed_during_lock_acquisition():
         "app.api.ingestions.process_ingestion_job.delay",
     ) as delay:
         response = client.post(
-            f"/api/v1/ingestions/{TEST_JOB_ID}/recover"
+            f"/api/v1/ingestions/{TEST_JOB_ID}/recover",
+            headers=ADMIN_HEADERS,
         )
 
     assert response.status_code == 409
@@ -145,7 +206,10 @@ def test_recovery_does_not_restart_job_completed_during_lock_acquisition():
 def test_recovery_queue_failure_returns_safe_503_and_keeps_failed_job():
     with patch(
         "app.api.ingestions.get_ingestion_job",
-        side_effect=[_job("processing"), _job("processing")],
+        side_effect=[
+            _job("processing"),
+            _job("processing"),
+        ],
     ), patch(
         "app.api.ingestions.try_job_lock",
         _owned_lock,
@@ -156,24 +220,40 @@ def test_recovery_queue_failure_returns_safe_503_and_keeps_failed_job():
         return_value=_job("queued"),
     ), patch(
         "app.api.ingestions.process_ingestion_job.delay",
-        side_effect=RuntimeError("private broker details"),
+        side_effect=RuntimeError(
+            "private broker details"
+        ),
     ):
         response = client.post(
-            f"/api/v1/ingestions/{TEST_JOB_ID}/recover"
+            f"/api/v1/ingestions/{TEST_JOB_ID}/recover",
+            headers=ADMIN_HEADERS,
         )
 
     assert response.status_code == 503
     assert response.json() == {
-        "detail": "Ingestion queue is unavailable",
+        "detail": (
+            "Ingestion queue is unavailable"
+        ),
     }
+
     assert update_status.call_count == 2
-    assert update_status.call_args_list[-1].kwargs == {
-        "database_session": ANY,
-        "job_id": TEST_JOB_ID,
-        "status": "failed",
-        "error_message": "Queue submission failed",
-    }
-    assert "private broker details" not in response.text
+
+    assert (
+        update_status.call_args_list[-1].kwargs
+        == {
+            "database_session": ANY,
+            "job_id": TEST_JOB_ID,
+            "status": "failed",
+            "error_message": (
+                "Queue submission failed"
+            ),
+        }
+    )
+
+    assert (
+        "private broker details"
+        not in response.text
+    )
 
 
 def test_recovery_missing_job_returns_404():
@@ -184,7 +264,8 @@ def test_recovery_missing_job_returns_404():
         "app.api.ingestions.try_job_lock",
     ) as lock:
         response = client.post(
-            f"/api/v1/ingestions/{TEST_JOB_ID}/recover"
+            f"/api/v1/ingestions/{TEST_JOB_ID}/recover",
+            headers=ADMIN_HEADERS,
         )
 
     assert response.status_code == 404
@@ -198,13 +279,18 @@ def test_duplicate_worker_cannot_process_a_job_owned_by_another_worker():
     ), patch(
         "app.tasks.ingestion_tasks._run_ingestion_job",
     ) as runner:
-        result = process_ingestion_job(TEST_JOB_ID)
+        result = process_ingestion_job(
+            TEST_JOB_ID
+        )
 
     assert result == {
         "job_id": TEST_JOB_ID,
         "status": "processing",
-        "message": "Ingestion job already processing",
+        "message": (
+            "Ingestion job already processing"
+        ),
     }
+
     runner.assert_not_called()
 
 
@@ -214,75 +300,151 @@ def test_worker_runs_only_while_it_owns_job_lock():
         _owned_lock,
     ), patch(
         "app.tasks.ingestion_tasks._run_ingestion_job",
-        return_value={"job_id": TEST_JOB_ID, "status": "completed"},
+        return_value={
+            "job_id": TEST_JOB_ID,
+            "status": "completed",
+        },
     ) as runner:
-        result = process_ingestion_job(TEST_JOB_ID)
+        result = process_ingestion_job(
+            TEST_JOB_ID
+        )
 
     assert result["status"] == "completed"
-    runner.assert_called_once_with(TEST_JOB_ID)
+
+    runner.assert_called_once_with(
+        TEST_JOB_ID
+    )
 
 
 def test_advisory_lock_key_is_stable_and_validated():
-    assert _job_lock_key(TEST_JOB_ID) == _job_lock_key(TEST_JOB_ID.upper())
-    assert _job_lock_key(TEST_JOB_ID) != _job_lock_key(
-        "22222222-2222-2222-2222-222222222222"
+    assert (
+        _job_lock_key(TEST_JOB_ID)
+        == _job_lock_key(
+            TEST_JOB_ID.upper()
+        )
     )
+
+    assert (
+        _job_lock_key(TEST_JOB_ID)
+        != _job_lock_key(
+
+                "22222222-2222-2222-"
+                "2222-222222222222"
+
+        )
+    )
+
     with pytest.raises(ValueError):
-        _job_lock_key("not-a-valid-job-id")
+        _job_lock_key(
+            "not-a-valid-job-id"
+        )
 
 
 def test_database_lock_releases_after_success():
     connection = MagicMock()
-    connection.execute.return_value.scalar.return_value = True
-    engine = MagicMock()
-    engine.connect.return_value.__enter__.return_value = connection
 
-    with patch("app.services.job_recovery_lock.engine", engine):
-        with try_job_lock(TEST_JOB_ID) as acquired:
-            assert acquired is True
+    (
+        connection.execute
+        .return_value.scalar
+        .return_value
+    ) = True
+
+    engine = MagicMock()
+
+    (
+        engine.connect
+        .return_value.__enter__
+        .return_value
+    ) = connection
+
+    with patch(
+        "app.services.job_recovery_lock.engine",
+        engine,
+    ), try_job_lock(
+        TEST_JOB_ID
+    ) as acquired:
+        assert acquired is True
 
     assert connection.execute.call_count == 2
     assert connection.commit.call_count == 2
+
     connection.invalidate.assert_not_called()
 
 
 def test_database_lock_does_not_unlock_another_workers_lock():
     connection = MagicMock()
-    connection.execute.return_value.scalar.return_value = False
-    engine = MagicMock()
-    engine.connect.return_value.__enter__.return_value = connection
 
-    with patch("app.services.job_recovery_lock.engine", engine):
-        with try_job_lock(TEST_JOB_ID) as acquired:
-            assert acquired is False
+    (
+        connection.execute
+        .return_value.scalar
+        .return_value
+    ) = False
+
+    engine = MagicMock()
+
+    (
+        engine.connect
+        .return_value.__enter__
+        .return_value
+    ) = connection
+
+    with patch(
+        "app.services.job_recovery_lock.engine",
+        engine,
+    ), try_job_lock(
+        TEST_JOB_ID
+    ) as acquired:
+        assert acquired is False
 
     connection.execute.assert_called_once()
+
     connection.commit.assert_called_once()
 
 
 def test_database_lock_releases_even_if_protected_work_raises():
     connection = MagicMock()
-    connection.execute.return_value.scalar.return_value = True
-    engine = MagicMock()
-    engine.connect.return_value.__enter__.return_value = connection
 
-    with patch("app.services.job_recovery_lock.engine", engine):
-        with pytest.raises(RuntimeError):
-            with try_job_lock(TEST_JOB_ID) as acquired:
-                assert acquired is True
-                raise RuntimeError("worker interrupted")
+    (
+        connection.execute
+        .return_value.scalar
+        .return_value
+    ) = True
+
+    engine = MagicMock()
+
+    (
+        engine.connect
+        .return_value.__enter__
+        .return_value
+    ) = connection
+
+    with patch(
+        "app.services.job_recovery_lock.engine",
+        engine,
+    ), pytest.raises(RuntimeError), try_job_lock(
+        TEST_JOB_ID
+    ) as acquired:
+        assert acquired is True
+
+        raise RuntimeError(
+            "worker interrupted"
+        )
 
     assert connection.execute.call_count == 2
     assert connection.commit.call_count == 2
 
 
 def test_recovery_releases_lock_before_enqueueing():
-    """A worker must be able to acquire the lock as soon as it is queued."""
-    state = {"locked": False}
+    """A worker can acquire the lock as soon as recovery is queued."""
+
+    state = {
+        "locked": False,
+    }
 
     @contextmanager
     def tracked_lock(_job_id):
         state["locked"] = True
+
         try:
             yield True
         finally:
@@ -293,7 +455,10 @@ def test_recovery_releases_lock_before_enqueueing():
 
     with patch(
         "app.api.ingestions.get_ingestion_job",
-        side_effect=[_job("processing"), _job("processing")],
+        side_effect=[
+            _job("processing"),
+            _job("processing"),
+        ],
     ), patch(
         "app.api.ingestions.try_job_lock",
         tracked_lock,
@@ -307,9 +472,13 @@ def test_recovery_releases_lock_before_enqueueing():
         side_effect=queue_when_unlocked,
     ) as queue:
         response = client.post(
-            f"/api/v1/ingestions/{TEST_JOB_ID}/recover"
+            f"/api/v1/ingestions/{TEST_JOB_ID}/recover",
+            headers=ADMIN_HEADERS,
         )
 
     assert response.status_code == 200
     assert state["locked"] is False
-    queue.assert_called_once_with(TEST_JOB_ID)
+
+    queue.assert_called_once_with(
+        TEST_JOB_ID
+    )

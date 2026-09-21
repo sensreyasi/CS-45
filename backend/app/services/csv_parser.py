@@ -1,13 +1,12 @@
 import csv
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from io import StringIO
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 from app.services.record_validator import (
     validate_required_columns,
 )
-
 
 Record = dict[str, str]
 Validator = Callable[

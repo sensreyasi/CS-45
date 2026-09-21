@@ -196,24 +196,23 @@ def test_queue_failure_marks_job_failed():
     ), patch(
         "app.services.async_upload_service."
         "fail_job",
-    ) as fail_job:
-        with pytest.raises(
-            RuntimeError,
-            match="broker unavailable",
-        ):
-            create_and_queue_ingestion(
-                database_session=(
-                    database_session
-                ),
-                original_filename=(
-                    "sample.ndjson"
-                ),
-                stored_filename=(
-                    "raw/sample.ndjson"
-                ),
-                file_size=123,
-                checksum_sha256="a" * 64,
-            )
+    ) as fail_job, pytest.raises(
+        RuntimeError,
+        match="broker unavailable",
+    ):
+        create_and_queue_ingestion(
+            database_session=(
+                database_session
+            ),
+            original_filename=(
+                "sample.ndjson"
+            ),
+            stored_filename=(
+                "raw/sample.ndjson"
+            ),
+            file_size=123,
+            checksum_sha256="a" * 64,
+        )
 
     fail_job.assert_called_once()
 

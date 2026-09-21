@@ -4,7 +4,6 @@ import uuid
 from pathlib import Path
 from typing import BinaryIO
 
-
 DEFAULT_MAX_UPLOAD_SIZE_MB = 10
 
 MAX_UPLOAD_SIZE_MB = int(
@@ -27,12 +26,10 @@ ALLOWED_FORMATS = {
 
 class StorageError(Exception):
     """Raised when controlled storage fails."""
-    pass
 
 
 class UploadTooLargeError(StorageError):
     """Raised when an upload exceeds the configured size limit."""
-    pass
 
 
 def detect_source_format(filename: str) -> str:

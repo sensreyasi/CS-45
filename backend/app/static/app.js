@@ -10,6 +10,9 @@ const SUPPORTED_EXTENSIONS = [
 ];
 
 const form = document.querySelector("#upload-form");
+const accessTokenInput = document.querySelector(
+  "#api-access-token"
+);
 const fileInput = document.querySelector("#csv-file");
 const dropZone = document.querySelector("#drop-zone");
 
@@ -113,6 +116,19 @@ let currentFilename = null;
 let rejectionOffset = 0;
 let rejectionTotal = 0;
 
+function browserApiHeaders() {
+  const token = accessTokenInput.value.trim();
+
+  const headers = {
+    Accept: "application/json",
+  };
+
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  return headers;
+}
 
 function formatFileSize(bytes) {
   if (bytes === 0) {
@@ -626,9 +642,7 @@ async function loadRejections(
         + `/rejections?${query.toString()}`
       ),
       {
-        headers: {
-          Accept: "application/json",
-        },
+        headers: browserApiHeaders(),
       }
     );
 
@@ -787,9 +801,7 @@ async function refreshJobStatus() {
         )
       ),
       {
-        headers: {
-          Accept: "application/json",
-        },
+        headers: browserApiHeaders(),
       }
     );
 
@@ -1000,9 +1012,7 @@ form.addEventListener(
         "/api/files/upload",
         {
           method: "POST",
-          headers: {
-            Accept: "application/json",
-          },
+          headers: browserApiHeaders(),
           body: requestBody,
         }
       );

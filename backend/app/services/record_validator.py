@@ -9,7 +9,6 @@ from app.schemas.validation_config import (
     default_scientific_validation_config,
 )
 
-
 MAX_VALUE_PREVIEW_LENGTH = 200
 
 SENSITIVE_FIELD_NAMES = {
@@ -321,12 +320,11 @@ def _cast_value(
             if isinstance(value, bool):
                 return False, value
 
-            if isinstance(value, float):
-                if (
-                    not math.isfinite(value)
-                    or not value.is_integer()
-                ):
-                    return False, value
+            if isinstance(value, float) and (
+                not math.isfinite(value)
+                or not value.is_integer()
+            ):
+                return False, value
 
             return True, int(value)
 

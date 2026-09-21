@@ -8,6 +8,7 @@ from app.services.s3_storage_service import (
 )
 from app.services.storage_service import StorageError
 
+
 class TrackingBody(io.BytesIO):
     """Track bounded reads and resource cleanup."""
 
