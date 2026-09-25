@@ -12,11 +12,20 @@ _UNIX_PATH_PATTERN = re.compile(
     r"(?<!\w)/(?:[^/\s]+/){1,}[^/\s]+"
 )
 
+_TRACEBACK_BLOCK_PATTERN = re.compile(
+    r"Traceback \(most recent call last\):"
+    r".*?"
+    r"\w+(?:Error|Exception):[^\n]*",
+    re.DOTALL,
+)
+
 _STACK_TRACE_LINE_PATTERN = re.compile(
-    r"^\s*(?:Traceback \(most recent call last\):|"
+    r"^\s*(?:"
+    r'Traceback \(most recent call last\):|'
     r'File ".*?", line \d+.*|'
     r"raise .*|"
-    r"\w+(?:Error|Exception):.*)$",
+    r"\w+(?:Error|Exception):.*"
+    r")$",
     re.MULTILINE,
 )
 
@@ -48,10 +57,11 @@ def sanitise_rejection_message(message: str) -> str:
     Convert an internal rejection/error message into safe display text.
 
     The function:
-    - removes stack-trace content
+    - removes complete Python traceback blocks
+    - removes remaining stack-trace content
     - removes internal filesystem paths
     - redacts passwords, bearer tokens and secret values
-    - removes executable script/event-handler markup
+    - removes executable event-handler markup
     - HTML-escapes remaining markup
     - truncates excessively long messages
     """
@@ -60,6 +70,14 @@ def sanitise_rejection_message(message: str) -> str:
 
     safe_message = str(message).strip()
 
+    # Remove complete traceback blocks first, including
+    # indented source-code lines inside the traceback.
+    safe_message = _TRACEBACK_BLOCK_PATTERN.sub(
+        "",
+        safe_message,
+    )
+
+    # Remove any individual stack-trace lines that remain.
     safe_message = _STACK_TRACE_LINE_PATTERN.sub(
         "",
         safe_message,
@@ -89,7 +107,6 @@ def sanitise_rejection_message(message: str) -> str:
         r"\1=[redacted]",
         safe_message,
     )
-
 
     safe_message = _EVENT_HANDLER_PATTERN.sub(
         "",
