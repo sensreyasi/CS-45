@@ -5,7 +5,6 @@ import inspect
 from app.services.file_processor import process_file
 from app.tasks.ingestion_tasks import _run_ingestion_job
 
-
 FORBIDDEN_AUTH_PARAMETERS = {
     "token",
     "bearer_token",

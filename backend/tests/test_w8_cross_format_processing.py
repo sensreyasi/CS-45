@@ -10,7 +10,6 @@ from app.schemas.validation_config import (
 from app.services.file_processor import process_file
 from app.services.record_validator import build_validator
 
-
 SAMPLE_DATA_DIRECTORY = (
     Path(__file__).parent / "sample_data"
 )

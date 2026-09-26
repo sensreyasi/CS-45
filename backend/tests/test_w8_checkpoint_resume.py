@@ -6,7 +6,6 @@ import pytest
 
 from app.services.file_processor import process_file
 
-
 SAMPLE_DATA_DIRECTORY = (
     Path(__file__).parent / "sample_data"
 )
