@@ -22,6 +22,8 @@ VALID_JOB_STATUSES = {
     "failed",
 }
 
+LEGACY_DATASET_OWNER_SUB = "legacy-system-owner"
+
 
 def _normalise_job_id(job_id: str) -> str:
     """Validate and normalise a UUID supplied as a string."""
@@ -49,17 +51,32 @@ def create_dataset(
     database_session: Session,
     name: str,
     description: str | None = None,
+    owner_sub: str = LEGACY_DATASET_OWNER_SUB,
 ) -> Dataset:
-    """Create and store a logical scientific dataset."""
+    """Create a logical dataset owned by one authenticated subject."""
 
     cleaned_name = name.strip()
 
     if not cleaned_name:
         raise ValueError("Dataset name cannot be empty")
 
+    if not isinstance(owner_sub, str):
+        raise TypeError("owner_sub must be a string")
+
+    cleaned_owner_sub = owner_sub.strip()
+
+    if not cleaned_owner_sub:
+        raise ValueError("owner_sub cannot be empty")
+
+    if len(cleaned_owner_sub) > 255:
+        raise ValueError(
+            "owner_sub cannot exceed 255 characters"
+        )
+
     dataset = Dataset(
         name=cleaned_name,
         description=description,
+        owner=cleaned_owner_sub,
     )
 
     return _commit_and_refresh(database_session, dataset)
