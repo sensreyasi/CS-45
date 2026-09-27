@@ -23,6 +23,39 @@ services:
       timeout: 5s
       retries: 10
 
+  migrate:
+    build:
+      context: ./backend
+    container_name: cs45-migrate
+    command: alembic upgrade head
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB:-genengine}
+      POSTGRES_USER: ${POSTGRES_USER:-app_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  configure_runtime_db:
+    build:
+      context: ./backend
+    container_name: cs45-configure-runtime-db
+    command: python scripts/configure_runtime_db_role.py
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB:-genengine}
+      POSTGRES_USER: ${POSTGRES_USER:-app_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      APP_POSTGRES_USER: ${APP_POSTGRES_USER:-app_runtime}
+      APP_POSTGRES_PASSWORD: ${APP_POSTGRES_PASSWORD:?Set APP_POSTGRES_PASSWORD in .env}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: "no"
 
   backend:
     build:
@@ -34,8 +67,8 @@ services:
       POSTGRES_HOST: postgres
       POSTGRES_PORT: "5432"
       POSTGRES_DB: ${POSTGRES_DB:-genengine}
-      POSTGRES_USER: ${POSTGRES_USER:-app_user}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      APP_POSTGRES_USER: ${APP_POSTGRES_USER:-app_runtime}
+      APP_POSTGRES_PASSWORD: ${APP_POSTGRES_PASSWORD:?Set APP_POSTGRES_PASSWORD in .env}
 
       AUTH_ADMIN_TOKEN: ${AUTH_ADMIN_TOKEN:?Set AUTH_ADMIN_TOKEN in .env}
       AUTH_VIEWER_TOKEN: ${AUTH_VIEWER_TOKEN:?Set AUTH_VIEWER_TOKEN in .env}
@@ -53,6 +86,8 @@ services:
       - "127.0.0.1:${BACKEND_HOST_PORT:-8000}:8000"
 
     depends_on:
+      configure_runtime_db:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       minio:
@@ -91,8 +126,8 @@ services:
       POSTGRES_HOST: postgres
       POSTGRES_PORT: "5432"
       POSTGRES_DB: ${POSTGRES_DB:-genengine}
-      POSTGRES_USER: ${POSTGRES_USER:-app_user}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      APP_POSTGRES_USER: ${APP_POSTGRES_USER:-app_runtime}
+      APP_POSTGRES_PASSWORD: ${APP_POSTGRES_PASSWORD:?Set APP_POSTGRES_PASSWORD in .env}
       CELERY_BROKER_URL: ${CELERY_BROKER_URL:-redis://redis:6379/0}
       CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND:-redis://redis:6379/1}
       OBJECT_STORAGE_ENDPOINT: http://minio:9000
@@ -102,6 +137,8 @@ services:
       OBJECT_STORAGE_REGION: ${OBJECT_STORAGE_REGION:-us-east-1}
       OBJECT_STORAGE_ENABLED: ${OBJECT_STORAGE_ENABLED:-true}
     depends_on:
+      configure_runtime_db:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
       postgres:

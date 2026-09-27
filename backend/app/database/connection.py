@@ -14,9 +14,15 @@ load_dotenv(PROJECT_ROOT / ".env")
 POSTGRES_HOST = os.getenv("POSTGRES_HOST", "localhost")
 POSTGRES_PORT = os.getenv("POSTGRES_PORT", "5434")
 POSTGRES_DB = os.getenv("POSTGRES_DB", "genengine")
-POSTGRES_USER = os.getenv("POSTGRES_USER", "app_user")
-POSTGRES_PASSWORD = os.getenv("POSTGRES_PASSWORD")
+POSTGRES_USER = os.getenv(
+    "APP_POSTGRES_USER",
+    os.getenv("POSTGRES_USER", "app_user"),
+)
 
+POSTGRES_PASSWORD = os.getenv(
+    "APP_POSTGRES_PASSWORD",
+    os.getenv("POSTGRES_PASSWORD"),
+)
 
 if not POSTGRES_PASSWORD:
     raise RuntimeError(
