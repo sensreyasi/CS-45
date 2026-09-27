@@ -22,7 +22,11 @@ class Dataset(Base):
     id = Column(Integer, primary_key=True)
     name = Column(String(255), nullable=False)
     description = Column(Text, nullable=True)
-    owner = Column(String(255), nullable=True)
+    owner = Column(
+        String(255),
+        nullable=False,
+        index=True,
+    )
     created_at = Column(
         DateTime(timezone=True),
         nullable=False,
@@ -41,6 +45,69 @@ class Dataset(Base):
         back_populates="dataset",
         cascade="all, delete-orphan",
         passive_deletes=True,
+    )
+
+    permissions = relationship(
+        "DatasetPermission",
+        back_populates="dataset",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
+class DatasetPermission(Base):
+    """Explicit identity permission for one dataset."""
+
+    __tablename__ = "dataset_permissions"
+
+    id = Column(Integer, primary_key=True)
+
+    dataset_id = Column(
+        Integer,
+        ForeignKey("datasets.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+
+    subject = Column(
+        String(255),
+        nullable=False,
+        index=True,
+    )
+
+    permission = Column(
+        String(16),
+        nullable=False,
+        server_default="READ",
+    )
+
+    granted_by = Column(
+        String(255),
+        nullable=False,
+    )
+
+    created_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "dataset_id",
+            "subject",
+            "permission",
+            name="uq_dataset_permissions_dataset_subject_permission",
+        ),
+        CheckConstraint(
+            "permission IN ('READ')",
+            name="ck_dataset_permissions_permission",
+        ),
+    )
+
+    dataset = relationship(
+        "Dataset",
+        back_populates="permissions",
     )
 
 
