@@ -17,6 +17,7 @@ RUN python -m pip install --no-cache-dir --upgrade pip \
 COPY alembic.ini ./alembic.ini
 COPY alembic ./alembic
 COPY app ./app
+COPY scripts ./scripts
 
 RUN chown -R appuser:appgroup /app
 

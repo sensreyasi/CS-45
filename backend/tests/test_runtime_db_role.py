@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 
 import psycopg2
+import pytest
 from dotenv import load_dotenv
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -93,4 +94,58 @@ def test_runtime_role_cannot_create_role():
 
             assert cursor.fetchone() == (False,)
     finally:
+        connection.close()
+
+def test_runtime_role_can_access_dataset_permissions():
+    connection = runtime_connection()
+
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT dataset_id, subject, permission
+                FROM dataset_permissions
+                LIMIT 0
+                """
+            )
+    finally:
+        connection.close()
+
+
+def test_runtime_role_can_use_dataset_permission_sequence():
+    connection = runtime_connection()
+
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT has_sequence_privilege(
+                    current_user,
+                    'dataset_permissions_id_seq',
+                    'USAGE'
+                )
+                """
+            )
+
+            assert cursor.fetchone() == (True,)
+    finally:
+        connection.close()
+
+
+def test_runtime_role_cannot_create_tables():
+    connection = runtime_connection()
+
+    try:
+        with connection.cursor() as cursor, pytest.raises(
+            psycopg2.errors.InsufficientPrivilege
+        ):
+            cursor.execute(
+                """
+                CREATE TABLE runtime_forbidden_test (
+                    id INTEGER
+                )
+                """
+            )
+    finally:
+        connection.rollback()
         connection.close()
