@@ -2,10 +2,11 @@ import os
 from logging.config import fileConfig
 from urllib.parse import quote_plus
 
+from sqlalchemy import engine_from_config, pool
+
 from alembic import context
 from app.database.connection import Base
 from app.models import database_models  # noqa: F401
-from sqlalchemy import engine_from_config, pool
 
 POSTGRES_HOST = os.getenv("POSTGRES_HOST", "localhost")
 POSTGRES_PORT = os.getenv("POSTGRES_PORT", "5434")
