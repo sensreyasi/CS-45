@@ -22,6 +22,8 @@ jobs:
       POSTGRES_DB: genengine
       POSTGRES_USER: app_user
       POSTGRES_PASSWORD: ci_test_password
+      APP_POSTGRES_USER: app_runtime
+      APP_POSTGRES_PASSWORD: ci_runtime_test_password
       AUTH_ADMIN_TOKEN: admin-local-test-token
       AUTH_VIEWER_TOKEN: viewer-local-test-token
 
@@ -71,6 +73,10 @@ jobs:
         working-directory: backend
         run: |
           alembic upgrade head
+
+      - name: Configure restricted PostgreSQL runtime role
+        run: |
+          python backend/scripts/configure_runtime_db_role.py
 
       - name: Run Pytest
         working-directory: backend

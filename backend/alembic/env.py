@@ -1,20 +1,39 @@
+import os
 from logging.config import fileConfig
-
-from sqlalchemy import engine_from_config, pool
+from urllib.parse import quote_plus
 
 from alembic import context
-from app.database.connection import DATABASE_URL, Base
+from app.database.connection import Base
 from app.models import database_models  # noqa: F401
+from sqlalchemy import engine_from_config, pool
+
+POSTGRES_HOST = os.getenv("POSTGRES_HOST", "localhost")
+POSTGRES_PORT = os.getenv("POSTGRES_PORT", "5434")
+POSTGRES_DB = os.getenv("POSTGRES_DB", "genengine")
+POSTGRES_USER = os.getenv("POSTGRES_USER", "app_user")
+POSTGRES_PASSWORD = os.getenv("POSTGRES_PASSWORD")
+
+if not POSTGRES_PASSWORD:
+    raise RuntimeError(
+        "POSTGRES_PASSWORD is required for database migrations"
+    )
+
+DATABASE_URL = (
+    "postgresql+psycopg2://"
+    f"{quote_plus(POSTGRES_USER)}:"
+    f"{quote_plus(POSTGRES_PASSWORD)}@"
+    f"{POSTGRES_HOST}:{POSTGRES_PORT}/"
+    f"{POSTGRES_DB}"
+)
 
 config = context.config
 
-# Supply the database URL from the private environment configuration.
+# Alembic deliberately uses the migration/bootstrap database account.
 # Doubling percent signs prevents config interpolation problems.
 config.set_main_option(
     "sqlalchemy.url",
     DATABASE_URL.replace("%", "%%"),
 )
-
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
