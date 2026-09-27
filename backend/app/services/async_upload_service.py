@@ -50,6 +50,10 @@ SUPPORTED_SOURCE_FORMATS = {
 class IngestionQueueError(RuntimeError):
     """Raised when a queued ingestion cannot reach Celery."""
 
+
+class UploadLockUnavailableError(RuntimeError):
+    """Raised when an upload scope lock cannot be acquired."""
+
 @dataclass(frozen=True)
 class QueueIngestionResult:
     job_id: str
@@ -363,11 +367,35 @@ async def create_and_queue_ingestion_scoped(
         or "Uploaded Dataset"
     )
 
-    async with PostgresScopedUploadLock(
-        database_session=database_session,
-        subject=subject,
-        dataset_name=dataset_name,
-    ):
+    try:
+        lock = PostgresScopedUploadLock(
+            database_session=database_session,
+            subject=subject,
+            dataset_name=dataset_name,
+        )
+
+        await lock.acquire()
+
+    except BaseException as error:
+        try:
+            _delete_raw_object(
+                storage_service,
+                stored_filename,
+            )
+        except Exception:
+            logger.exception(
+                "Failed to remove raw upload after "
+                "upload lock acquisition failure"
+            )
+
+        if isinstance(error, Exception):
+            raise UploadLockUnavailableError(
+                "Dataset upload lock is unavailable"
+            ) from error
+
+        raise
+
+    try:
         return create_and_queue_ingestion(
             database_session=database_session,
             original_filename=original_filename,
@@ -379,3 +407,6 @@ async def create_and_queue_ingestion_scoped(
             subject=subject,
             scope_reader=scope_reader,
         )
+
+    finally:
+        lock.release()
