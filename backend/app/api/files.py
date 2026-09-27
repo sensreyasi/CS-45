@@ -18,7 +18,8 @@ from fastapi import (
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
-from app.auth.security import require_role
+from app.auth.authorization_contract import Principal
+from app.auth.security import require_principal_role
 from app.database.connection import get_db
 from app.schemas.async_ingestion import (
     QueuedIngestionResponse,
@@ -147,7 +148,9 @@ async def upload_file(
         default=None
     ),
     database_session: Session = Depends(get_db),
-    current_user: dict = Depends(require_role("ADMIN")),
+    principal: Principal = Depends(
+        require_principal_role("ADMIN")
+    ),
     storage_service: StorageBackend = Depends(
         get_storage_service
     ),
@@ -269,6 +272,7 @@ async def upload_file(
                 else None
             ),
             storage_service=storage_service,
+            subject=principal.sub,
         )
 
     except IngestionQueueError as error:
