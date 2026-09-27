@@ -149,7 +149,7 @@ def _decode_base64url_json(
     )
 
     if not isinstance(value, dict):
-        raise ValueError("JWT segment must be an object")
+        raise TypeError("JWT segment must be an object")
 
     return value
 
