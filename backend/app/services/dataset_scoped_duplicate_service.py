@@ -11,14 +11,20 @@ from app.models.database_models import (
 )
 
 
-class DatasetOwnerScopeReader(Protocol):
-    """
-    Minimal subset of the Week 8 DatasetScopeReader
-    contract required by duplicate detection.
+COMPLETED_JOB_STATUSES = (
+    "completed",
+    "completed_with_errors",
+)
 
-    Mayur's SqlAlchemyDatasetScopeReader satisfies
-    this interface once W8-02 is integrated.
-    """
+REUSABLE_JOB_STATUSES = (
+    "queued",
+    "running",
+    *COMPLETED_JOB_STATUSES,
+)
+
+
+class DatasetOwnerScopeReader(Protocol):
+    """Minimal Week 8 dataset-scope repository contract."""
 
     def get_dataset_owner_sub(
         self,
@@ -68,8 +74,8 @@ def find_dataset_in_owner_scope(
     Find a logical dataset only inside one owner's
     identity scope.
 
-    Datasets with the same name belonging to another
-    subject are deliberately treated as invisible.
+    A matching dataset owned by another subject is
+    deliberately treated as invisible.
     """
 
     verified_subject = _validate_subject(
@@ -112,6 +118,34 @@ def find_dataset_in_owner_scope(
     return None
 
 
+def _find_duplicate_job(
+    *,
+    database_session: Session,
+    dataset: Dataset,
+    checksum_sha256: str,
+    statuses: tuple[str, ...],
+) -> IngestionJob | None:
+    return database_session.scalars(
+        select(IngestionJob)
+        .join(
+            FileAsset,
+            IngestionJob.file_id
+            == FileAsset.id,
+        )
+        .where(
+            FileAsset.dataset_id
+            == dataset.id,
+            FileAsset.checksum_sha256
+            == checksum_sha256,
+            IngestionJob.status.in_(statuses),
+        )
+        .order_by(
+            FileAsset.uploaded_at.asc(),
+            FileAsset.id.asc(),
+        )
+    ).first()
+
+
 def find_completed_duplicate_in_owner_scope(
     *,
     database_session: Session,
@@ -121,11 +155,8 @@ def find_completed_duplicate_in_owner_scope(
     scope_reader: DatasetOwnerScopeReader,
 ) -> ScopedDuplicateResult:
     """
-    Resolve duplicate reuse only inside the owner's
-    logical dataset scope.
-
-    An identical checksum in another subject's dataset
-    is not returned or disclosed.
+    Find a completed duplicate only inside the
+    authorised owner scope.
     """
 
     dataset = find_dataset_in_owner_scope(
@@ -141,32 +172,56 @@ def find_completed_duplicate_in_owner_scope(
             completed_job=None,
         )
 
-    completed_job = database_session.scalars(
-        select(IngestionJob)
-        .join(
-            FileAsset,
-            IngestionJob.file_id
-            == FileAsset.id,
-        )
-        .where(
-            FileAsset.dataset_id
-            == dataset.id,
-            FileAsset.checksum_sha256
-            == checksum_sha256,
-            IngestionJob.status.in_(
-                (
-                    "completed",
-                    "completed_with_errors",
-                )
-            ),
-        )
-        .order_by(
-            FileAsset.uploaded_at.asc(),
-            FileAsset.id.asc(),
-        )
-    ).first()
+    job = _find_duplicate_job(
+        database_session=database_session,
+        dataset=dataset,
+        checksum_sha256=checksum_sha256,
+        statuses=COMPLETED_JOB_STATUSES,
+    )
 
     return ScopedDuplicateResult(
         dataset=dataset,
-        completed_job=completed_job,
+        completed_job=job,
+    )
+
+
+def find_reusable_duplicate_in_owner_scope(
+    *,
+    database_session: Session,
+    dataset_name: str,
+    checksum_sha256: str,
+    subject: str,
+    scope_reader: DatasetOwnerScopeReader,
+) -> ScopedDuplicateResult:
+    """
+    Find a reusable in-flight or completed job only
+    inside the authorised owner scope.
+
+    Failed jobs are deliberately excluded so a failed
+    ingestion remains retryable.
+    """
+
+    dataset = find_dataset_in_owner_scope(
+        database_session=database_session,
+        dataset_name=dataset_name,
+        subject=subject,
+        scope_reader=scope_reader,
+    )
+
+    if dataset is None:
+        return ScopedDuplicateResult(
+            dataset=None,
+            completed_job=None,
+        )
+
+    job = _find_duplicate_job(
+        database_session=database_session,
+        dataset=dataset,
+        checksum_sha256=checksum_sha256,
+        statuses=REUSABLE_JOB_STATUSES,
+    )
+
+    return ScopedDuplicateResult(
+        dataset=dataset,
+        completed_job=job,
     )

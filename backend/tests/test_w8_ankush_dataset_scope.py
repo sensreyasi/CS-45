@@ -314,3 +314,76 @@ def test_changed_content_is_not_duplicate():
     finally:
         database_session.close()
         remove_datasets(dataset_ids)
+
+
+def test_same_scope_queued_job_is_reusable():
+    from app.services.dataset_scoped_duplicate_service import (
+        find_reusable_duplicate_in_owner_scope,
+    )
+
+    database_session = SessionLocal()
+    dataset_ids = []
+
+    try:
+        logical_name = (
+            f"w8-queued-{uuid4().hex}"
+        )
+
+        same_checksum = checksum(
+            "queued-identical-content"
+        )
+
+        dataset = create_dataset(
+            database_session=database_session,
+            name=logical_name,
+        )
+
+        dataset_ids.append(dataset.id)
+
+        file_asset = create_file_asset(
+            database_session=database_session,
+            dataset_id=dataset.id,
+            original_filename="queued.json",
+            stored_filename="raw/queued.json",
+            file_size=100,
+            checksum_sha256=same_checksum,
+        )
+
+        queued_job_id = str(uuid4())
+
+        create_ingestion_job(
+            database_session=database_session,
+            job_id=queued_job_id,
+            file_id=file_asset.id,
+            status="queued",
+        )
+
+        scope_reader = FakeDatasetScopeReader(
+            {
+                dataset.id:
+                    "viewer-a-sub",
+            }
+        )
+
+        result = (
+            find_reusable_duplicate_in_owner_scope(
+                database_session=database_session,
+                dataset_name=logical_name,
+                checksum_sha256=same_checksum,
+                subject="viewer-a-sub",
+                scope_reader=scope_reader,
+            )
+        )
+
+        assert result.dataset is not None
+        assert result.dataset.id == dataset.id
+        assert result.completed_job is not None
+
+        assert (
+            str(result.completed_job.job_id)
+            == queued_job_id
+        )
+
+    finally:
+        database_session.close()
+        remove_datasets(dataset_ids)
