@@ -2,6 +2,7 @@
 # ruff: noqa: B008
 
 import base64
+import binascii
 import hashlib
 import hmac
 import json
@@ -294,6 +295,7 @@ def _jwt_principal(token: str) -> Principal:
     except (
         ValueError,
         TypeError,
+        binascii.Error,
         json.JSONDecodeError,
         UnicodeDecodeError,
     ) as error:
