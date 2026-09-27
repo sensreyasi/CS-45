@@ -351,6 +351,195 @@ def test_database_failure_removes_raw_storage_object(
         )
 
 
+
+def test_lock_timeout_removes_current_raw_storage_object(
+    monkeypatch,
+):
+    storage = FakeStorageService()
+
+    app.dependency_overrides[
+        get_storage_service
+    ] = lambda: storage
+
+    class TimeoutScopedUploadLock:
+        def __init__(self, **kwargs):
+            del kwargs
+
+        async def acquire(self):
+            raise TimeoutError(
+                "forced upload lock timeout"
+            )
+
+        def release(self):
+            raise AssertionError(
+                "release must not run for an unacquired lock"
+            )
+
+    monkeypatch.setattr(
+        "app.services.async_upload_service."
+        "PostgresScopedUploadLock",
+        TimeoutScopedUploadLock,
+    )
+
+    failure_client = TestClient(
+        app,
+        raise_server_exceptions=False,
+    )
+
+    unique_name = (
+        f"e2e_lock_timeout_{uuid4().hex}"
+    )
+
+    content = b"""[
+        {
+            "variant_id": "rs-lock-timeout-1",
+            "chromosome": "1",
+            "position": 12345,
+            "p_value": 0.05
+        }
+    ]"""
+
+    try:
+        response = failure_client.post(
+            "/api/files/upload",
+            headers=ADMIN_HEADERS,
+            files={
+                "file": (
+                    f"{unique_name}.json",
+                    content,
+                    "application/json",
+                )
+            },
+        )
+
+        assert response.status_code == 503
+        assert response.json() == {
+            "detail": "Upload is temporarily unavailable"
+        }
+
+        # The raw object belongs only to this failed request
+        # and must not remain orphaned.
+        assert storage.objects == {}
+
+    finally:
+        app.dependency_overrides.pop(
+            get_storage_service,
+            None,
+        )
+
+
+def test_lock_cleanup_failure_does_not_mask_lock_error(
+    monkeypatch,
+    caplog,
+):
+    storage = FakeStorageService()
+
+    app.dependency_overrides[
+        get_storage_service
+    ] = lambda: storage
+
+    class TimeoutScopedUploadLock:
+        def __init__(self, **kwargs):
+            del kwargs
+
+        async def acquire(self):
+            raise TimeoutError(
+                "forced upload lock timeout"
+            )
+
+        def release(self):
+            raise AssertionError(
+                "release must not run for an unacquired lock"
+            )
+
+    monkeypatch.setattr(
+        "app.services.async_upload_service."
+        "PostgresScopedUploadLock",
+        TimeoutScopedUploadLock,
+    )
+
+    def fail_cleanup(storage_key):
+        del storage_key
+        raise StorageError(
+            "forced raw cleanup failure"
+        )
+
+    monkeypatch.setattr(
+        storage,
+        "delete_object",
+        fail_cleanup,
+    )
+
+    failure_client = TestClient(
+        app,
+        raise_server_exceptions=False,
+    )
+
+    unique_name = (
+        f"e2e_lock_cleanup_failure_{uuid4().hex}"
+    )
+
+    content = b"""[
+        {
+            "variant_id": "rs-lock-cleanup-1",
+            "chromosome": "1",
+            "position": 12345,
+            "p_value": 0.05
+        }
+    ]"""
+
+    try:
+        with caplog.at_level(
+            "ERROR",
+            logger=(
+                "app.services."
+                "async_upload_service"
+            ),
+        ):
+            response = failure_client.post(
+                "/api/files/upload",
+                headers=ADMIN_HEADERS,
+                files={
+                    "file": (
+                        f"{unique_name}.json",
+                        content,
+                        "application/json",
+                    )
+                },
+            )
+
+        # Cleanup failure must not replace the
+        # original lock-acquisition response.
+        assert response.status_code == 503
+        assert response.json() == {
+            "detail": "Upload is temporarily unavailable"
+        }
+
+        assert (
+            "Failed to remove raw upload after "
+            "upload lock acquisition failure"
+            in caplog.text
+        )
+
+    finally:
+        app.dependency_overrides.pop(
+            get_storage_service,
+            None,
+        )
+
+
+def test_upload_openapi_duplicate_response_is_status_neutral():
+    schema = app.openapi()
+
+    description = (
+        schema["paths"]["/api/files/upload"]
+        ["post"]["responses"]["200"]["description"]
+    )
+
+    assert description == (
+        "An identical ingestion already exists"
+    )
+
 def test_result_upload_failure_removes_partial_result():
     storage = FakeStorageService(
         fail_on_suffix="rejected.ndjson"

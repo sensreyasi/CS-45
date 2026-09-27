@@ -276,8 +276,16 @@ def test_duplicate_upload_reuses_completed_job():
 
 def test_authenticated_subject_becomes_dataset_owner():
     database_session = Mock()
+    scope_reader = Mock()
 
     with patch(
+        "app.services.async_upload_service."
+        "find_reusable_duplicate_in_owner_scope",
+        return_value=SimpleNamespace(
+            dataset=None,
+            completed_job=None,
+        ),
+    ), patch(
         "app.services.async_upload_service."
         "_find_existing_dataset",
         return_value=None,
@@ -320,6 +328,7 @@ def test_authenticated_subject_becomes_dataset_owner():
             file_size=123,
             checksum_sha256="a" * 64,
             subject="w8-test-admin-01",
+            scope_reader=scope_reader,
         )
 
     create_dataset.assert_called_once_with(

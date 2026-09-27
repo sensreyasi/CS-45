@@ -29,7 +29,11 @@ from app.schemas.validation_config import (
 )
 from app.services.async_upload_service import (
     IngestionQueueError,
-    create_and_queue_ingestion,
+    UploadLockUnavailableError,
+    create_and_queue_ingestion_scoped,
+)
+from app.services.dataset_permission_service import (
+    SqlAlchemyDatasetScopeReader,
 )
 from app.services.file_security import (
     FileSecurityError,
@@ -107,8 +111,7 @@ def get_storage_service() -> StorageBackend:
     responses={
         200: {
             "description": (
-                "An identical completed ingestion "
-                "already exists"
+                "An identical ingestion already exists"
             )
         },
         400: {
@@ -245,7 +248,11 @@ async def upload_file(
         ) from error
 
     try:
-        queue_result = create_and_queue_ingestion(
+        scope_reader = SqlAlchemyDatasetScopeReader(
+            database_session
+        )
+
+        queue_result = await create_and_queue_ingestion_scoped(
             database_session=database_session,
             original_filename=(
                 storage_metadata[
@@ -273,7 +280,14 @@ async def upload_file(
             ),
             storage_service=storage_service,
             subject=principal.sub,
+            scope_reader=scope_reader,
         )
+
+    except UploadLockUnavailableError as error:
+        raise HTTPException(
+            status_code=503,
+            detail="Upload is temporarily unavailable",
+        ) from error
 
     except IngestionQueueError as error:
         raise HTTPException(
@@ -300,7 +314,7 @@ async def upload_file(
             job_id=queue_result.job_id,
             status=queue_result.status,
             message=(
-                "Identical completed ingestion "
+                "Identical ingestion "
                 "already exists"
             ),
         )
