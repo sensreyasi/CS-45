@@ -6,6 +6,7 @@ from uuid import uuid4
 
 from sqlalchemy.orm import Session
 
+from app.auth.authorization_contract import DatasetScopeReader
 from app.schemas.validation_config import (
     default_scientific_validation_config,
 )
@@ -14,6 +15,9 @@ from app.services.database_service import (
     create_file_asset,
     create_ingestion_job,
     fail_job,
+)
+from app.services.dataset_scoped_duplicate_service import (
+    find_reusable_duplicate_in_owner_scope,
 )
 from app.services.ingestion_service import (
     _cleanup_created_metadata,
@@ -27,6 +31,9 @@ from app.services.provenance_service import (
 )
 from app.services.secure_intake_service import (
     StorageBackend,
+)
+from app.services.upload_lock_service import (
+    PostgresScopedUploadLock,
 )
 from app.tasks.ingestion_tasks import (
     process_ingestion_job,
@@ -99,6 +106,7 @@ def create_and_queue_ingestion(
         StorageBackend | None
     ) = None,
     subject: str | None = None,
+    scope_reader: DatasetScopeReader | None = None,
 ) -> QueueIngestionResult:
     filename = Path(
         original_filename.replace("\\", "/")
@@ -119,35 +127,60 @@ def create_and_queue_ingestion(
         .model_dump(mode="json")
     )
 
-    dataset = _find_existing_dataset(
-        database_session=database_session,
-        dataset_name=dataset_name,
-    )
+    if (
+        (subject is None)
+        != (scope_reader is None)
+    ):
+        raise ValueError(
+            "subject and scope_reader must be "
+            "provided together"
+        )
 
-    if dataset is not None:
-        existing_job = (
-            _find_completed_duplicate_job(
-                database_session=(
-                    database_session
-                ),
-                dataset_id=dataset.id,
-                checksum_sha256=(
-                    checksum_sha256
-                ),
+    existing_job = None
+
+    if (
+        subject is not None
+        and scope_reader is not None
+    ):
+        scoped_result = (
+            find_reusable_duplicate_in_owner_scope(
+                database_session=database_session,
+                dataset_name=dataset_name,
+                checksum_sha256=checksum_sha256,
+                subject=subject,
+                scope_reader=scope_reader,
             )
         )
 
-        if existing_job is not None:
-            _delete_raw_object(
-                storage_service=storage_service,
-                storage_reference=stored_filename,
+        dataset = scoped_result.dataset
+        existing_job = scoped_result.completed_job
+
+    else:
+        dataset = _find_existing_dataset(
+            database_session=database_session,
+            dataset_name=dataset_name,
+        )
+
+        if dataset is not None:
+            existing_job = (
+                _find_completed_duplicate_job(
+                    database_session=database_session,
+                    dataset_id=dataset.id,
+                    checksum_sha256=checksum_sha256,
+                )
             )
 
-            return QueueIngestionResult(
-                job_id=str(existing_job.job_id),
-                status=existing_job.status,
-                duplicate=True,
-            )
+    if existing_job is not None:
+        _delete_raw_object(
+            storage_service=storage_service,
+            storage_reference=stored_filename,
+        )
+
+        return QueueIngestionResult(
+            job_id=str(existing_job.job_id),
+            status=existing_job.status,
+            duplicate=True,
+        )
 
     job_id = str(uuid4())
 
@@ -307,3 +340,42 @@ def create_and_queue_ingestion(
         job_id=job_id,
         status="queued",
     )
+
+
+async def create_and_queue_ingestion_scoped(
+    *,
+    database_session: Session,
+    original_filename: str,
+    stored_filename: str,
+    file_size: int,
+    checksum_sha256: str,
+    subject: str,
+    scope_reader: DatasetScopeReader,
+    validation_config: dict[str, Any] | None = None,
+    storage_service: StorageBackend | None = None,
+) -> QueueIngestionResult:
+    filename = Path(
+        original_filename.replace("\\", "/")
+    ).name
+
+    dataset_name = (
+        Path(filename).stem.strip()
+        or "Uploaded Dataset"
+    )
+
+    async with PostgresScopedUploadLock(
+        database_session=database_session,
+        subject=subject,
+        dataset_name=dataset_name,
+    ):
+        return create_and_queue_ingestion(
+            database_session=database_session,
+            original_filename=original_filename,
+            stored_filename=stored_filename,
+            file_size=file_size,
+            checksum_sha256=checksum_sha256,
+            validation_config=validation_config,
+            storage_service=storage_service,
+            subject=subject,
+            scope_reader=scope_reader,
+        )

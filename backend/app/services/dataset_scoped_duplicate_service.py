@@ -1,9 +1,9 @@
 from dataclasses import dataclass
-from typing import Protocol
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.auth.authorization_contract import DatasetScopeReader
 from app.models.database_models import (
     Dataset,
     FileAsset,
@@ -20,16 +20,6 @@ REUSABLE_JOB_STATUSES = (
     "running",
     *COMPLETED_JOB_STATUSES,
 )
-
-
-class DatasetOwnerScopeReader(Protocol):
-    """Minimal Week 8 dataset-scope repository contract."""
-
-    def get_dataset_owner_sub(
-        self,
-        dataset_id: int,
-    ) -> str | None:
-        ...
 
 
 @dataclass(frozen=True)
@@ -67,7 +57,7 @@ def find_dataset_in_owner_scope(
     database_session: Session,
     dataset_name: str,
     subject: str,
-    scope_reader: DatasetOwnerScopeReader,
+    scope_reader: DatasetScopeReader,
 ) -> Dataset | None:
     """
     Find a logical dataset only inside one owner's
@@ -151,7 +141,7 @@ def find_completed_duplicate_in_owner_scope(
     dataset_name: str,
     checksum_sha256: str,
     subject: str,
-    scope_reader: DatasetOwnerScopeReader,
+    scope_reader: DatasetScopeReader,
 ) -> ScopedDuplicateResult:
     """
     Find a completed duplicate only inside the
@@ -190,7 +180,7 @@ def find_reusable_duplicate_in_owner_scope(
     dataset_name: str,
     checksum_sha256: str,
     subject: str,
-    scope_reader: DatasetOwnerScopeReader,
+    scope_reader: DatasetScopeReader,
 ) -> ScopedDuplicateResult:
     """
     Find a reusable in-flight or completed job only

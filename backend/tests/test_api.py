@@ -1,9 +1,14 @@
-from unittest.mock import patch
+from hashlib import sha256
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.services.dataset_permission_service import (
+    SqlAlchemyDatasetScopeReader,
+)
 
 client = TestClient(app)
 
@@ -438,3 +443,73 @@ def test_reject_invalid_validation_config():
             "Invalid validation configuration"
         )
     }
+
+
+def test_upload_passes_verified_principal_sub_to_scoped_workflow():
+    csv_content = (
+        b"variant_id,chromosome,position,p_value\n"
+        b"rs-api,1,12345,0.01\n"
+    )
+
+    filename = (
+        f"principal_scope_{uuid4().hex}.csv"
+    )
+
+    token = ADMIN_HEADERS[
+        "Authorization"
+    ].removeprefix("Bearer ")
+
+    storage_metadata = {
+        "original_filename": filename,
+        "storage_reference": (
+            "raw/api-principal-test.csv"
+        ),
+        "size_bytes": len(csv_content),
+        "sha256": sha256(
+            csv_content
+        ).hexdigest(),
+    }
+
+    queue_result = SimpleNamespace(
+        job_id=(
+            "11111111-1111-1111-1111-111111111111"
+        ),
+        status="queued",
+        duplicate=False,
+    )
+
+    with patch(
+        "app.api.files.store_secure_raw_upload",
+        new_callable=AsyncMock,
+        return_value=storage_metadata,
+    ), patch(
+        "app.api.files.create_and_queue_ingestion_scoped",
+        new_callable=AsyncMock,
+        return_value=queue_result,
+    ) as scoped_queue:
+        response = client.post(
+            "/api/files/upload",
+            headers=ADMIN_HEADERS,
+            files={
+                "file": (
+                    filename,
+                    csv_content,
+                    "text/csv",
+                )
+            },
+        )
+
+    assert response.status_code == 202
+
+    scoped_queue.assert_awaited_once()
+
+    kwargs = scoped_queue.await_args.kwargs
+
+    assert isinstance(kwargs["subject"], str)
+    assert kwargs["subject"]
+    assert kwargs["subject"] != token
+
+    assert isinstance(
+        kwargs["scope_reader"],
+        SqlAlchemyDatasetScopeReader,
+    )

@@ -1,18 +1,32 @@
 from hashlib import sha256
+from unittest.mock import patch
 from uuid import uuid4
 
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 
 from app.database.connection import SessionLocal
-from app.models.database_models import Dataset
+from app.models.database_models import (
+    Dataset,
+    FileAsset,
+    IngestionJob,
+)
+from app.services.async_upload_service import (
+    create_and_queue_ingestion,
+)
 from app.services.database_service import (
     complete_job,
     create_dataset,
     create_file_asset,
     create_ingestion_job,
 )
+from app.services.dataset_permission_service import (
+    SqlAlchemyDatasetScopeReader,
+)
 from app.services.dataset_scoped_duplicate_service import (
     find_completed_duplicate_in_owner_scope,
+)
+from app.services.ingestion_service import (
+    _find_dataset_version,
 )
 
 
@@ -383,6 +397,174 @@ def test_same_scope_queued_job_is_reusable():
             str(result.completed_job.job_id)
             == queued_job_id
         )
+
+    finally:
+        database_session.close()
+        remove_datasets(dataset_ids)
+
+
+def test_real_sqlalchemy_scope_reader_complete_upload_path():
+    database_session = SessionLocal()
+    dataset_ids = []
+
+    logical_name = (
+        f"w8-real-scope-{uuid4().hex}"
+    )
+    filename = f"{logical_name}.json"
+
+    owner_a = "w8-real-owner-a"
+    owner_b = "w8-real-owner-b"
+
+    checksum_v1 = checksum(
+        "real-reader-version-one"
+    )
+    checksum_v2 = checksum(
+        "real-reader-version-two"
+    )
+
+    try:
+        scope_reader = (
+            SqlAlchemyDatasetScopeReader(
+                database_session
+            )
+        )
+
+        with patch(
+            "app.services.async_upload_service."
+            "process_ingestion_job.delay"
+        ):
+            first = create_and_queue_ingestion(
+                database_session=database_session,
+                original_filename=filename,
+                stored_filename=(
+                    "raw/real-reader-a-v1.json"
+                ),
+                file_size=123,
+                checksum_sha256=checksum_v1,
+                subject=owner_a,
+                scope_reader=scope_reader,
+            )
+
+            dataset_a = database_session.scalar(
+                select(Dataset).where(
+                    Dataset.name == logical_name,
+                    Dataset.owner == owner_a,
+                )
+            )
+
+            assert dataset_a is not None
+            dataset_ids.append(dataset_a.id)
+
+            assert dataset_a.owner == owner_a
+            assert (
+                scope_reader.get_dataset_owner_sub(
+                    dataset_a.id
+                )
+                == owner_a
+            )
+
+            # Same subject + same dataset + same
+            # checksum must reuse the existing job.
+            duplicate = create_and_queue_ingestion(
+                database_session=database_session,
+                original_filename=filename,
+                stored_filename=(
+                    "raw/real-reader-a-duplicate.json"
+                ),
+                file_size=123,
+                checksum_sha256=checksum_v1,
+                subject=owner_a,
+                scope_reader=scope_reader,
+            )
+
+            assert duplicate.duplicate is True
+            assert duplicate.job_id == first.job_id
+
+            # Another authenticated subject must not
+            # discover or reuse owner A's job.
+            other_owner = create_and_queue_ingestion(
+                database_session=database_session,
+                original_filename=filename,
+                stored_filename=(
+                    "raw/real-reader-b-v1.json"
+                ),
+                file_size=123,
+                checksum_sha256=checksum_v1,
+                subject=owner_b,
+                scope_reader=scope_reader,
+            )
+
+            assert other_owner.duplicate is False
+            assert other_owner.job_id != first.job_id
+
+            dataset_b = database_session.scalar(
+                select(Dataset).where(
+                    Dataset.name == logical_name,
+                    Dataset.owner == owner_b,
+                )
+            )
+
+            assert dataset_b is not None
+            dataset_ids.append(dataset_b.id)
+            assert dataset_b.id != dataset_a.id
+
+            assert (
+                scope_reader.get_dataset_owner_sub(
+                    dataset_b.id
+                )
+                == owner_b
+            )
+
+            # Changed content from owner A must stay
+            # inside A's logical dataset and create
+            # another dataset version/job.
+            changed = create_and_queue_ingestion(
+                database_session=database_session,
+                original_filename=filename,
+                stored_filename=(
+                    "raw/real-reader-a-v2.json"
+                ),
+                file_size=456,
+                checksum_sha256=checksum_v2,
+                subject=owner_a,
+                scope_reader=scope_reader,
+            )
+
+            assert changed.duplicate is False
+            assert changed.job_id != first.job_id
+
+        version_one = _find_dataset_version(
+            database_session=database_session,
+            dataset_id=dataset_a.id,
+            checksum_sha256=checksum_v1,
+        )
+        version_two = _find_dataset_version(
+            database_session=database_session,
+            dataset_id=dataset_a.id,
+            checksum_sha256=checksum_v2,
+        )
+
+        assert version_one is not None
+        assert version_two is not None
+        assert version_one.id != version_two.id
+
+        # First upload + changed-content upload.
+        # The duplicate request must not create a
+        # third database ingestion job.
+        owner_a_jobs = database_session.scalars(
+            select(IngestionJob)
+            .join(
+                FileAsset,
+                IngestionJob.file_id
+                == FileAsset.id,
+            )
+            .where(
+                FileAsset.dataset_id
+                == dataset_a.id
+            )
+        ).all()
+
+        assert len(owner_a_jobs) == 2
 
     finally:
         database_session.close()
