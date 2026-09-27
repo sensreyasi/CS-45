@@ -2,10 +2,7 @@
 
 from fastapi import HTTPException
 
-from app.auth.authorization_contract import (
-    DatasetScopeReader,
-    Principal,
-)
+from app.auth.authorization_contract import DatasetScopeReader, Principal
 
 
 _NOT_FOUND_DETAIL = "Ingestion job not found"
