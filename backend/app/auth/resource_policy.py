@@ -1,4 +1,5 @@
 """Database-backed Week 8 dataset and job authorization policy."""
+# ruff: noqa: I001
 
 from fastapi import HTTPException
 
