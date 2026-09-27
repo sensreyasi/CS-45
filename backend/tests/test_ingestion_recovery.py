@@ -7,7 +7,21 @@ from unittest.mock import ANY, MagicMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
+from app.api.ingestions import get_authorization_policy
 from app.main import app
+
+class AllowAllAuthorization:
+    def require_dataset_read(self, principal, dataset_id):
+        return None
+
+    def require_job_read(self, principal, job_id):
+        return 1
+
+
+app.dependency_overrides[
+    get_authorization_policy
+] = lambda: AllowAllAuthorization()
+
 from app.services.job_recovery_lock import (
     _job_lock_key,
     try_job_lock,
