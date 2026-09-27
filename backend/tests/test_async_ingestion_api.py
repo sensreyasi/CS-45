@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from app.api.ingestions import get_authorization_policy
 from app.main import app
 
+
 class AllowAllAuthorization:
     def require_dataset_read(self, principal, dataset_id):
         return None
@@ -15,9 +16,13 @@ class AllowAllAuthorization:
         return 1
 
 
+def _allow_all_authorization():
+    return AllowAllAuthorization()
+
+
 app.dependency_overrides[
     get_authorization_policy
-] = lambda: AllowAllAuthorization()
+] = _allow_all_authorization
 
 
 client = TestClient(app)
