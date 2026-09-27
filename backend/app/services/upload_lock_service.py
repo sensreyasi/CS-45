@@ -4,31 +4,31 @@ from hashlib import sha256
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-
 LOCK_POLL_INTERVAL_SECONDS = 0.05
+DEFAULT_LOCK_TIMEOUT_SECONDS = 5.0
 
 
-def build_identical_upload_lock_key(
+def build_dataset_scope_lock_key(
     subject: str,
     dataset_name: str,
-    checksum_sha256: str,
 ) -> int:
     """
-    Build a deterministic signed 64-bit PostgreSQL
-    advisory-lock key for one authorised upload scope.
+    Build one deterministic PostgreSQL advisory-lock
+    key for an authorised logical dataset.
 
-    Scope consists of:
-    authenticated subject + logical dataset + checksum.
+    The checksum is deliberately NOT part of the key.
+    Different content for the same owner + dataset must
+    serialize so it becomes another dataset version
+    rather than racing to create another logical dataset.
     """
 
-    cleaned_subject = str(subject).strip()
+    if not isinstance(subject, str):
+        raise TypeError("subject must be a string")
+
+    cleaned_subject = subject.strip()
 
     normalised_dataset = " ".join(
         dataset_name.strip().lower().split()
-    )
-
-    normalised_checksum = (
-        checksum_sha256.strip().lower()
     )
 
     if not cleaned_subject:
@@ -41,25 +41,11 @@ def build_identical_upload_lock_key(
             "Dataset name cannot be empty."
         )
 
-    if len(normalised_checksum) != 64:
-        raise ValueError(
-            "SHA-256 checksum must contain "
-            "exactly 64 characters."
-        )
-
-    try:
-        int(normalised_checksum, 16)
-    except ValueError as exc:
-        raise ValueError(
-            "SHA-256 checksum must be hexadecimal."
-        ) from exc
-
     material = (
-        "cs45-identical-upload:v2\0"
+        "cs45-dataset-scope:v3\0"
         f"{cleaned_subject}\0"
-        f"{normalised_dataset}\0"
-        f"{normalised_checksum}"
-    ).encode("utf-8")
+        f"{normalised_dataset}"
+    ).encode()
 
     digest = sha256(material).digest()
 
@@ -72,12 +58,11 @@ def build_identical_upload_lock_key(
 
 class PostgresScopedUploadLock:
     """
-    Session-level PostgreSQL advisory lock for
-    simultaneous identical uploads in one
-    authorised dataset scope.
+    Session-level PostgreSQL advisory lock protecting
+    one authorised logical dataset.
 
-    A dedicated connection remains open for the
-    complete lock lifetime.
+    The dedicated connection is always closed if lock
+    acquisition fails, times out, or is cancelled.
     """
 
     def __init__(
@@ -85,15 +70,23 @@ class PostgresScopedUploadLock:
         database_session: Session,
         subject: str,
         dataset_name: str,
-        checksum_sha256: str,
+        timeout_seconds: float = (
+            DEFAULT_LOCK_TIMEOUT_SECONDS
+        ),
     ) -> None:
+        if timeout_seconds <= 0:
+            raise ValueError(
+                "timeout_seconds must be positive"
+            )
+
         self.lock_key = (
-            build_identical_upload_lock_key(
+            build_dataset_scope_lock_key(
                 subject,
                 dataset_name,
-                checksum_sha256,
             )
         )
+
+        self.timeout_seconds = timeout_seconds
 
         bind = database_session.get_bind()
 
@@ -107,30 +100,58 @@ class PostgresScopedUploadLock:
         self.acquired = False
 
     async def acquire(self) -> None:
-        while True:
-            acquired = self.connection.execute(
-                text(
-                    "SELECT "
-                    "pg_try_advisory_lock(:lock_key)"
-                ),
-                {
-                    "lock_key": self.lock_key,
-                },
-            ).scalar_one()
-
-            # The advisory lock is session-level, so
-            # it survives this transaction commit.
-            self.connection.commit()
-
-            if bool(acquired):
-                self.acquired = True
-                return
-
-            await asyncio.sleep(
-                LOCK_POLL_INTERVAL_SECONDS
+        if self.connection.closed:
+            raise RuntimeError(
+                "Upload lock connection is closed"
             )
 
+        try:
+            async with asyncio.timeout(
+                self.timeout_seconds
+            ):
+                while True:
+                    acquired = (
+                        self.connection.execute(
+                            text(
+                                "SELECT "
+                                "pg_try_advisory_lock"
+                                "(:lock_key)"
+                            ),
+                            {
+                                "lock_key":
+                                    self.lock_key,
+                            },
+                        ).scalar_one()
+                    )
+
+                    # Session-level advisory locks
+                    # survive transaction commits.
+                    self.connection.commit()
+
+                    if bool(acquired):
+                        self.acquired = True
+                        return
+
+                    await asyncio.sleep(
+                        LOCK_POLL_INTERVAL_SECONDS
+                    )
+
+        except BaseException:
+            # Closing the dedicated PostgreSQL
+            # connection releases any session-level
+            # advisory lock it may own.
+            self.acquired = False
+
+            if not self.connection.closed:
+                self.connection.close()
+
+            raise
+
     def release(self) -> None:
+        if self.connection.closed:
+            self.acquired = False
+            return
+
         try:
             if self.acquired:
                 self.connection.execute(
@@ -144,9 +165,9 @@ class PostgresScopedUploadLock:
                 )
 
                 self.connection.commit()
-                self.acquired = False
 
         finally:
+            self.acquired = False
             self.connection.close()
 
     async def __aenter__(self):

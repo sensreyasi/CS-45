@@ -2,6 +2,7 @@ import asyncio
 from hashlib import sha256
 from uuid import uuid4
 
+import pytest
 from sqlalchemy import delete
 
 from app.database.connection import SessionLocal
@@ -14,74 +15,66 @@ from app.services.provenance_service import (
 )
 from app.services.upload_lock_service import (
     PostgresScopedUploadLock,
-    build_identical_upload_lock_key,
+    build_dataset_scope_lock_key,
 )
 
 
 def checksum(value: str) -> str:
     return sha256(
-        value.encode("utf-8")
+        value.encode()
     ).hexdigest()
 
 
-def test_lock_key_includes_authorised_scope():
-    same_content = checksum(
-        "identical-content"
+def test_lock_key_includes_authorised_dataset_scope():
+    viewer_a_key = build_dataset_scope_lock_key(
+        "viewer-a-sub",
+        "Scientific Dataset",
     )
 
-    viewer_a_key = (
-        build_identical_upload_lock_key(
+    normalised_key = build_dataset_scope_lock_key(
+        "viewer-a-sub",
+        " scientific   dataset ",
+    )
+
+    viewer_b_key = build_dataset_scope_lock_key(
+        "viewer-b-sub",
+        "Scientific Dataset",
+    )
+
+    assert viewer_a_key == normalised_key
+    assert viewer_a_key != viewer_b_key
+
+
+def test_changed_content_uses_same_dataset_lock():
+    """
+    Content checksum is deliberately absent from
+    the lock key.
+
+    Two different file versions targeting the same
+    owner's logical dataset must serialize.
+    """
+
+    first_version_lock = (
+        build_dataset_scope_lock_key(
             "viewer-a-sub",
             "Scientific Dataset",
-            same_content,
         )
     )
 
-    viewer_a_normalised_key = (
-        build_identical_upload_lock_key(
+    second_version_lock = (
+        build_dataset_scope_lock_key(
             "viewer-a-sub",
-            " scientific   dataset ",
-            same_content.upper(),
-        )
-    )
-
-    viewer_b_key = (
-        build_identical_upload_lock_key(
-            "viewer-b-sub",
             "Scientific Dataset",
-            same_content,
         )
     )
 
     assert (
-        viewer_a_key
-        == viewer_a_normalised_key
+        first_version_lock
+        == second_version_lock
     )
 
-    assert viewer_a_key != viewer_b_key
 
-
-def test_changed_content_uses_different_lock():
-    first_key = (
-        build_identical_upload_lock_key(
-            "viewer-a-sub",
-            "Scientific Dataset",
-            checksum("version-one"),
-        )
-    )
-
-    second_key = (
-        build_identical_upload_lock_key(
-            "viewer-a-sub",
-            "Scientific Dataset",
-            checksum("version-two"),
-        )
-    )
-
-    assert first_key != second_key
-
-
-def test_same_scope_identical_uploads_serialize_postgres():
+def test_same_scope_uploads_serialize_postgres():
     async def scenario():
         first_session = SessionLocal()
         second_session = SessionLocal()
@@ -90,10 +83,6 @@ def test_same_scope_identical_uploads_serialize_postgres():
         second_lock = None
 
         try:
-            identical_checksum = checksum(
-                "simultaneous-content"
-            )
-
             dataset_name = (
                 f"w8-concurrent-{uuid4().hex}"
             )
@@ -102,18 +91,12 @@ def test_same_scope_identical_uploads_serialize_postgres():
                 database_session=first_session,
                 subject="viewer-a-sub",
                 dataset_name=dataset_name,
-                checksum_sha256=(
-                    identical_checksum
-                ),
             )
 
             second_lock = PostgresScopedUploadLock(
                 database_session=second_session,
                 subject="viewer-a-sub",
                 dataset_name=dataset_name,
-                checksum_sha256=(
-                    identical_checksum
-                ),
             )
 
             await first_lock.acquire()
@@ -128,14 +111,9 @@ def test_same_scope_identical_uploads_serialize_postgres():
                 acquire_second()
             )
 
-            # The second identical request must be
-            # waiting on the same PostgreSQL lock.
             await asyncio.sleep(0.15)
 
-            assert (
-                second_acquired.is_set()
-                is False
-            )
+            assert not second_acquired.is_set()
 
             first_lock.release()
             first_lock = None
@@ -169,10 +147,6 @@ def test_different_scopes_do_not_share_lock_postgres():
         second_lock = None
 
         try:
-            identical_checksum = checksum(
-                "cross-scope-content"
-            )
-
             dataset_name = (
                 f"w8-cross-scope-{uuid4().hex}"
             )
@@ -181,25 +155,16 @@ def test_different_scopes_do_not_share_lock_postgres():
                 database_session=first_session,
                 subject="viewer-a-sub",
                 dataset_name=dataset_name,
-                checksum_sha256=(
-                    identical_checksum
-                ),
             )
 
             second_lock = PostgresScopedUploadLock(
                 database_session=second_session,
                 subject="viewer-b-sub",
                 dataset_name=dataset_name,
-                checksum_sha256=(
-                    identical_checksum
-                ),
             )
 
             await first_lock.acquire()
 
-            # Different identity scope means a
-            # different advisory-lock key, so B
-            # must not wait for A.
             await asyncio.wait_for(
                 second_lock.acquire(),
                 timeout=1,
@@ -214,6 +179,101 @@ def test_different_scopes_do_not_share_lock_postgres():
 
             if second_lock is not None:
                 second_lock.release()
+
+            first_session.close()
+            second_session.close()
+
+    asyncio.run(scenario())
+
+
+def test_waiting_lock_times_out_and_closes_connection():
+    async def scenario():
+        first_session = SessionLocal()
+        second_session = SessionLocal()
+
+        first_lock = None
+
+        try:
+            dataset_name = (
+                f"w8-timeout-{uuid4().hex}"
+            )
+
+            first_lock = PostgresScopedUploadLock(
+                database_session=first_session,
+                subject="viewer-a-sub",
+                dataset_name=dataset_name,
+            )
+
+            waiting_lock = PostgresScopedUploadLock(
+                database_session=second_session,
+                subject="viewer-a-sub",
+                dataset_name=dataset_name,
+                timeout_seconds=0.10,
+            )
+
+            await first_lock.acquire()
+
+            with pytest.raises(TimeoutError):
+                await waiting_lock.acquire()
+
+            assert waiting_lock.acquired is False
+            assert waiting_lock.connection.closed
+
+        finally:
+            if first_lock is not None:
+                first_lock.release()
+
+            first_session.close()
+            second_session.close()
+
+    asyncio.run(scenario())
+
+
+def test_cancelled_lock_wait_closes_connection():
+    async def scenario():
+        first_session = SessionLocal()
+        second_session = SessionLocal()
+
+        first_lock = None
+
+        try:
+            dataset_name = (
+                f"w8-cancel-{uuid4().hex}"
+            )
+
+            first_lock = PostgresScopedUploadLock(
+                database_session=first_session,
+                subject="viewer-a-sub",
+                dataset_name=dataset_name,
+            )
+
+            waiting_lock = PostgresScopedUploadLock(
+                database_session=second_session,
+                subject="viewer-a-sub",
+                dataset_name=dataset_name,
+            )
+
+            await first_lock.acquire()
+
+            task = asyncio.create_task(
+                waiting_lock.acquire()
+            )
+
+            await asyncio.sleep(0.10)
+
+            task.cancel()
+
+            with pytest.raises(
+                asyncio.CancelledError
+            ):
+                await task
+
+            assert waiting_lock.acquired is False
+            assert waiting_lock.connection.closed
+
+        finally:
+            if first_lock is not None:
+                first_lock.release()
 
             first_session.close()
             second_session.close()
@@ -253,8 +313,15 @@ def test_changed_content_creates_new_dataset_version_postgres():
 
         assert first_version.id != second_version.id
 
-        assert first_version.dataset_id == dataset.id
-        assert second_version.dataset_id == dataset.id
+        assert (
+            first_version.dataset_id
+            == dataset.id
+        )
+
+        assert (
+            second_version.dataset_id
+            == dataset.id
+        )
 
         assert first_version.version_number == 1
         assert second_version.version_number == 2

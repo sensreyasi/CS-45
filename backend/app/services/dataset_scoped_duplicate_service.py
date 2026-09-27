@@ -10,7 +10,6 @@ from app.models.database_models import (
     IngestionJob,
 )
 
-
 COMPLETED_JOB_STATUSES = (
     "completed",
     "completed_with_errors",
