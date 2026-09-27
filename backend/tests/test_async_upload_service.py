@@ -271,3 +271,63 @@ def test_duplicate_upload_reuses_completed_job():
     )
 
     queue_task.assert_not_called()
+
+
+
+def test_authenticated_subject_becomes_dataset_owner():
+    database_session = Mock()
+
+    with patch(
+        "app.services.async_upload_service."
+        "_find_existing_dataset",
+        return_value=None,
+    ), patch(
+        "app.services.async_upload_service."
+        "_find_dataset_version",
+        return_value=None,
+    ), patch(
+        "app.services.async_upload_service."
+        "create_dataset",
+        return_value=SimpleNamespace(
+            id=10
+        ),
+    ) as create_dataset, patch(
+        "app.services.async_upload_service."
+        "create_file_asset",
+        return_value=SimpleNamespace(
+            id=20
+        ),
+    ), patch(
+        "app.services.async_upload_service."
+        "create_dataset_version",
+        return_value=SimpleNamespace(
+            id=30
+        ),
+    ), patch(
+        "app.services.async_upload_service."
+        "attach_file_provenance",
+    ), patch(
+        "app.services.async_upload_service."
+        "create_ingestion_job",
+    ), patch(
+        "app.services.async_upload_service."
+        "process_ingestion_job.delay",
+    ):
+        create_and_queue_ingestion(
+            database_session=database_session,
+            original_filename="sample.json",
+            stored_filename="raw/sample.json",
+            file_size=123,
+            checksum_sha256="a" * 64,
+            subject="w8-test-admin-01",
+        )
+
+    create_dataset.assert_called_once_with(
+        database_session=database_session,
+        name="sample",
+        description=(
+            "Automatically created from "
+            "an uploaded JSON file"
+        ),
+        owner_sub="w8-test-admin-01",
+    )

@@ -98,6 +98,7 @@ def create_and_queue_ingestion(
     storage_service: (
         StorageBackend | None
     ) = None,
+    subject: str | None = None,
 ) -> QueueIngestionResult:
     filename = Path(
         original_filename.replace("\\", "/")
@@ -162,14 +163,23 @@ def create_and_queue_ingestion(
 
     try:
         if dataset is None:
-            dataset = create_dataset(
-                database_session=database_session,
-                name=dataset_name,
-                description=(
+            dataset_kwargs = {
+                "database_session": database_session,
+                "name": dataset_name,
+                "description": (
                     "Automatically created from "
                     f"an uploaded "
                     f"{source_format.upper()} file"
                 ),
+            }
+
+            if subject is not None:
+                dataset_kwargs[
+                    "owner_sub"
+                ] = subject
+
+            dataset = create_dataset(
+                **dataset_kwargs
             )
 
             dataset_created = True
