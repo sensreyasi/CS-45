@@ -1,6 +1,9 @@
 # FastAPI intentionally uses dependency calls in parameter defaults.
 # ruff: noqa: B008
 
+from collections.abc import Callable
+from typing import Any
+
 from fastapi import (
     APIRouter,
     Depends,
@@ -9,9 +12,17 @@ from fastapi import (
 )
 from sqlalchemy.orm import Session
 
+from app.auth.authorization_contract import (
+    AuthorizationPort,
+    Principal,
+    load_job_after_authorization,
+)
+from app.auth.resource_policy import (
+    DatabaseAuthorizationPolicy,
+)
 from app.auth.security import (
-    require_authenticated_user,
-    require_role,
+    get_current_principal,
+    require_principal_role,
 )
 from app.database.connection import get_db
 from app.schemas.async_ingestion import (
@@ -26,6 +37,9 @@ from app.services.checkpoint_service import (
 )
 from app.services.database_service import (
     get_ingestion_job,
+)
+from app.services.dataset_permission_service import (
+    SqlAlchemyDatasetScopeReader,
 )
 from app.services.job_recovery_lock import try_job_lock
 from app.services.rejection_service import (
@@ -42,6 +56,30 @@ router = APIRouter(
     prefix="/api/v1/ingestions",
     tags=["ingestions"],
 )
+
+
+def get_authorization_policy(
+    database_session: Session = Depends(get_db),
+) -> AuthorizationPort:
+    """Build the database-backed Week 8 policy for one request."""
+
+    return DatabaseAuthorizationPolicy(
+        SqlAlchemyDatasetScopeReader(
+            database_session
+        )
+    )
+
+
+def _job_loader(
+    database_session: Session,
+) -> Callable[[str], Any | None]:
+    def load(job_id: str) -> Any | None:
+        return get_ingestion_job(
+            database_session=database_session,
+            job_id=job_id,
+        )
+
+    return load
 
 
 @router.get(
@@ -62,24 +100,24 @@ router = APIRouter(
 def get_ingestion_status(
     job_id: str,
     database_session: Session = Depends(get_db),
-    current_user: dict = Depends(
-        require_authenticated_user
+    principal: Principal = Depends(
+        get_current_principal
+    ),
+    authorization: AuthorizationPort = Depends(
+        get_authorization_policy
     ),
 ):
     try:
-        job = get_ingestion_job(
-            database_session=database_session,
+        job = load_job_after_authorization(
+            principal=principal,
             job_id=job_id,
-
+            authorization=authorization,
+            load_job=_job_loader(
+                database_session
+            ),
         )
 
     except ValueError:
-        raise HTTPException(
-            status_code=404,
-            detail="Ingestion job not found",
-        )
-
-    if job is None:
         raise HTTPException(
             status_code=404,
             detail="Ingestion job not found",
@@ -134,10 +172,18 @@ def get_ingestion_rejections(
         ge=0,
     ),
     database_session: Session = Depends(get_db),
-    current_user: dict = Depends(
-    require_authenticated_user
-),
+    principal: Principal = Depends(
+        get_current_principal
+    ),
+    authorization: AuthorizationPort = Depends(
+        get_authorization_policy
+    ),
 ):
+    authorization.require_job_read(
+        principal,
+        job_id,
+    )
+
     try:
         rows, total = get_rejection_page(
             database_session=database_session,
@@ -243,10 +289,18 @@ def get_ingestion_rejections(
 def retry_ingestion(
     job_id: str,
     database_session: Session = Depends(get_db),
-    current_user: dict = Depends(
-        require_role("ADMIN")
+    principal: Principal = Depends(
+        require_principal_role("ADMIN")
+    ),
+    authorization: AuthorizationPort = Depends(
+        get_authorization_policy
     ),
 ):
+    authorization.require_job_read(
+        principal,
+        job_id,
+    )
+
     try:
         job = get_ingestion_job(
             database_session=database_session,
@@ -310,7 +364,6 @@ def retry_ingestion(
         )
 
     except Exception:  # noqa: BLE001
-        # Broker failures can use different exception types.
         try:
             update_job_status(
                 database_session=(
@@ -324,7 +377,6 @@ def retry_ingestion(
             )
 
         except Exception:  # noqa: BLE001
-            # Preserve the original queue failure if cleanup also fails.
             database_session.rollback()
 
         raise HTTPException(
@@ -339,6 +391,7 @@ def retry_ingestion(
         status="queued",
         message="Ingestion retry queued",
     )
+
 
 @router.post(
     "/{job_id}/recover",
@@ -358,11 +411,20 @@ def retry_ingestion(
 def recover_interrupted_ingestion(
     job_id: str,
     database_session: Session = Depends(get_db),
-    current_user: dict = Depends(
-        require_role("ADMIN")
+    principal: Principal = Depends(
+        require_principal_role("ADMIN")
+    ),
+    authorization: AuthorizationPort = Depends(
+        get_authorization_policy
     ),
 ):
     """Allow recovery after worker termination, never alongside a live worker."""
+
+    authorization.require_job_read(
+        principal,
+        job_id,
+    )
+
     try:
         job = get_ingestion_job(
             database_session=database_session,
@@ -386,8 +448,6 @@ def recover_interrupted_ingestion(
             detail="Only an interrupted processing job can be recovered",
         )
 
-    # A live worker holds this lock until it finishes or its DB connection
-    # terminates. A long-running batch alone never qualifies as stale.
     with try_job_lock(job_id) as acquired:
         if not acquired:
             raise HTTPException(
@@ -395,12 +455,8 @@ def recover_interrupted_ingestion(
                 detail="Ingestion job is already running",
             )
 
-        # Expire the cached ORM row so the second read sees another worker's
-        # most recently committed status, not the first lookup's old value.
         database_session.expire_all()
 
-        # Recheck under the lock: the original worker could have finished
-        # between the initial status lookup and lock acquisition.
         try:
             job = get_ingestion_job(
                 database_session=database_session,
@@ -424,7 +480,6 @@ def recover_interrupted_ingestion(
                 detail="Ingestion job cannot currently be recovered",
             )
 
-        # Existing retry preserves committed checkpoint and record counters.
         update_job_status(
             database_session=database_session,
             job_id=job_id,
@@ -438,15 +493,11 @@ def recover_interrupted_ingestion(
         )
         queued_job_id = str(queued_job.job_id)
 
-    # Release the ownership lock before enqueueing: an eager Celery worker
-    # could otherwise consume the message while the API still owns the lock,
-    # skip the job, and leave it permanently queued.
     try:
         process_ingestion_job.delay(
             queued_job_id
         )
     except Exception:  # noqa: BLE001
-        # Celery brokers can raise backend-specific exception types.
         try:
             update_job_status(
                 database_session=database_session,
@@ -457,7 +508,6 @@ def recover_interrupted_ingestion(
                 ),
             )
         except Exception:  # noqa: BLE001
-            # Preserve the original queue failure if cleanup also fails.
             database_session.rollback()
 
         raise HTTPException(
