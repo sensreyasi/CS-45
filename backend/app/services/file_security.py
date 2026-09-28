@@ -388,13 +388,19 @@ def _validate_ndjson_fallback_line(
     )
 
     try:
-        json.loads(stripped)
+        payload = json.loads(stripped)
 
     except json.JSONDecodeError as exc:
         raise FileSecurityError(
             "UPLOAD-012: Invalid NDJSON record "
             f"at line {line_number}."
         ) from exc
+
+    if not isinstance(payload, dict):
+        raise FileSecurityError(
+            "UPLOAD-012: NDJSON record must be "
+            f"a JSON object at line {line_number}."
+        )
 
     return True
 
