@@ -1,0 +1,32 @@
+[
+  {
+    "Service": "backend",
+    "State": "running",
+    "Health": "healthy",
+    "Image": "acceptance-4a0cba96-backend"
+  },
+  {
+    "Service": "celery_worker",
+    "State": "running",
+    "Health": "healthy",
+    "Image": "acceptance-4a0cba96-celery_worker"
+  },
+  {
+    "Service": "minio",
+    "State": "running",
+    "Health": "healthy",
+    "Image": "quay.io/minio/minio:latest"
+  },
+  {
+    "Service": "postgres",
+    "State": "running",
+    "Health": "healthy",
+    "Image": "postgres:16"
+  },
+  {
+    "Service": "redis",
+    "State": "running",
+    "Health": "healthy",
+    "Image": "redis:7.4.11-alpine"
+  }
+]

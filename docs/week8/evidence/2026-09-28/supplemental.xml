@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="3" skipped="0" tests="5" time="94.763" timestamp="2026-09-28T13:20:49.827082+10:00" hostname="DESKTOP-349RP31"><testcase classname="backend.tests.acceptance_live" name="test_completed_duplicate_scope_and_changed_version" time="1.728" /><testcase classname="backend.tests.acceptance_live" name="test_sanitised_rejection_message" time="0.325" /><testcase classname="backend.tests.acceptance_live" name="test_failed_job_retry_preserves_owner" time="15.553"><failure message="AssertionError: {'job_id': '740d2e02-cc26-40c7-a7f7-4928cd2f9ef7', 'status': 'completed_with_errors', 'total_records': 100, 'processed_records': 100, ...}&#10;assert 'completed_with_errors' == 'failed'&#10;  &#10;  - failed&#10;  + completed_with_errors">backend\tests\acceptance_live.py:356: in test_failed_job_retry_preserves_owner
+    assert failed["status"] == "failed", failed
+E   AssertionError: {'job_id': '740d2e02-cc26-40c7-a7f7-4928cd2f9ef7', 'status': 'completed_with_errors', 'total_records': 100, 'processed_records': 100, ...}
+E   assert 'completed_with_errors' == 'failed'
+E
+E     - failed
+E     + completed_with_errors</failure></testcase><testcase classname="backend.tests.acceptance_live" name="test_duplicate_while_original_is_processing[json]" time="35.680"><failure message="AssertionError: {'original': '98936973-6ab2-4d50-bb4b-664a258d2ef7', 'duplicate': '91cff03e-d4ca-4dd9-8231-5a430ea3b457'}&#10;assert '91cff03e-d4c...-5a430ea3b457' == '98936973-6ab...-664a258d2ef7'&#10;  &#10;  - 98936973-6ab2-4d50-bb4b-664a258d2ef7&#10;  + 91cff03e-d4ca-4dd9-8231-5a430ea3b457">backend\tests\acceptance_live.py:399: in test_duplicate_while_original_is_processing
+    assert second == original, {"original": original, "duplicate": second}
+E   AssertionError: {'original': '98936973-6ab2-4d50-bb4b-664a258d2ef7', 'duplicate': '91cff03e-d4ca-4dd9-8231-5a430ea3b457'}
+E   assert '91cff03e-d4c...-5a430ea3b457' == '98936973-6ab...-664a258d2ef7'
+E
+E     - 98936973-6ab2-4d50-bb4b-664a258d2ef7
+E     + 91cff03e-d4ca-4dd9-8231-5a430ea3b457</failure></testcase><testcase classname="backend.tests.acceptance_live" name="test_duplicate_while_original_is_processing[ndjson]" time="40.937"><failure message="AssertionError: {'original': 'babf55d8-a2c7-43f9-b002-87426e8ee147', 'duplicate': 'a85349ac-899f-4c2e-88a5-1f21e64f4586'}&#10;assert 'a85349ac-899...-1f21e64f4586' == 'babf55d8-a2c...-87426e8ee147'&#10;  &#10;  - babf55d8-a2c7-43f9-b002-87426e8ee147&#10;  + a85349ac-899f-4c2e-88a5-1f21e64f4586">backend\tests\acceptance_live.py:399: in test_duplicate_while_original_is_processing
+    assert second == original, {"original": original, "duplicate": second}
+E   AssertionError: {'original': 'babf55d8-a2c7-43f9-b002-87426e8ee147', 'duplicate': 'a85349ac-899f-4c2e-88a5-1f21e64f4586'}
+E   assert 'a85349ac-899...-1f21e64f4586' == 'babf55d8-a2c...-87426e8ee147'
+E
+E     - babf55d8-a2c7-43f9-b002-87426e8ee147
+E     + a85349ac-899f-4c2e-88a5-1f21e64f4586</failure></testcase></testsuite></testsuites>

@@ -1,0 +1,68 @@
+============================= test session starts ==============================
+platform linux -- Python 3.13.15, pytest-9.1.1, pluggy-1.6.0
+rootdir: /tmp/independent-source/backend
+configfile: ../../../dev/null
+plugins: anyio-4.14.2
+collected 480 items
+
+tests/test_api.py ..................                                     [  3%]
+tests/test_api_object_storage_integration.py ......                      [  5%]
+tests/test_async_ingestion_api.py .......................                [  9%]
+tests/test_async_upload_service.py ........                              [ 11%]
+tests/test_audit_security.py ..............                              [ 14%]
+tests/test_audit_service.py .......                                      [ 15%]
+tests/test_batch_persistence_service.py ......                           [ 17%]
+tests/test_checkpoint_service.py ......                                  [ 18%]
+tests/test_configurable_validator.py ..........................          [ 23%]
+tests/test_csv_parser.py .......                                         [ 25%]
+tests/test_database_service.py .....                                     [ 26%]
+tests/test_dataset_permission_service.py ........                        [ 27%]
+tests/test_file_processor.py .........................                   [ 33%]
+tests/test_file_security.py ...................................          [ 40%]
+tests/test_file_security_formats.py ..................                   [ 44%]
+tests/test_ingestion_e2e.py .....                                        [ 45%]
+tests/test_ingestion_failure_cleanup.py ...                              [ 45%]
+tests/test_ingestion_formats_e2e.py ....                                 [ 46%]
+tests/test_ingestion_recovery.py ..................                      [ 50%]
+tests/test_ingestion_recovery_postgres.py .                              [ 50%]
+tests/test_ingestion_tasks.py .............                              [ 53%]
+tests/test_ingestion_worker_storage_failures.py ..                       [ 53%]
+tests/test_json_reader.py .....                                          [ 54%]
+tests/test_ndjson_reader.py .....                                        [ 55%]
+tests/test_provenance_service.py ....                                    [ 56%]
+tests/test_record_validator.py ...............                           [ 59%]
+tests/test_rejection_pagination_ui.py .sssss                             [ 61%]
+tests/test_rejection_service.py ......                                   [ 62%]
+tests/test_result_storage_service.py .....                               [ 63%]
+tests/test_runtime_db_role.py ......                                     [ 64%]
+tests/test_s3_storage_service.py ...................                     [ 68%]
+tests/test_safe_messages.py ...........                                  [ 70%]
+tests/test_secure_intake_s3.py .                                         [ 71%]
+tests/test_secure_intake_service.py ........                             [ 72%]
+tests/test_security.py ..........                                        [ 74%]
+tests/test_storage_service.py ............................               [ 80%]
+tests/test_ui.py .............                                           [ 83%]
+tests/test_upload_openapi.py .                                           [ 83%]
+tests/test_validation_fixtures.py .............                          [ 86%]
+tests/test_validator_adapter.py .                                        [ 86%]
+tests/test_w8_ankush_concurrency.py .......                              [ 87%]
+tests/test_w8_ankush_dataset_scope.py .....                              [ 88%]
+tests/test_w8_ankush_retry_safety.py ...                                 [ 89%]
+tests/test_w8_authorization_contract.py ....................             [ 93%]
+tests/test_w8_checkpoint_resume.py ......                                [ 95%]
+tests/test_w8_compose_jwt_configuration.py ...                           [ 95%]
+tests/test_w8_cross_format_processing.py ......                          [ 96%]
+tests/test_w8_jwt_identity.py ......                                     [ 98%]
+tests/test_w8_resource_policy.py .......                                 [ 99%]
+tests/test_w8_worker_boundary.py ..                                      [100%]
+
+=============================== warnings summary ===============================
+../../../usr/local/lib/python3.13/site-packages/fastapi/testclient.py:1
+  /usr/local/lib/python3.13/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+------------- generated xml file: /tmp/independent-regression.xml --------------
+=========================== short test summary info ============================
+SKIPPED [5] tests/test_rejection_pagination_ui.py:116: Node.js unavailable: browser helper execution skipped
+================== 475 passed, 5 skipped, 1 warning in 6.22s ===================

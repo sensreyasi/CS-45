@@ -1,0 +1,298 @@
+{
+  "application_commit": "289614297011bf5dc6e5d3cc7a9152e09b72261f",
+  "passed": 37,
+  "failed": 4,
+  "scenarios": [
+    {
+      "scenario": "test_invalid_identity[missing]",
+      "status": "passed",
+      "seconds": 2.863,
+      "source": "results.xml",
+      "failure": null
+    },
+    {
+      "scenario": "test_invalid_identity[invalid]",
+      "status": "passed",
+      "seconds": 0.015,
+      "source": "results.xml",
+      "failure": null
+    },
+    {
+      "scenario": "test_invalid_identity[expired]",
+      "status": "passed",
+      "seconds": 0.015,
+      "source": "results.xml",
+      "failure": null
+    },
+    {
+      "scenario": "test_invalid_identity[missing-sub]",
+      "status": "passed",
+      "seconds": 0.014,
+      "source": "results.xml",
+      "failure": null
+    },
+    {
+      "scenario": "test_invalid_identity[wrong-role]",
+      "status": "passed",
+      "seconds": 0.016,
+      "source": "results.xml",
+      "failure": null
+    },
+    {
+      "scenario": "test_invalid_identity[wrong-issuer]",
+      "status": "passed",
+      "seconds": 0.016,
+      "source": "results.xml",
+      "failure": null
+    },
+    {
+      "scenario": "test_invalid_identity[wrong-audience]",
+      "status": "passed",
+      "seconds": 0.014,
+      "source": "results.xml",
+      "failure": null
+    },
+    {
+      "scenario": "test_invalid_identity[bad-signature]",
+      "status": "passed",
+      "seconds": 0.015,
+      "source": "results.xml",
+      "failure": null
+    },
+    {
+      "scenario": "test_invalid_identity[legacy]",
+      "status": "passed",
+      "seconds": 0.016,
+      "source": "results.xml",
+      "failure": null
+    },
+    {
+      "scenario": "test_cross_user_reads_and_admin_access[-user-a]",
+      "status": "passed",
+      "seconds": 0.028,
+      "source": "results.xml",
+      "failure": null
+    },
+    {
+      "scenario": "test_cross_user_reads_and_admin_access[-user-b]",
+      "status": "passed",
+      "seconds": 0.03,
+      "source": "results.xml",
+      "failure": null
+    },
+    {
+      "scenario": "test_cross_user_reads_and_admin_access[/rejections-user-a]",
+      "status": "passed",
+      "seconds": 0.043,
+      "source": "results.xml",
+      "failure": null
+    },
+    {
+      "scenario": "test_cross_user_reads_and_admin_access[/rejections-user-b]",
+      "status": "passed",
+      "seconds": 0.034,
+      "source": "results.xml",
+      "failure": null
+    },
+    {
+      "scenario": "test_viewer_mutation_ceiling[upload-user-a]",
+      "status": "passed",
+      "seconds": 0.005,
+      "source": "results.xml",
+      "failure": null
+    },
+    {
+      "scenario": "test_viewer_mutation_ceiling[upload-user-b]",
+      "status": "passed",
+      "seconds": 0.004,
+      "source": "results.xml",
+      "failure": null
+    },
+    {
+      "scenario": "test_viewer_mutation_ceiling[retry-user-a]",
+      "status": "passed",
+      "seconds": 0.01,
+      "source": "results.xml",
+      "failure": null
+    },
+    {
+      "scenario": "test_viewer_mutation_ceiling[retry-user-b]",
+      "status": "passed",
+      "seconds": 0.011,
+      "source": "results.xml",
+      "failure": null
+    },
+    {
+      "scenario": "test_viewer_mutation_ceiling[recover-user-a]",
+      "status": "passed",
+      "seconds": 0.01,
+      "source": "results.xml",
+      "failure": null
+    },
+    {
+      "scenario": "test_viewer_mutation_ceiling[recover-user-b]",
+      "status": "passed",
+      "seconds": 0.01,
+      "source": "results.xml",
+      "failure": null
+    },
+    {
+      "scenario": "test_explicit_permission_grant_and_revoke",
+      "status": "passed",
+      "seconds": 0.044,
+      "source": "results.xml",
+      "failure": null
+    },
+    {
+      "scenario": "test_format_database_storage_agreement[rows0-1-0-0-csv]",
+      "status": "passed",
+      "seconds": 0.305,
+      "source": "results.xml",
+      "failure": null
+    },
+    {
+      "scenario": "test_format_database_storage_agreement[rows0-1-0-0-json]",
+      "status": "passed",
+      "seconds": 0.306,
+      "source": "results.xml",
+      "failure": null
+    },
+    {
+      "scenario": "test_format_database_storage_agreement[rows0-1-0-0-ndjson]",
+      "status": "passed",
+      "seconds": 0.298,
+      "source": "results.xml",
+      "failure": null
+    },
+    {
+      "scenario": "test_format_database_storage_agreement[rows1-1-1-2-csv]",
+      "status": "passed",
+      "seconds": 0.3,
+      "source": "results.xml",
+      "failure": null
+    },
+    {
+      "scenario": "test_format_database_storage_agreement[rows1-1-1-2-json]",
+      "status": "passed",
+      "seconds": 0.3,
+      "source": "results.xml",
+      "failure": null
+    },
+    {
+      "scenario": "test_format_database_storage_agreement[rows1-1-1-2-ndjson]",
+      "status": "passed",
+      "seconds": 0.304,
+      "source": "results.xml",
+      "failure": null
+    },
+    {
+      "scenario": "test_format_database_storage_agreement[rows2-0-1-2-csv]",
+      "status": "passed",
+      "seconds": 0.303,
+      "source": "results.xml",
+      "failure": null
+    },
+    {
+      "scenario": "test_format_database_storage_agreement[rows2-0-1-2-json]",
+      "status": "passed",
+      "seconds": 0.302,
+      "source": "results.xml",
+      "failure": null
+    },
+    {
+      "scenario": "test_format_database_storage_agreement[rows2-0-1-2-ndjson]",
+      "status": "passed",
+      "seconds": 0.307,
+      "source": "results.xml",
+      "failure": null
+    },
+    {
+      "scenario": "test_scoped_duplicates_versions_and_concurrency[json]",
+      "status": "failed",
+      "seconds": 0.241,
+      "source": "results.xml",
+      "failure": "AssertionError: {'48f889bd-041b-4f2c-9f0e-0f72fb893135', 'c1e5ef99-c204-4b5f-bc98-5710284cc787'}\nassert 2 == 1\n +  where 2 = len({'48f889bd-041b-4f2c-9f0e-0f72fb893135', 'c1e5ef99-c204-4b5f-bc98-5710284cc787'})"
+    },
+    {
+      "scenario": "test_scoped_duplicates_versions_and_concurrency[ndjson]",
+      "status": "passed",
+      "seconds": 0.976,
+      "source": "results.xml",
+      "failure": null
+    },
+    {
+      "scenario": "test_browser_ndjson_mime",
+      "status": "failed",
+      "seconds": 0.014,
+      "source": "results.xml",
+      "failure": "AssertionError: {\"detail\":\"UPLOAD-003: Unsupported content type: application/octet-stream\"}\nassert 415 == 202\n +  where 415 = <Response [415 Unsupported Media Type]>.status_code"
+    },
+    {
+      "scenario": "test_rejection_pagination",
+      "status": "passed",
+      "seconds": 0.552,
+      "source": "results.xml",
+      "failure": null
+    },
+    {
+      "scenario": "test_actual_worker_interruption_preserves_scope_and_checkpoint[json]",
+      "status": "passed",
+      "seconds": 49.709,
+      "source": "results.xml",
+      "failure": null
+    },
+    {
+      "scenario": "test_actual_worker_interruption_preserves_scope_and_checkpoint[ndjson]",
+      "status": "passed",
+      "seconds": 54.572,
+      "source": "results.xml",
+      "failure": null
+    },
+    {
+      "scenario": "test_restricted_runtime",
+      "status": "passed",
+      "seconds": 2.146,
+      "source": "results.xml",
+      "failure": null
+    },
+    {
+      "scenario": "test_completed_duplicate_scope_and_changed_version",
+      "status": "passed",
+      "seconds": 1.728,
+      "source": "supplemental.xml",
+      "failure": null
+    },
+    {
+      "scenario": "test_sanitised_rejection_message",
+      "status": "passed",
+      "seconds": 0.325,
+      "source": "supplemental.xml",
+      "failure": null
+    },
+    {
+      "scenario": "test_failed_job_retry_preserves_owner",
+      "status": "passed",
+      "seconds": 34.963,
+      "source": "retry.xml",
+      "failure": null
+    },
+    {
+      "scenario": "test_duplicate_while_original_is_processing[json]",
+      "status": "failed",
+      "seconds": 35.68,
+      "source": "supplemental.xml",
+      "failure": "AssertionError: {'original': '98936973-6ab2-4d50-bb4b-664a258d2ef7', 'duplicate': '91cff03e-d4ca-4dd9-8231-5a430ea3b457'}\nassert '91cff03e-d4c...-5a430ea3b457' == '98936973-6ab...-664a258d2ef7'\n  \n  - 98936973-6ab2-4d50-bb4b-664a258d2ef7\n  + 91cff03e-d4ca-4dd9-8231-5a430ea3b457"
+    },
+    {
+      "scenario": "test_duplicate_while_original_is_processing[ndjson]",
+      "status": "failed",
+      "seconds": 40.937,
+      "source": "supplemental.xml",
+      "failure": "AssertionError: {'original': 'babf55d8-a2c7-43f9-b002-87426e8ee147', 'duplicate': 'a85349ac-899f-4c2e-88a5-1f21e64f4586'}\nassert 'a85349ac-899...-1f21e64f4586' == 'babf55d8-a2c...-87426e8ee147'\n  \n  - babf55d8-a2c7-43f9-b002-87426e8ee147\n  + a85349ac-899f-4c2e-88a5-1f21e64f4586"
+    }
+  ],
+  "notes": [
+    "Final retry result supersedes fault-injection harness failure in supplemental.xml.",
+    "Repository component regression and pagination Node tests are separate, not counted here."
+  ]
+}
