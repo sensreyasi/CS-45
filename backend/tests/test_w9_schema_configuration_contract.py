@@ -260,6 +260,16 @@ def test_unsupported_source_format_is_rejected():
         )
 
 
+def test_unsupported_data_type_is_rejected():
+    payload = valid_tsv_payload()
+    payload["fields"][0]["data_type"] = "date"
+
+    with pytest.raises(ValidationError):
+        CreateSchemaConfigurationRequest(
+            **payload
+        )
+
+
 @pytest.mark.parametrize(
     ("field_key", "duplicate_value"),
     [
