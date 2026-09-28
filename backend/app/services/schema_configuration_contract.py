@@ -17,6 +17,12 @@ from app.schemas.schema_configuration import (
 )
 
 
+class SchemaConfigurationNotFoundError(
+    RuntimeError
+):
+    """Raised when a configuration is absent or inaccessible."""
+
+
 class SchemaConfigurationConflictError(
     RuntimeError
 ):
