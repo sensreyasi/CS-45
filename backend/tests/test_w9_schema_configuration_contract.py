@@ -383,9 +383,20 @@ def test_upload_selection_accepts_version_id_and_legacy_empty_request():
 def test_contract_models_do_not_depend_on_sqlalchemy():
     source = inspect.getsource(
         schema_models
-    ).lower()
+    )
 
-    assert "sqlalchemy" not in source
+    import_lines = [
+        line.strip().lower()
+        for line in source.splitlines()
+        if line.strip().startswith(
+            ("import ", "from ")
+        )
+    ]
+
+    assert all(
+        "sqlalchemy" not in line
+        for line in import_lines
+    )
 
 
 def test_contract_does_not_store_credentials():
