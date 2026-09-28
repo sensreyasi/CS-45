@@ -313,6 +313,71 @@ def test_ndjson_upload_persists_accepted_and_rejected_records():
         cleanup_job(job_id)
 
 
+def test_ndjson_octet_stream_completes_existing_async_workflow():
+    ndjson_content = (
+        b'{"variant_id":"rs-octet-1",'
+        b'"chromosome":"1",'
+        b'"position":100,'
+        b'"p_value":0.01}\n'
+    )
+
+    filename = (
+        f"e2e_octet_{uuid4().hex}.ndjson"
+    )
+    job_id = None
+
+    try:
+        job_id = upload_and_run_worker(
+            filename=filename,
+            content=ndjson_content,
+            content_type="application/octet-stream",
+        )
+
+        with SessionLocal() as database_session:
+            job = database_session.get(
+                IngestionJob,
+                job_id,
+            )
+
+            assert job is not None
+            assert job.status == "completed"
+            assert job.total_records == 1
+            assert job.accepted_records == 1
+            assert job.rejected_records == 0
+
+            file_asset = database_session.get(
+                FileAsset,
+                job.file_id,
+            )
+
+            assert file_asset is not None
+            assert file_asset.source_format == "ndjson"
+            assert file_asset.parser_version == "ndjson-v1"
+
+            accepted_rows = database_session.scalars(
+                select(AcceptedRecord).where(
+                    AcceptedRecord.job_id == job_id
+                )
+            ).all()
+
+            rejected_rows = database_session.scalars(
+                select(RejectedRecord).where(
+                    RejectedRecord.job_id == job_id
+                )
+            ).all()
+
+            assert len(accepted_rows) == 1
+            assert len(rejected_rows) == 0
+            assert (
+                accepted_rows[0]
+                .record_data["variant_id"]
+                == "rs-octet-1"
+            )
+
+    finally:
+        cleanup_job(job_id)
+
+
 def test_completed_duplicate_upload_reuses_existing_job():
     json_content = b"""[
         {
