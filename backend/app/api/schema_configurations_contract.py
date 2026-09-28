@@ -13,6 +13,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.auth.authorization_contract import Principal
+from app.auth.security import get_current_principal
 from app.schemas.schema_configuration import (
     CreateSchemaConfigurationRequest,
     CreateSchemaConfigurationVersionRequest,
@@ -36,16 +37,14 @@ router = APIRouter(
 )
 
 
-def get_schema_contract_principal() -> Principal:
-    """Integration seam for the existing verified Week 8 principal."""
+def get_schema_contract_principal(
+    principal: Principal = Depends(
+        get_current_principal
+    ),
+) -> Principal:
+    """Reuse the verified Week 8 principal without changing auth code."""
 
-    raise HTTPException(
-        status_code=503,
-        detail=(
-            "Schema configuration authentication "
-            "integration is not configured"
-        ),
-    )
+    return principal
 
 
 def get_schema_configuration_reader() -> SchemaConfigurationReader:
