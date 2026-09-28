@@ -1,0 +1,5 @@
+variant_id	chromosome	position	p_value
+rs1001	1	12345	0.01
+rs1002	2	-10	0.02
+rs1003	3	30000	1.5
+rs1004	X	40000	0.04
