@@ -303,3 +303,29 @@ def test_ndjson_octet_stream_rejects_malformed_content():
         )
 
     assert upload.file.tell() == 0
+
+
+def test_ndjson_octet_stream_rejects_non_object_record():
+    upload = UploadFile(
+        filename="fallback.ndjson",
+        file=io.BytesIO(b'"not-an-object"\n'),
+        headers=Headers(
+            {
+                "content-type": (
+                    "application/octet-stream"
+                ),
+            }
+        ),
+    )
+
+    with pytest.raises(
+        FileSecurityError,
+        match="JSON object",
+    ):
+        asyncio.run(
+            file_security.validate_uploaded_file(
+                upload
+            )
+        )
+
+    assert upload.file.tell() == 0
