@@ -204,6 +204,25 @@ def test_ndjson_octet_stream_rejects_invalid_content():
     )
 
 
+def test_octet_stream_unsupported_extension_is_rejected():
+    response = client.post(
+        "/api/files/upload",
+        headers=ADMIN_HEADERS,
+        files={
+            "file": (
+                "payload.bin",
+                b'{"variant_id":"rs1"}\n',
+                "application/octet-stream",
+            )
+        },
+    )
+
+    assert response.status_code == 400
+    assert response.json() == {
+        "detail": "Only CSV, JSON, and NDJSON files are allowed"
+    }
+
+
 def test_reject_non_csv_file():
     response = client.post(
         "/api/files/upload",
