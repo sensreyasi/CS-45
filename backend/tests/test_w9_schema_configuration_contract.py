@@ -340,10 +340,8 @@ def test_missing_or_inaccessible_configuration_returns_404():
     )
 
     response = client.get(
-        (
-            "/api/v1/schema-configurations/"
-            f"{CONFIGURATION_ID}"
-        )
+        "/api/v1/schema-configurations/"
+        f"{CONFIGURATION_ID}"
     )
 
     assert response.status_code == 404
