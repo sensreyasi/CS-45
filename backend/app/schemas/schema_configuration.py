@@ -189,34 +189,82 @@ class CreateSchemaConfigurationRequest(
 
     model_config = ConfigDict(
         json_schema_extra={
-            "example": {
-                "name": "clinical-sample-schema",
-                "description": (
-                    "Configuration for clinical sample ingestion"
-                ),
-                "format": "TSV",
-                "delimiter": "\t",
-                "has_header": True,
-                "encoding": "utf-8",
-                "fields": [
-                    {
-                        "source_name": "sample_id",
-                        "target_name": "sample_id",
-                        "data_type": "string",
-                        "required": True,
-                        "nullable": False,
-                    },
-                    {
-                        "source_name": "age",
-                        "target_name": "patient_age",
-                        "data_type": "integer",
-                        "required": True,
-                        "nullable": False,
-                    },
-                ],
-                "validation_rules": [],
-                "transformations": [],
-            }
+            "examples": [
+                {
+                    "name": "clinical-sample-tsv",
+                    "description": "TSV clinical sample schema",
+                    "format": "TSV",
+                    "delimiter": "\t",
+                    "has_header": True,
+                    "encoding": "utf-8",
+                    "fields": [
+                        {
+                            "source_name": "sample_id",
+                            "target_name": "sample_id",
+                            "data_type": "string",
+                            "required": True,
+                            "nullable": False,
+                        }
+                    ],
+                    "validation_rules": [],
+                    "transformations": [],
+                },
+                {
+                    "name": "clinical-sample-csv",
+                    "description": "CSV clinical sample schema",
+                    "format": "CSV",
+                    "delimiter": ",",
+                    "has_header": True,
+                    "encoding": "utf-8",
+                    "fields": [
+                        {
+                            "source_name": "sample_id",
+                            "target_name": "sample_id",
+                            "data_type": "string",
+                            "required": True,
+                            "nullable": False,
+                        }
+                    ],
+                    "validation_rules": [],
+                    "transformations": [],
+                },
+                {
+                    "name": "clinical-sample-json",
+                    "description": "JSON clinical sample schema",
+                    "format": "JSON",
+                    "has_header": False,
+                    "encoding": "utf-8",
+                    "fields": [
+                        {
+                            "source_name": "sample_id",
+                            "target_name": "sample_id",
+                            "data_type": "string",
+                            "required": True,
+                            "nullable": False,
+                        }
+                    ],
+                    "validation_rules": [],
+                    "transformations": [],
+                },
+                {
+                    "name": "clinical-sample-ndjson",
+                    "description": "NDJSON clinical sample schema",
+                    "format": "NDJSON",
+                    "has_header": False,
+                    "encoding": "utf-8",
+                    "fields": [
+                        {
+                            "source_name": "sample_id",
+                            "target_name": "sample_id",
+                            "data_type": "string",
+                            "required": True,
+                            "nullable": False,
+                        }
+                    ],
+                    "validation_rules": [],
+                    "transformations": [],
+                },
+            ]
         }
     )
 
