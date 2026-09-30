@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import pytest
+
 from app.schemas.validation_config import (
     default_scientific_validation_config,
 )

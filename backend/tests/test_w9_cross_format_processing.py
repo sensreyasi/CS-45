@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import pytest
+
 from app.services.file_processor import process_file
 
 SAMPLE_DATA_DIRECTORY = (
