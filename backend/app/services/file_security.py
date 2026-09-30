@@ -13,6 +13,7 @@ from fastapi import UploadFile
 
 ALLOWED_EXTENSIONS = {
     ".csv",
+    ".tsv",
     ".json",
     ".ndjson",
 }
@@ -22,6 +23,11 @@ ALLOWED_CONTENT_TYPES_BY_EXTENSION = {
         "text/csv",
         "application/csv",
         "application/vnd.ms-excel",
+        "text/plain",
+    },
+    ".tsv": {
+        "text/tab-separated-values",
+        "text/tsv",
         "text/plain",
     },
     ".json": {
@@ -74,6 +80,7 @@ def detect_source_format(filename: str) -> str:
 
     formats = {
         ".csv": "csv",
+        ".tsv": "tsv",
         ".json": "json",
         ".ndjson": "ndjson",
     }
@@ -81,7 +88,7 @@ def detect_source_format(filename: str) -> str:
     if extension not in formats:
         raise FileSecurityError(
             "UPLOAD-002: Unsupported file extension. "
-            "Only .csv, .json and .ndjson files are allowed."
+            "Only .csv, .tsv, .json and .ndjson files are allowed."
         )
 
     return formats[extension]
@@ -98,7 +105,7 @@ def validate_extension(filename: str) -> None:
     if extension not in ALLOWED_EXTENSIONS:
         raise FileSecurityError(
             "UPLOAD-002: Unsupported file extension. "
-            "Only .csv, .json and .ndjson files are allowed."
+            "Only .csv, .tsv, .json and .ndjson files are allowed."
         )
 
 

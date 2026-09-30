@@ -43,6 +43,7 @@ logger = logging.getLogger(__name__)
 
 SUPPORTED_SOURCE_FORMATS = {
     ".csv": "csv",
+    ".tsv": "tsv",
     ".json": "json",
     ".ndjson": "ndjson",
 }

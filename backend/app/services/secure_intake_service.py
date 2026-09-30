@@ -48,7 +48,7 @@ async def store_secure_raw_upload(
     storage_service: StorageBackend,
 ) -> dict[str, Any]:
     """
-    Securely store a raw CSV, JSON or NDJSON upload.
+    Securely store a raw CSV, TSV, JSON or NDJSON upload.
 
     The original filename is metadata only.
     The storage location uses a server-generated key.
