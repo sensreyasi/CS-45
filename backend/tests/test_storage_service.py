@@ -335,3 +335,14 @@ def test_download_rejects_invalid_chunk_size(
             io.BytesIO(),
             chunk_size=0,
         )
+
+
+def test_detect_tsv_format():
+    assert detect_source_format("dataset.tsv") == "tsv"
+
+
+def test_generate_tsv_storage_key():
+    key = generate_storage_key("tsv")
+
+    assert key.startswith("raw/")
+    assert key.endswith(".tsv")

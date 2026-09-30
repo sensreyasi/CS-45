@@ -329,3 +329,37 @@ def test_ndjson_octet_stream_rejects_non_object_record():
         )
 
     assert upload.file.tell() == 0
+
+
+def test_accept_tsv_extension():
+    validate_extension("dataset.tsv")
+
+
+def test_detect_tsv_source_format():
+    assert detect_source_format("dataset.tsv") == "tsv"
+
+
+@pytest.mark.parametrize(
+    "content_type",
+    [
+        "text/tab-separated-values",
+        "text/tsv",
+        "text/plain",
+    ],
+)
+def test_accept_tsv_content_type(content_type):
+    validate_content_type(
+        content_type,
+        "dataset.tsv",
+    )
+
+
+def test_reject_octet_stream_for_tsv():
+    with pytest.raises(
+        FileSecurityError,
+        match="UPLOAD-003",
+    ):
+        validate_content_type(
+            "application/octet-stream",
+            "dataset.tsv",
+        )

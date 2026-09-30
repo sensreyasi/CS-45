@@ -219,7 +219,7 @@ def test_octet_stream_unsupported_extension_is_rejected():
 
     assert response.status_code == 400
     assert response.json() == {
-        "detail": "Only CSV, JSON, and NDJSON files are allowed"
+        "detail": "Only CSV, TSV, JSON, and NDJSON files are allowed"
     }
 
 
@@ -238,7 +238,7 @@ def test_reject_non_csv_file():
 
     assert response.status_code == 400
     assert response.json() == {
-        "detail": "Only CSV, JSON, and NDJSON files are allowed"
+        "detail": "Only CSV, TSV, JSON, and NDJSON files are allowed"
     }
 
 
@@ -585,3 +585,40 @@ def test_upload_passes_verified_principal_sub_to_scoped_workflow():
         kwargs["scope_reader"],
         SqlAlchemyDatasetScopeReader,
     )
+
+
+def test_tsv_upload():
+    tsv_content = (
+        b"variant_id\tchromosome\tposition\tp_value\n"
+        b"rs-tsv-api\t1\t12345\t0.01\n"
+    )
+
+    filename = (
+        f"tsv_api_{uuid4().hex}.tsv"
+    )
+
+    with patch(
+        "app.services.async_upload_service."
+        "process_ingestion_job.delay"
+    ) as queue_task:
+        response = client.post(
+            "/api/files/upload",
+            headers=ADMIN_HEADERS,
+            files={
+                "file": (
+                    filename,
+                    tsv_content,
+                    "text/tab-separated-values",
+                )
+            },
+        )
+
+    assert response.status_code == 202
+
+    data = response.json()
+
+    assert "job_id" in data
+    assert data["status"] == "queued"
+    assert data["message"] == "Ingestion queued"
+
+    queue_task.assert_called_once()

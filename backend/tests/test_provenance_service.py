@@ -115,6 +115,15 @@ def test_dataset_version_creation_and_duplicate_detection():
     ),
     [
         (
+            "tsv",
+            "variants.tsv",
+            "tsv-v1",
+            (
+                b"variant_id\tchromosome\tposition\tp_value\n"
+                b"rs-tsv-1\t1\t12345\t0.01\n"
+            ),
+        ),
+        (
             "json",
             "genes_function_info.json",
             "json-v1",

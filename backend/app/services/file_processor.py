@@ -11,6 +11,9 @@ from app.services.json_reader import (
 from app.services.ndjson_reader import (
     iterate_ndjson_records,
 )
+from app.services.tsv_reader import (
+    iterate_tsv_records,
+)
 
 Validator = Callable[
     [
@@ -72,6 +75,12 @@ def iterate_records(
 
     if normalised_format == "ndjson":
         yield from iterate_ndjson_records(
+            file_location
+        )
+        return
+
+    if normalised_format == "tsv":
+        yield from iterate_tsv_records(
             file_location
         )
         return
