@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 
 import psycopg2
+import pytest
 from dotenv import load_dotenv
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -25,6 +26,29 @@ def runtime_connection():
         user=os.getenv("APP_POSTGRES_USER", "app_runtime"),
         password=require_env("APP_POSTGRES_PASSWORD"),
     )
+
+
+def assert_runtime_ddl_denied(statement: str) -> None:
+    """Prove that the runtime role cannot change the database schema."""
+
+    connection = runtime_connection()
+
+    try:
+        with connection.cursor() as cursor:
+            try:
+                cursor.execute(statement)
+            except psycopg2.errors.InsufficientPrivilege:
+                connection.rollback()
+                return
+
+        # PostgreSQL DDL is transactional. Rolling back here removes any
+        # unexpected schema change before the test reports the failure.
+        connection.rollback()
+        pytest.fail(
+            "Restricted runtime role unexpectedly executed schema DDL"
+        )
+    finally:
+        connection.close()
 
 
 def test_runtime_role_is_not_privileged():
@@ -94,3 +118,54 @@ def test_runtime_role_cannot_create_role():
             assert cursor.fetchone() == (False,)
     finally:
         connection.close()
+
+
+def test_runtime_role_has_schema_usage_without_create():
+    connection = runtime_connection()
+
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT
+                    has_schema_privilege(
+                        current_user,
+                        'public',
+                        'USAGE'
+                    ),
+                    has_schema_privilege(
+                        current_user,
+                        'public',
+                        'CREATE'
+                    )
+                """
+            )
+
+            assert cursor.fetchone() == (True, False)
+    finally:
+        connection.close()
+
+
+def test_runtime_role_cannot_create_schema_objects():
+    assert_runtime_ddl_denied(
+        """
+        CREATE TABLE public.runtime_role_create_probe (
+            id INTEGER PRIMARY KEY
+        )
+        """
+    )
+
+
+def test_runtime_role_cannot_alter_schema_objects():
+    assert_runtime_ddl_denied(
+        """
+        ALTER TABLE public.datasets
+        ADD COLUMN runtime_role_alter_probe TEXT
+        """
+    )
+
+
+def test_runtime_role_cannot_drop_schema_objects():
+    assert_runtime_ddl_denied(
+        "DROP TABLE public.datasets"
+    )
