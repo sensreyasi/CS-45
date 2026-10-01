@@ -78,7 +78,21 @@ jobs:
         run: |
           python backend/scripts/configure_runtime_db_role.py
 
-      - name: Run Pytest
+      - name: Validate Week 9 TSV CI fixtures
+        working-directory: backend
+        run: |
+          python -m pytest -q tests/test_week9_tsv_fixtures.py
+
+      - name: Run cross-format validation regression
+        working-directory: backend
+        run: |
+          python -m pytest -q tests/test_validation_fixtures.py
+
+      - name: Compile Python sources
+        run: |
+          python -m compileall -q backend/app backend/tests
+
+      - name: Run full Pytest suite
         working-directory: backend
         run: |
           python -m pytest -q

@@ -1,0 +1,4 @@
+sample_id	age	status	note
+SAMPLE-101	29	active	valid record
+SAMPLE-102	not-an-integer	active	invalid age
+	52	inactive	missing required sample_id

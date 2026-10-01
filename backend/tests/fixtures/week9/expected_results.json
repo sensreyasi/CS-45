@@ -1,0 +1,20 @@
+{
+  "valid.tsv": {
+    "data_rows": 2,
+    "consistent_rows": 2,
+    "malformed_rows": 0,
+    "contains_utf8": true
+  },
+  "mixed.tsv": {
+    "data_rows": 3,
+    "consistent_rows": 3,
+    "malformed_rows": 0,
+    "contains_utf8": false
+  },
+  "malformed.tsv": {
+    "data_rows": 3,
+    "consistent_rows": 1,
+    "malformed_rows": 2,
+    "contains_utf8": false
+  }
+}
