@@ -56,3 +56,23 @@ def test_different_stored_string_version_is_not_compatible():
         selected_version_id=uuid4(),
         existing_version_id=str(uuid4()),
     )
+
+
+def test_raw_checksum_is_based_only_on_file_bytes():
+    from app.services.file_security import calculate_sha256
+
+    content = (
+        b'{"variant_id":"rs-week9-checksum",'
+        b'"chromosome":"1","position":100}'
+    )
+
+    first_checksum = calculate_sha256(content)
+    second_checksum = calculate_sha256(content)
+
+    assert first_checksum == second_checksum
+
+    import hashlib
+
+    assert first_checksum == hashlib.sha256(
+        content
+    ).hexdigest()
