@@ -13,6 +13,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.auth.authorization_contract import Principal
+from app.auth.schema_configuration_policy import require_admin
 from app.auth.security import get_current_principal
 from app.schemas.schema_configuration import (
     CreateSchemaConfigurationRequest,
@@ -30,8 +31,6 @@ from app.services.schema_configuration_contract import (
     SchemaConfigurationValidator,
     SchemaConfigurationWriter,
 )
-
-from app.auth.schema_configuration_policy import require_admin
 
 router = APIRouter(
     prefix="/api/v1/schema-configurations",
@@ -214,6 +213,7 @@ def get_schema_configuration(
     },
 )
 def create_schema_configuration_version(
+    configuration_id: UUID,
     request: CreateSchemaConfigurationVersionRequest,
     principal: Principal = Depends(
         get_admin_schema_principal
