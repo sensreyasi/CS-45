@@ -258,3 +258,97 @@ def test_non_json_result_is_rejected():
             ],
             rejected_records=[],
         )
+
+
+def test_different_jobs_use_isolated_result_locations():
+    storage = FakeStorageService()
+
+    first_job_id = (
+        "123e4567-e89b-12d3-a456-426614174001"
+    )
+    second_job_id = (
+        "123e4567-e89b-12d3-a456-426614174002"
+    )
+
+    first_locations = store_result_streams(
+        storage_service=storage,
+        job_id=first_job_id,
+        accepted_output=io.BytesIO(
+            b'{"config":"A","accepted":true}\n'
+        ),
+        rejected_output=io.BytesIO(
+            b'{"config":"A","rejected":true}\n'
+        ),
+    )
+
+    second_locations = store_result_streams(
+        storage_service=storage,
+        job_id=second_job_id,
+        accepted_output=io.BytesIO(
+            b'{"config":"B","accepted":true}\n'
+        ),
+        rejected_output=io.BytesIO(
+            b'{"config":"B","rejected":true}\n'
+        ),
+    )
+
+    assert (
+        first_locations["accepted_output_location"]
+        != second_locations["accepted_output_location"]
+    )
+    assert (
+        first_locations["rejected_output_location"]
+        != second_locations["rejected_output_location"]
+    )
+
+    assert set(storage.objects) == {
+        f"results/{first_job_id}/accepted.ndjson",
+        f"results/{first_job_id}/rejected.ndjson",
+        f"results/{second_job_id}/accepted.ndjson",
+        f"results/{second_job_id}/rejected.ndjson",
+    }
+
+    assert storage.objects[
+        f"results/{first_job_id}/accepted.ndjson"
+    ] == b'{"config":"A","accepted":true}\n'
+
+    assert storage.objects[
+        f"results/{second_job_id}/accepted.ndjson"
+    ] == b'{"config":"B","accepted":true}\n'
+
+
+def test_retry_same_job_uses_deterministic_result_locations():
+    storage = FakeStorageService()
+
+    job_id = (
+        "123e4567-e89b-12d3-a456-426614174003"
+    )
+
+    first_locations = store_result_streams(
+        storage_service=storage,
+        job_id=job_id,
+        accepted_output=io.BytesIO(
+            b'{"attempt":1}\n'
+        ),
+        rejected_output=io.BytesIO(),
+    )
+
+    retry_locations = store_result_streams(
+        storage_service=storage,
+        job_id=job_id,
+        accepted_output=io.BytesIO(
+            b'{"attempt":2}\n'
+        ),
+        rejected_output=io.BytesIO(),
+    )
+
+    assert retry_locations == first_locations
+
+    assert set(storage.objects) == {
+        f"results/{job_id}/accepted.ndjson",
+        f"results/{job_id}/rejected.ndjson",
+    }
+
+    assert storage.objects[
+        f"results/{job_id}/accepted.ndjson"
+    ] == b'{"attempt":2}\n'
