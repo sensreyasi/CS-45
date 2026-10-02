@@ -31,6 +31,8 @@ from app.services.schema_configuration_contract import (
     SchemaConfigurationWriter,
 )
 
+from app.auth.schema_configuration_policy import require_admin
+
 router = APIRouter(
     prefix="/api/v1/schema-configurations",
     tags=["schema-configurations"],
@@ -83,15 +85,6 @@ def get_schema_configuration_validator() -> SchemaConfigurationValidator:
     )
 
 
-def _require_admin(
-    principal: Principal,
-) -> None:
-    if principal.role != "ADMIN":
-        raise HTTPException(
-            status_code=403,
-            detail="Insufficient permissions",
-        )
-
 
 @router.post(
     "",
@@ -124,7 +117,7 @@ def create_schema_configuration(
         get_schema_configuration_writer
     ),
 ) -> SchemaConfiguration:
-    _require_admin(principal)
+    require_admin(principal)
 
     try:
         return writer.create_configuration(
@@ -226,7 +219,7 @@ def create_schema_configuration_version(
         get_schema_configuration_writer
     ),
 ) -> SchemaConfigurationVersion:
-    _require_admin(principal)
+    require_admin(principal)
 
     try:
         return writer.create_version(
@@ -271,7 +264,7 @@ def validate_schema_configuration_sample(
         get_schema_configuration_validator
     ),
 ) -> ValidateSchemaSampleResponse:
-    _require_admin(principal)
+    require_admin(principal)
 
     try:
         return validator.validate_sample(
