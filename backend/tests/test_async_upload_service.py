@@ -48,6 +48,7 @@ def test_get_source_format_rejects_unsupported_file():
 
 def test_create_and_queue_ingestion_records_provenance():
     database_session = Mock()
+    database_session.scalars.return_value.first.return_value = None
 
     expected_validation_config = (
         default_scientific_validation_config()

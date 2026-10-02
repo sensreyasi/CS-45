@@ -4,9 +4,11 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth.authorization_contract import DatasetScopeReader
+from app.models.database_models import FileAsset
 from app.schemas.validation_config import (
     default_scientific_validation_config,
 )
@@ -96,6 +98,29 @@ def _delete_raw_object(
     storage_service.delete_object(
         storage_reference
     )
+
+
+def _find_reusable_file_asset(
+    *,
+    database_session: Session,
+    dataset_id: int,
+    checksum_sha256: str,
+    source_format: str,
+) -> FileAsset | None:
+    """Find an existing raw file inside the same dataset scope."""
+
+    return database_session.scalars(
+        select(FileAsset)
+        .where(
+            FileAsset.dataset_id == dataset_id,
+            FileAsset.checksum_sha256 == checksum_sha256,
+            FileAsset.source_format == source_format,
+        )
+        .order_by(
+            FileAsset.uploaded_at.asc(),
+            FileAsset.id.asc(),
+        )
+    ).first()
 
 
 def create_and_queue_ingestion(
@@ -254,29 +279,47 @@ def create_and_queue_ingestion(
             existing_version is None
         )
 
-        file_asset = create_file_asset(
+        existing_file_asset = _find_reusable_file_asset(
             database_session=database_session,
             dataset_id=dataset.id,
-            original_filename=filename,
-            stored_filename=stored_filename,
-            file_size=file_size,
             checksum_sha256=checksum_sha256,
-        )
-
-        file_asset_id = file_asset.id
-
-        attach_file_provenance(
-            database_session=database_session,
-            file_id=file_asset.id,
-            dataset_version_id=(
-                dataset_version.id
-            ),
             source_format=source_format,
-            parser_version=(
-                f"{source_format}-v1"
-            ),
-            storage_reference=stored_filename,
         )
+
+        if existing_file_asset is not None:
+            # The API has already stored this request's raw upload.
+            # Remove only that newly stored object and reuse the
+            # existing scope-safe FileAsset/raw object.
+            _delete_raw_object(
+                storage_service=storage_service,
+                storage_reference=stored_filename,
+            )
+            file_asset = existing_file_asset
+
+        else:
+            file_asset = create_file_asset(
+                database_session=database_session,
+                dataset_id=dataset.id,
+                original_filename=filename,
+                stored_filename=stored_filename,
+                file_size=file_size,
+                checksum_sha256=checksum_sha256,
+            )
+
+            file_asset_id = file_asset.id
+
+            attach_file_provenance(
+                database_session=database_session,
+                file_id=file_asset.id,
+                dataset_version_id=(
+                    dataset_version.id
+                ),
+                source_format=source_format,
+                parser_version=(
+                    f"{source_format}-v1"
+                ),
+                storage_reference=stored_filename,
+            )
 
         create_ingestion_job(
             database_session=database_session,
