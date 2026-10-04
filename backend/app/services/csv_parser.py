@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from app.services.record_validator import (
+    CSVValidationError,
     validate_required_columns,
 )
 
@@ -210,6 +211,7 @@ def process_csv(
 
 def iterate_csv_records(
     file_location: str | Path,
+    required_columns: list[str] | None = None,
 ) -> Iterator[dict[str, Any]]:
     """
     Read a CSV file one record at a time.
@@ -262,9 +264,26 @@ def iterate_csv_records(
                     "column names"
                 )
 
-            validate_required_columns(
-                columns
-            )
+            if required_columns is None:
+                validate_required_columns(
+                    columns
+                )
+            else:
+                available_columns = set(columns)
+                missing_columns = [
+                    column
+                    for column in required_columns
+                    if column not in available_columns
+                ]
+
+                if missing_columns:
+                    missing = ", ".join(
+                        missing_columns
+                    )
+                    raise CSVValidationError(
+                        "CSV is missing required "
+                        f"columns: {missing}"
+                    )
 
             reader.fieldnames = columns
 

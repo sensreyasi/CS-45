@@ -41,6 +41,20 @@ class ValidationConfig(BaseModel):
         default_factory=list
     )
 
+    source_required_columns: list[str] = Field(
+        default_factory=list
+    )
+
+    expected_columns: list[str] = Field(
+        default_factory=list
+    )
+
+    reject_unexpected_columns: bool = False
+
+    missing_required_reason_code: str = (
+        "REQUIRED_FIELD"
+    )
+
     rules: dict[str, FieldValidationRule] = Field(
         default_factory=dict
     )
