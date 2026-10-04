@@ -254,10 +254,7 @@ class SchemaConfiguration(Base):
         UUID(as_uuid=False),
         ForeignKey(
             "schema_configuration_versions.id",
-            name=(
-                "fk_schema_configurations_active_version_id_"
-                "schema_configuration_versions"
-            ),
+            name="fk_schema_configs_active_version",
             ondelete="SET NULL",
             use_alter=True,
         ),
