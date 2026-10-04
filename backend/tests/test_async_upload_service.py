@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
+from uuid import uuid4
 
 import pytest
 
@@ -55,6 +56,8 @@ def test_create_and_queue_ingestion_records_provenance():
         .model_dump(mode="json")
     )
 
+    schema_version_id = uuid4()
+
     with patch(
         "app.services.async_upload_service."
         "_find_existing_dataset",
@@ -99,6 +102,9 @@ def test_create_and_queue_ingestion_records_provenance():
             ),
             file_size=123,
             checksum_sha256="a" * 64,
+            schema_configuration_version_id=(
+                schema_version_id
+            ),
         )
 
     assert result.status == "queued"
@@ -146,6 +152,9 @@ def test_create_and_queue_ingestion_records_provenance():
         status="queued",
         validation_config=(
             expected_validation_config
+        ),
+        schema_configuration_version_id=(
+            schema_version_id
         ),
     )
 
@@ -279,6 +288,7 @@ def test_duplicate_upload_reuses_completed_job():
 def test_authenticated_subject_becomes_dataset_owner():
     database_session = Mock()
     scope_reader = Mock()
+    schema_version_id = uuid4()
 
     with patch(
         "app.services.async_upload_service."
@@ -287,7 +297,7 @@ def test_authenticated_subject_becomes_dataset_owner():
             dataset=None,
             completed_job=None,
         ),
-    ), patch(
+    ) as find_duplicate, patch(
         "app.services.async_upload_service."
         "_find_existing_dataset",
         return_value=None,
@@ -331,7 +341,21 @@ def test_authenticated_subject_becomes_dataset_owner():
             checksum_sha256="a" * 64,
             subject="w8-test-admin-01",
             scope_reader=scope_reader,
+            schema_configuration_version_id=(
+                schema_version_id
+            ),
         )
+
+    find_duplicate.assert_called_once_with(
+        database_session=database_session,
+        dataset_name="sample",
+        checksum_sha256="a" * 64,
+        subject="w8-test-admin-01",
+        scope_reader=scope_reader,
+        schema_configuration_version_id=(
+            schema_version_id
+        ),
+    )
 
     create_dataset.assert_called_once_with(
         database_session=database_session,

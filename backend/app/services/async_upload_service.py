@@ -2,7 +2,7 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -132,6 +132,9 @@ def create_and_queue_ingestion(
     validation_config: (
         dict[str, Any] | None
     ) = None,
+    schema_configuration_version_id: (
+        UUID | str | None
+    ) = None,
     storage_service: (
         StorageBackend | None
     ) = None,
@@ -179,6 +182,9 @@ def create_and_queue_ingestion(
                 checksum_sha256=checksum_sha256,
                 subject=subject,
                 scope_reader=scope_reader,
+                schema_configuration_version_id=(
+                    schema_configuration_version_id
+                ),
             )
         )
 
@@ -191,7 +197,11 @@ def create_and_queue_ingestion(
             dataset_name=dataset_name,
         )
 
-        if dataset is not None:
+        if (
+            dataset is not None
+            and schema_configuration_version_id
+            is None
+        ):
             existing_job = (
                 _find_completed_duplicate_job(
                     database_session=database_session,
@@ -329,6 +339,9 @@ def create_and_queue_ingestion(
             validation_config=(
                 effective_validation_config
             ),
+            schema_configuration_version_id=(
+                schema_configuration_version_id
+            ),
         )
 
     except Exception:
@@ -400,6 +413,9 @@ async def create_and_queue_ingestion_scoped(
     subject: str,
     scope_reader: DatasetScopeReader,
     validation_config: dict[str, Any] | None = None,
+    schema_configuration_version_id: (
+        UUID | str | None
+    ) = None,
     storage_service: StorageBackend | None = None,
 ) -> QueueIngestionResult:
     filename = Path(
@@ -447,6 +463,9 @@ async def create_and_queue_ingestion_scoped(
             file_size=file_size,
             checksum_sha256=checksum_sha256,
             validation_config=validation_config,
+            schema_configuration_version_id=(
+                schema_configuration_version_id
+            ),
             storage_service=storage_service,
             subject=subject,
             scope_reader=scope_reader,
