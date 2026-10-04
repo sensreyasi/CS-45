@@ -339,6 +339,27 @@ def test_viewer_cannot_create_or_version_configuration():
     assert create_response.status_code == 403
     assert version_response.status_code == 403
 
+def test_viewer_cannot_validate_schema_sample():
+    client = contract_client(
+        principal=Principal(
+            sub="w9-viewer-01",
+            role="VIEWER",
+        )
+    )
+
+    response = client.post(
+        (
+            "/api/v1/schema-configurations/"
+            f"{CONFIGURATION_ID}/validate-sample"
+        ),
+        json={"records": [{"sample_id": "sample-001"}]},
+    )
+
+    assert response.status_code == 403
+    assert response.json() == {
+        "detail": "Insufficient permissions"
+    }
+
 
 def test_missing_or_inaccessible_configuration_returns_404():
     client = contract_client(

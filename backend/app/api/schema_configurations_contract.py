@@ -13,6 +13,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.auth.authorization_contract import Principal
+from app.auth.schema_configuration_policy import require_admin
 from app.auth.security import get_current_principal
 from app.schemas.schema_configuration import (
     CreateSchemaConfigurationRequest,
@@ -38,12 +39,17 @@ router = APIRouter(
 
 
 def get_schema_contract_principal(
-    principal: Principal = Depends(
-        get_current_principal
-    ),
+    principal: Principal = Depends(get_current_principal),
 ) -> Principal:
-    """Reuse the verified Week 8 principal without changing auth code."""
+    """Reuse the verified Week 8 principal."""
+    return principal
 
+
+def get_admin_schema_principal(
+    principal: Principal = Depends(get_schema_contract_principal),
+) -> Principal:
+    """Require ADMIN before resolving protected dependencies."""
+    require_admin(principal)
     return principal
 
 
@@ -83,15 +89,6 @@ def get_schema_configuration_validator() -> SchemaConfigurationValidator:
     )
 
 
-def _require_admin(
-    principal: Principal,
-) -> None:
-    if principal.role != "ADMIN":
-        raise HTTPException(
-            status_code=403,
-            detail="Insufficient permissions",
-        )
-
 
 @router.post(
     "",
@@ -118,13 +115,12 @@ def _require_admin(
 def create_schema_configuration(
     request: CreateSchemaConfigurationRequest,
     principal: Principal = Depends(
-        get_schema_contract_principal
+        get_admin_schema_principal
     ),
     writer: SchemaConfigurationWriter = Depends(
         get_schema_configuration_writer
     ),
 ) -> SchemaConfiguration:
-    _require_admin(principal)
 
     try:
         return writer.create_configuration(
@@ -220,14 +216,12 @@ def create_schema_configuration_version(
     configuration_id: UUID,
     request: CreateSchemaConfigurationVersionRequest,
     principal: Principal = Depends(
-        get_schema_contract_principal
+        get_admin_schema_principal
     ),
     writer: SchemaConfigurationWriter = Depends(
         get_schema_configuration_writer
     ),
 ) -> SchemaConfigurationVersion:
-    _require_admin(principal)
-
     try:
         return writer.create_version(
             principal.sub,
@@ -265,13 +259,13 @@ def validate_schema_configuration_sample(
     configuration_id: UUID,
     request: ValidateSchemaSampleRequest,
     principal: Principal = Depends(
-        get_schema_contract_principal
+    get_admin_schema_principal
     ),
+
     validator: SchemaConfigurationValidator = Depends(
         get_schema_configuration_validator
     ),
 ) -> ValidateSchemaSampleResponse:
-    _require_admin(principal)
 
     try:
         return validator.validate_sample(
