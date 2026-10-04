@@ -2,11 +2,13 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth.authorization_contract import DatasetScopeReader
+from app.models.database_models import FileAsset
 from app.schemas.validation_config import (
     default_scientific_validation_config,
 )
@@ -98,6 +100,29 @@ def _delete_raw_object(
     )
 
 
+def _find_reusable_file_asset(
+    *,
+    database_session: Session,
+    dataset_id: int,
+    checksum_sha256: str,
+    source_format: str,
+) -> FileAsset | None:
+    """Find an existing raw file inside the same dataset scope."""
+
+    return database_session.scalars(
+        select(FileAsset)
+        .where(
+            FileAsset.dataset_id == dataset_id,
+            FileAsset.checksum_sha256 == checksum_sha256,
+            FileAsset.source_format == source_format,
+        )
+        .order_by(
+            FileAsset.uploaded_at.asc(),
+            FileAsset.id.asc(),
+        )
+    ).first()
+
+
 def create_and_queue_ingestion(
     database_session: Session,
     original_filename: str,
@@ -106,6 +131,9 @@ def create_and_queue_ingestion(
     checksum_sha256: str,
     validation_config: (
         dict[str, Any] | None
+    ) = None,
+    schema_configuration_version_id: (
+        UUID | str | None
     ) = None,
     storage_service: (
         StorageBackend | None
@@ -154,6 +182,9 @@ def create_and_queue_ingestion(
                 checksum_sha256=checksum_sha256,
                 subject=subject,
                 scope_reader=scope_reader,
+                schema_configuration_version_id=(
+                    schema_configuration_version_id
+                ),
             )
         )
 
@@ -166,7 +197,11 @@ def create_and_queue_ingestion(
             dataset_name=dataset_name,
         )
 
-        if dataset is not None:
+        if (
+            dataset is not None
+            and schema_configuration_version_id
+            is None
+        ):
             existing_job = (
                 _find_completed_duplicate_job(
                     database_session=database_session,
@@ -254,29 +289,47 @@ def create_and_queue_ingestion(
             existing_version is None
         )
 
-        file_asset = create_file_asset(
+        existing_file_asset = _find_reusable_file_asset(
             database_session=database_session,
             dataset_id=dataset.id,
-            original_filename=filename,
-            stored_filename=stored_filename,
-            file_size=file_size,
             checksum_sha256=checksum_sha256,
-        )
-
-        file_asset_id = file_asset.id
-
-        attach_file_provenance(
-            database_session=database_session,
-            file_id=file_asset.id,
-            dataset_version_id=(
-                dataset_version.id
-            ),
             source_format=source_format,
-            parser_version=(
-                f"{source_format}-v1"
-            ),
-            storage_reference=stored_filename,
         )
+
+        if existing_file_asset is not None:
+            # The API has already stored this request's raw upload.
+            # Remove only that newly stored object and reuse the
+            # existing scope-safe FileAsset/raw object.
+            _delete_raw_object(
+                storage_service=storage_service,
+                storage_reference=stored_filename,
+            )
+            file_asset = existing_file_asset
+
+        else:
+            file_asset = create_file_asset(
+                database_session=database_session,
+                dataset_id=dataset.id,
+                original_filename=filename,
+                stored_filename=stored_filename,
+                file_size=file_size,
+                checksum_sha256=checksum_sha256,
+            )
+
+            file_asset_id = file_asset.id
+
+            attach_file_provenance(
+                database_session=database_session,
+                file_id=file_asset.id,
+                dataset_version_id=(
+                    dataset_version.id
+                ),
+                source_format=source_format,
+                parser_version=(
+                    f"{source_format}-v1"
+                ),
+                storage_reference=stored_filename,
+            )
 
         create_ingestion_job(
             database_session=database_session,
@@ -285,6 +338,9 @@ def create_and_queue_ingestion(
             status="queued",
             validation_config=(
                 effective_validation_config
+            ),
+            schema_configuration_version_id=(
+                schema_configuration_version_id
             ),
         )
 
@@ -357,6 +413,9 @@ async def create_and_queue_ingestion_scoped(
     subject: str,
     scope_reader: DatasetScopeReader,
     validation_config: dict[str, Any] | None = None,
+    schema_configuration_version_id: (
+        UUID | str | None
+    ) = None,
     storage_service: StorageBackend | None = None,
 ) -> QueueIngestionResult:
     filename = Path(
@@ -404,6 +463,9 @@ async def create_and_queue_ingestion_scoped(
             file_size=file_size,
             checksum_sha256=checksum_sha256,
             validation_config=validation_config,
+            schema_configuration_version_id=(
+                schema_configuration_version_id
+            ),
             storage_service=storage_service,
             subject=subject,
             scope_reader=scope_reader,
