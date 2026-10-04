@@ -151,6 +151,78 @@ def test_csv_upload_with_rejected_record():
     queue_task.assert_called_once()
 
 
+def test_ndjson_octet_stream_upload_is_accepted():
+    ndjson_content = (
+        b'{"variant_id":"rs1","chromosome":"1",'
+        b'"position":100,"p_value":0.05}\n'
+        b'{"variant_id":"rs2","chromosome":"2",'
+        b'"position":200,"p_value":0.01}\n'
+    )
+
+    filename = (
+        f"octet_stream_{uuid4().hex}.ndjson"
+    )
+
+    with patch(
+        "app.services.async_upload_service."
+        "process_ingestion_job.delay"
+    ) as queue_task:
+        response = client.post(
+            "/api/files/upload",
+            headers=ADMIN_HEADERS,
+            files={
+                "file": (
+                    filename,
+                    ndjson_content,
+                    "application/octet-stream",
+                )
+            },
+        )
+
+    assert response.status_code == 202
+    assert response.json()["status"] == "queued"
+    queue_task.assert_called_once()
+
+
+def test_ndjson_octet_stream_rejects_invalid_content():
+    response = client.post(
+        "/api/files/upload",
+        headers=ADMIN_HEADERS,
+        files={
+            "file": (
+                "invalid-fallback.ndjson",
+                b'{"variant_id":}\n',
+                "application/octet-stream",
+            )
+        },
+    )
+
+    assert response.status_code == 400
+    assert (
+        "UPLOAD-012"
+        in response.json()["detail"]
+    )
+
+
+def test_octet_stream_unsupported_extension_is_rejected():
+    response = client.post(
+        "/api/files/upload",
+        headers=ADMIN_HEADERS,
+        files={
+            "file": (
+                "payload.bin",
+                b'{"variant_id":"rs1"}\n',
+                "application/octet-stream",
+            )
+        },
+    )
+
+    assert response.status_code == 400
+    assert response.json() == {
+        "detail": "Only CSV, TSV, JSON, and NDJSON files are allowed"
+    }
+
+
 def test_reject_non_csv_file():
     response = client.post(
         "/api/files/upload",
@@ -166,7 +238,7 @@ def test_reject_non_csv_file():
 
     assert response.status_code == 400
     assert response.json() == {
-        "detail": "Only CSV, JSON, and NDJSON files are allowed"
+        "detail": "Only CSV, TSV, JSON, and NDJSON files are allowed"
     }
 
 
@@ -513,3 +585,40 @@ def test_upload_passes_verified_principal_sub_to_scoped_workflow():
         kwargs["scope_reader"],
         SqlAlchemyDatasetScopeReader,
     )
+
+
+def test_tsv_upload():
+    tsv_content = (
+        b"variant_id\tchromosome\tposition\tp_value\n"
+        b"rs-tsv-api\t1\t12345\t0.01\n"
+    )
+
+    filename = (
+        f"tsv_api_{uuid4().hex}.tsv"
+    )
+
+    with patch(
+        "app.services.async_upload_service."
+        "process_ingestion_job.delay"
+    ) as queue_task:
+        response = client.post(
+            "/api/files/upload",
+            headers=ADMIN_HEADERS,
+            files={
+                "file": (
+                    filename,
+                    tsv_content,
+                    "text/tab-separated-values",
+                )
+            },
+        )
+
+    assert response.status_code == 202
+
+    data = response.json()
+
+    assert "job_id" in data
+    assert data["status"] == "queued"
+    assert data["message"] == "Ingestion queued"
+
+    queue_task.assert_called_once()

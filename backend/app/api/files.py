@@ -104,7 +104,7 @@ def get_storage_service() -> StorageBackend:
     status_code=202,
     summary="Upload and queue scientific data",
     description=(
-        "Validates and stores a CSV, JSON or NDJSON "
+        "Validates and stores a CSV, TSV, JSON or NDJSON "
         "upload, creates an ingestion job and queues "
         "asynchronous processing."
     ),
@@ -194,7 +194,7 @@ async def upload_file(
         elif error_message.startswith("UPLOAD-002"):
             status_code = 400
             detail = (
-                "Only CSV, JSON, and NDJSON "
+                "Only CSV, TSV, JSON, and NDJSON "
                 "files are allowed"
             )
 

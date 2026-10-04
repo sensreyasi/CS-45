@@ -19,6 +19,7 @@ from app.services.async_upload_service import (
     ),
     [
         ("sample.csv", "csv"),
+        ("sample.tsv", "tsv"),
         ("sample.json", "json"),
         ("sample.ndjson", "ndjson"),
     ],

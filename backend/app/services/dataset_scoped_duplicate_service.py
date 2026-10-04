@@ -18,6 +18,7 @@ COMPLETED_JOB_STATUSES = (
 REUSABLE_JOB_STATUSES = (
     "queued",
     "running",
+    "processing",
     *COMPLETED_JOB_STATUSES,
 )
 
