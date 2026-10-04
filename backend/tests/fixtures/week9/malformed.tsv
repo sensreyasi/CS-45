@@ -1,0 +1,4 @@
+sample_id	age	status	note
+SAMPLE-201	38	active	valid row
+SAMPLE-202	44	inactive
+SAMPLE-203	50	active	extra column	unexpected
