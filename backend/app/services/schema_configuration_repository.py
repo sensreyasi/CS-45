@@ -167,6 +167,41 @@ class SqlAlchemySchemaConfigurationRepository:
 
         return _to_version_response(record)
 
+    def get_configuration_version_for_job(
+        self,
+        configuration_version_id: UUID,
+    ) -> SchemaConfigurationVersionResponse | None:
+        """
+        Resolve an immutable version already attached to a job.
+
+        Previously selected versions remain readable for retry and
+        provenance even when inactive for new uploads.
+        """
+
+        normalised_id = _normalise_uuid(
+            configuration_version_id
+        )
+
+        record = self.database_session.scalar(
+            select(
+                SchemaConfigurationVersionRecord
+            )
+            .options(
+                selectinload(
+                    SchemaConfigurationVersionRecord.fields
+                )
+            )
+            .where(
+                SchemaConfigurationVersionRecord.id
+                == normalised_id
+            )
+        )
+
+        if record is None:
+            return None
+
+        return _to_version_response(record)
+
     def create_configuration(
         self,
         principal_sub: str,

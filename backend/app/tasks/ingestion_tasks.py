@@ -4,6 +4,7 @@ import tempfile
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any, BinaryIO
+from uuid import UUID
 
 from sqlalchemy import select
 
@@ -40,6 +41,12 @@ from app.services.result_storage_service import (
 from app.services.s3_storage_service import (
     S3StorageService,
 )
+from app.services.schema_configuration_repository import (
+    SqlAlchemySchemaConfigurationRepository,
+)
+from app.services.schema_configuration_validator import (
+    schema_configuration_to_validation_config,
+)
 from app.services.secure_intake_service import (
     StorageBackend,
 )
@@ -51,11 +58,71 @@ logger = logging.getLogger(__name__)
 
 SUPPORTED_FORMATS = {
     ".csv": "csv",
+    ".tsv": "tsv",
     ".json": "json",
     ".ndjson": "ndjson",
 }
 
 BATCH_SIZE = 1000
+
+
+def _resolve_job_validation_config(
+    database_session,
+    job,
+) -> ValidationConfig:
+    """
+    Resolve the immutable schema version selected for a job.
+
+    Legacy jobs without a schema version continue using their stored
+    validation configuration.
+    """
+
+    selected_version_id = getattr(
+        job,
+        "schema_configuration_version_id",
+        None,
+    )
+
+    if selected_version_id is None:
+        return ValidationConfig.model_validate(
+            job.validation_config
+            or (
+                default_scientific_validation_config()
+                .model_dump(mode="json")
+            )
+        )
+
+    try:
+        version_id = UUID(
+            str(selected_version_id)
+        )
+    except (TypeError, ValueError) as error:
+        raise ValueError(
+            "Ingestion job references an invalid "
+            "schema configuration version"
+        ) from error
+
+    repository = (
+        SqlAlchemySchemaConfigurationRepository(
+            database_session
+        )
+    )
+    version = (
+        repository.get_configuration_version_for_job(
+            version_id
+        )
+    )
+
+    if version is None:
+        raise ValueError(
+            "Ingestion job references a missing "
+            "schema configuration version"
+        )
+
+    return schema_configuration_to_validation_config(
+        version,
+        require_active=False,
+    )
 
 
 def _detect_source_format(
@@ -561,12 +628,9 @@ def _run_ingestion_job(
         )
 
         validation_config = (
-            ValidationConfig.model_validate(
-                job.validation_config
-                or (
-                    default_scientific_validation_config()
-                    .model_dump(mode="json")
-                )
+            _resolve_job_validation_config(
+                database_session=database_session,
+                job=job,
             )
         )
 

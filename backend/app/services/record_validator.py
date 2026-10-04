@@ -410,12 +410,82 @@ def validate_record_with_config(
     structured validation errors.
     """
 
-    transformed = transform_record(
-        record,
-        config,
-    )
-
     errors: list[dict[str, Any]] = []
+
+    for source_name, target_name in (
+        config.transformations.rename_columns.items()
+    ):
+        if (
+            source_name != target_name
+            and source_name in record
+            and target_name in record
+        ):
+            errors.append(
+                _make_error(
+                    field_path=source_name,
+                    reason_code=(
+                        "FIELD_MAPPING_FAILED"
+                    ),
+                    message=(
+                        "Source and target fields "
+                        "are both present"
+                    ),
+                    value=record.get(source_name),
+                )
+            )
+
+    if errors:
+        return {
+            "accepted": False,
+            "record": deepcopy(dict(record)),
+            "errors": errors,
+        }
+
+    try:
+        transformed = transform_record(
+            record,
+            config,
+        )
+    except (TypeError, ValueError):
+        return {
+            "accepted": False,
+            "record": deepcopy(dict(record)),
+            "errors": [
+                _make_error(
+                    field_path="$",
+                    reason_code=(
+                        "TRANSFORMATION_FAILED"
+                    ),
+                    message=(
+                        "Configured transformation failed"
+                    ),
+                )
+            ],
+        }
+
+    if (
+        config.reject_unexpected_columns
+        and config.expected_columns
+    ):
+        expected_columns = set(
+            config.expected_columns
+        )
+
+        for field_name in transformed:
+            if field_name not in expected_columns:
+                errors.append(
+                    _make_error(
+                        field_path=field_name,
+                        reason_code=(
+                            "UNEXPECTED_FIELD"
+                        ),
+                        message=(
+                            "Field is not declared "
+                            "by the schema configuration"
+                        ),
+                        value=transformed[field_name],
+                    )
+                )
 
     required_field_paths = set(
         config.required_columns
@@ -431,7 +501,9 @@ def validate_record_with_config(
             errors.append(
                 _make_error(
                     field_path=field_path,
-                    reason_code="REQUIRED_FIELD",
+                    reason_code=(
+                        config.missing_required_reason_code
+                    ),
                     message=(
                         "Required field is missing"
                     ),
@@ -455,7 +527,9 @@ def validate_record_with_config(
                 errors.append(
                     _make_error(
                         field_path=field_path,
-                        reason_code="REQUIRED_FIELD",
+                        reason_code=(
+                        config.missing_required_reason_code
+                    ),
                         message=(
                             "Required field is missing"
                         ),

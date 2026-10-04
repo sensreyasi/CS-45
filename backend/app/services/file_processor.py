@@ -46,6 +46,7 @@ class UnsupportedFileFormatError(ValueError):
 def iterate_records(
     file_location: str | Path,
     source_format: str,
+    validation_config: dict[str, Any] | None = None,
 ) -> Iterator[dict[str, Any]]:
     """
     Select the correct reader for the source format.
@@ -62,8 +63,44 @@ def iterate_records(
     )
 
     if normalised_format == "csv":
+        required_columns = None
+
+        if validation_config is not None:
+            configured_source_columns = (
+                validation_config.get(
+                    "source_required_columns"
+                )
+            )
+            configured_target_columns = (
+                validation_config.get(
+                    "required_columns"
+                )
+            )
+
+            if isinstance(
+                configured_source_columns,
+                list,
+            ) and configured_source_columns:
+                required_columns = [
+                    str(column)
+                    for column in (
+                        configured_source_columns
+                    )
+                ]
+            elif isinstance(
+                configured_target_columns,
+                list,
+            ):
+                required_columns = [
+                    str(column)
+                    for column in (
+                        configured_target_columns
+                    )
+                ]
+
         yield from iterate_csv_records(
-            file_location
+            file_location,
+            required_columns=required_columns,
         )
         return
 
@@ -224,6 +261,7 @@ def process_file(
     records = iterate_records(
         file_location=file_location,
         source_format=source_format,
+        validation_config=validation_config,
     )
 
     for batch_number, batch in enumerate(
