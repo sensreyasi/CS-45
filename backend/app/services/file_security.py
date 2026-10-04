@@ -13,6 +13,7 @@ from fastapi import UploadFile
 
 ALLOWED_EXTENSIONS = {
     ".csv",
+    ".tsv",
     ".json",
     ".ndjson",
 }
@@ -24,6 +25,11 @@ ALLOWED_CONTENT_TYPES_BY_EXTENSION = {
         "application/vnd.ms-excel",
         "text/plain",
     },
+    ".tsv": {
+        "text/tab-separated-values",
+        "text/tsv",
+        "text/plain",
+    },
     ".json": {
         "application/json",
         "text/json",
@@ -33,6 +39,7 @@ ALLOWED_CONTENT_TYPES_BY_EXTENSION = {
         "application/x-ndjson",
         "application/ndjson",
         "application/json",
+        "application/octet-stream",
         "text/plain",
     },
 }
@@ -73,6 +80,7 @@ def detect_source_format(filename: str) -> str:
 
     formats = {
         ".csv": "csv",
+        ".tsv": "tsv",
         ".json": "json",
         ".ndjson": "ndjson",
     }
@@ -80,7 +88,7 @@ def detect_source_format(filename: str) -> str:
     if extension not in formats:
         raise FileSecurityError(
             "UPLOAD-002: Unsupported file extension. "
-            "Only .csv, .json and .ndjson files are allowed."
+            "Only .csv, .tsv, .json and .ndjson files are allowed."
         )
 
     return formats[extension]
@@ -97,8 +105,22 @@ def validate_extension(filename: str) -> None:
     if extension not in ALLOWED_EXTENSIONS:
         raise FileSecurityError(
             "UPLOAD-002: Unsupported file extension. "
-            "Only .csv, .json and .ndjson files are allowed."
+            "Only .csv, .tsv, .json and .ndjson files are allowed."
         )
+
+
+def _normalise_content_type(
+    content_type: str | None,
+) -> str:
+    if not content_type:
+        return ""
+
+    return (
+        content_type
+        .split(";", 1)[0]
+        .strip()
+        .lower()
+    )
 
 
 def validate_content_type(
@@ -108,11 +130,8 @@ def validate_content_type(
     if not content_type:
         return
 
-    normalised_type = (
+    normalised_type = _normalise_content_type(
         content_type
-        .split(";", 1)[0]
-        .strip()
-        .lower()
     )
 
     if normalised_type not in ALLOWED_CONTENT_TYPES:
@@ -354,6 +373,45 @@ def validate_ndjson_structure(text: str) -> None:
         )
 
 
+def _validate_ndjson_fallback_line(
+    line: str,
+    line_number: int,
+) -> bool:
+    """
+    Validate one NDJSON line when the client sends
+    the generic application/octet-stream MIME type.
+
+    Returns True when the line contains a record and
+    False for a blank line.
+    """
+
+    stripped = line.strip()
+
+    if not stripped:
+        return False
+
+    validate_record_size(
+        stripped.encode("utf-8")
+    )
+
+    try:
+        payload = json.loads(stripped)
+
+    except json.JSONDecodeError as exc:
+        raise FileSecurityError(
+            "UPLOAD-012: Invalid NDJSON record "
+            f"at line {line_number}."
+        ) from exc
+
+    if not isinstance(payload, dict):
+        raise FileSecurityError(
+            "UPLOAD-012: NDJSON record must be "
+            f"a JSON object at line {line_number}."
+        )
+
+    return True
+
+
 def calculate_sha256(content: bytes) -> str:
     return hashlib.sha256(content).hexdigest()
 
@@ -384,9 +442,25 @@ async def validate_uploaded_file(
         original_filename
     )
 
+    normalised_content_type = (
+        _normalise_content_type(
+            file.content_type
+        )
+    )
+
+    validate_ndjson_fallback = (
+        source_format == "ndjson"
+        and normalised_content_type
+        == "application/octet-stream"
+    )
+
     checksum = hashlib.sha256()
     size_bytes = 0
     contains_text = False
+
+    ndjson_pending_text = ""
+    ndjson_line_number = 0
+    ndjson_record_count = 0
 
     decoder = codecs.getincrementaldecoder(
         "utf-8-sig"
@@ -443,6 +517,41 @@ async def validate_uploaded_file(
             if decoded_text.strip():
                 contains_text = True
 
+            if validate_ndjson_fallback:
+                ndjson_pending_text += (
+                    decoded_text
+                )
+
+                while "\n" in ndjson_pending_text:
+                    (
+                        line,
+                        ndjson_pending_text,
+                    ) = ndjson_pending_text.split(
+                        "\n",
+                        1,
+                    )
+
+                    ndjson_line_number += 1
+
+                    if _validate_ndjson_fallback_line(
+                        line,
+                        ndjson_line_number,
+                    ):
+                        ndjson_record_count += 1
+
+                if (
+                    len(
+                        ndjson_pending_text.encode(
+                            "utf-8"
+                        )
+                    )
+                    > MAX_RECORD_SIZE_BYTES
+                ):
+                    raise FileSecurityError(
+                        "UPLOAD-010: Record exceeds the "
+                        "configured maximum record size."
+                    )
+
         try:
             final_text = decoder.decode(
                 b"",
@@ -457,6 +566,23 @@ async def validate_uploaded_file(
 
         if final_text.strip():
             contains_text = True
+
+        if validate_ndjson_fallback:
+            ndjson_pending_text += final_text
+
+            if ndjson_pending_text:
+                ndjson_line_number += 1
+
+                if _validate_ndjson_fallback_line(
+                    ndjson_pending_text,
+                    ndjson_line_number,
+                ):
+                    ndjson_record_count += 1
+
+            if ndjson_record_count == 0:
+                raise FileSecurityError(
+                    "UPLOAD-004: Empty files are not allowed."
+                )
 
         if size_bytes == 0 or not contains_text:
             raise FileSecurityError(

@@ -1,5 +1,6 @@
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     Column,
     DateTime,
@@ -22,7 +23,11 @@ class Dataset(Base):
     id = Column(Integer, primary_key=True)
     name = Column(String(255), nullable=False)
     description = Column(Text, nullable=True)
-    owner = Column(String(255), nullable=True)
+    owner = Column(
+        String(255),
+        nullable=False,
+        index=True,
+    )
     created_at = Column(
         DateTime(timezone=True),
         nullable=False,
@@ -41,6 +46,69 @@ class Dataset(Base):
         back_populates="dataset",
         cascade="all, delete-orphan",
         passive_deletes=True,
+    )
+
+    permissions = relationship(
+        "DatasetPermission",
+        back_populates="dataset",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
+class DatasetPermission(Base):
+    """Explicit identity permission for one dataset."""
+
+    __tablename__ = "dataset_permissions"
+
+    id = Column(Integer, primary_key=True)
+
+    dataset_id = Column(
+        Integer,
+        ForeignKey("datasets.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+
+    subject = Column(
+        String(255),
+        nullable=False,
+        index=True,
+    )
+
+    permission = Column(
+        String(16),
+        nullable=False,
+        server_default="READ",
+    )
+
+    granted_by = Column(
+        String(255),
+        nullable=False,
+    )
+
+    created_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "dataset_id",
+            "subject",
+            "permission",
+            name="uq_dataset_permissions_dataset_subject_permission",
+        ),
+        CheckConstraint(
+            "permission IN ('READ')",
+            name="ck_dataset_permissions_permission",
+        ),
+    )
+
+    dataset = relationship(
+        "Dataset",
+        back_populates="permissions",
     )
 
 
@@ -110,10 +178,7 @@ class FileAsset(Base):
         Integer,
         ForeignKey(
             "dataset_versions.id",
-            name=(
-                "fk_file_assets_dataset_version_id_"
-                "dataset_versions"
-            ),
+            name=("fk_file_assets_dataset_version_id_dataset_versions"),
             ondelete="SET NULL",
         ),
         nullable=True,
@@ -161,6 +226,265 @@ class FileAsset(Base):
     )
 
 
+class SchemaConfiguration(Base):
+    """Named reusable schema configuration."""
+
+    __tablename__ = "schema_configurations"
+
+    id = Column(
+        UUID(as_uuid=False),
+        primary_key=True,
+    )
+    name = Column(
+        String(255),
+        nullable=False,
+    )
+    description = Column(Text, nullable=True)
+    created_by = Column(
+        String(255),
+        nullable=False,
+        index=True,
+    )
+    is_active = Column(
+        Boolean,
+        nullable=False,
+        server_default="true",
+    )
+    active_version_id = Column(
+        UUID(as_uuid=False),
+        ForeignKey(
+            "schema_configuration_versions.id",
+            name="fk_schema_configs_active_version",
+            ondelete="SET NULL",
+            use_alter=True,
+        ),
+        nullable=True,
+        index=True,
+    )
+    created_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "created_by",
+            "name",
+            name=("uq_schema_configurations_created_by_name"),
+        ),
+    )
+
+    versions = relationship(
+        "SchemaConfigurationVersion",
+        back_populates="configuration",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        foreign_keys=("SchemaConfigurationVersion.configuration_id"),
+    )
+
+    active_version = relationship(
+        "SchemaConfigurationVersion",
+        foreign_keys=[active_version_id],
+        post_update=True,
+    )
+
+
+class SchemaConfigurationVersion(Base):
+    """Immutable snapshot of a schema configuration."""
+
+    __tablename__ = "schema_configuration_versions"
+
+    id = Column(
+        UUID(as_uuid=False),
+        primary_key=True,
+    )
+    configuration_id = Column(
+        UUID(as_uuid=False),
+        ForeignKey(
+            "schema_configurations.id",
+            ondelete="CASCADE",
+        ),
+        nullable=False,
+        index=True,
+    )
+    version_number = Column(
+        Integer,
+        nullable=False,
+    )
+    description = Column(Text, nullable=True)
+    format = Column(
+        String(16),
+        nullable=False,
+    )
+    delimiter = Column(
+        String(1),
+        nullable=True,
+    )
+    has_header = Column(
+        Boolean,
+        nullable=False,
+        server_default="true",
+    )
+    encoding = Column(
+        String(50),
+        nullable=False,
+        server_default="utf-8",
+    )
+    validation_rules = Column(
+        JSONB,
+        nullable=False,
+        default=list,
+        server_default="[]",
+    )
+    transformations = Column(
+        JSONB,
+        nullable=False,
+        default=list,
+        server_default="[]",
+    )
+    is_active = Column(
+        Boolean,
+        nullable=False,
+        server_default="true",
+    )
+    created_by = Column(
+        String(255),
+        nullable=False,
+    )
+    created_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "configuration_id",
+            "version_number",
+            name=("uq_schema_configuration_versions_configuration_version"),
+        ),
+        CheckConstraint(
+            "version_number >= 1",
+            name=("ck_schema_configuration_versions_version_positive"),
+        ),
+        CheckConstraint(
+            ("format IN ('CSV', 'TSV', 'JSON', 'NDJSON')"),
+            name=("ck_schema_configuration_versions_format"),
+        ),
+        CheckConstraint(
+            (
+                "(format = 'TSV' AND delimiter = "
+                "E'\\t') OR "
+                "(format = 'CSV' AND "
+                "(delimiter IS NULL OR "
+                "char_length(delimiter) = 1)) OR "
+                "(format IN ('JSON', 'NDJSON') "
+                "AND delimiter IS NULL)"
+            ),
+            name=("ck_schema_configuration_versions_delimiter"),
+        ),
+    )
+
+    configuration = relationship(
+        "SchemaConfiguration",
+        back_populates="versions",
+        foreign_keys=[configuration_id],
+    )
+
+    fields = relationship(
+        "SchemaField",
+        back_populates="configuration_version",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="SchemaField.position",
+    )
+
+    ingestion_jobs = relationship(
+        "IngestionJob",
+        back_populates="schema_configuration_version",
+        passive_deletes=True,
+    )
+
+
+class SchemaField(Base):
+    """Ordered source-to-target field mapping."""
+
+    __tablename__ = "schema_fields"
+
+    id = Column(Integer, primary_key=True)
+    configuration_version_id = Column(
+        UUID(as_uuid=False),
+        ForeignKey(
+            "schema_configuration_versions.id",
+            ondelete="CASCADE",
+        ),
+        nullable=False,
+        index=True,
+    )
+    position = Column(
+        Integer,
+        nullable=False,
+    )
+    source_name = Column(
+        String(255),
+        nullable=False,
+    )
+    target_name = Column(
+        String(255),
+        nullable=False,
+    )
+    data_type = Column(
+        String(32),
+        nullable=False,
+    )
+    required = Column(
+        Boolean,
+        nullable=False,
+        server_default="false",
+    )
+    nullable = Column(
+        Boolean,
+        nullable=False,
+        server_default="true",
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "configuration_version_id",
+            "position",
+            name=("uq_schema_fields_version_position"),
+        ),
+        UniqueConstraint(
+            "configuration_version_id",
+            "source_name",
+            name=("uq_schema_fields_version_source"),
+        ),
+        UniqueConstraint(
+            "configuration_version_id",
+            "target_name",
+            name=("uq_schema_fields_version_target"),
+        ),
+        CheckConstraint(
+            "position >= 1",
+            name="ck_schema_fields_position_positive",
+        ),
+        CheckConstraint(
+            ("data_type IN ('string', 'integer', 'float', 'boolean')"),
+            name="ck_schema_fields_data_type",
+        ),
+        CheckConstraint(
+            "NOT required OR NOT nullable",
+            name=("ck_schema_fields_required_not_nullable"),
+        ),
+    )
+
+    configuration_version = relationship(
+        "SchemaConfigurationVersion",
+        back_populates="fields",
+    )
+
+
 class IngestionJob(Base):
     __tablename__ = "ingestion_jobs"
 
@@ -172,6 +496,16 @@ class IngestionJob(Base):
         Integer,
         ForeignKey("file_assets.id", ondelete="CASCADE"),
         nullable=False,
+        index=True,
+    )
+    schema_configuration_version_id = Column(
+        UUID(as_uuid=False),
+        ForeignKey(
+            "schema_configuration_versions.id",
+            name=("fk_ingestion_jobs_schema_configuration_version_id"),
+            ondelete="RESTRICT",
+        ),
+        nullable=True,
         index=True,
     )
     status = Column(
@@ -279,6 +613,11 @@ class IngestionJob(Base):
     file_asset = relationship(
         "FileAsset",
         back_populates="jobs",
+    )
+
+    schema_configuration_version = relationship(
+        "SchemaConfigurationVersion",
+        back_populates="ingestion_jobs",
     )
 
     accepted_rows = relationship(

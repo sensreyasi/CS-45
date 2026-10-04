@@ -5,6 +5,7 @@ import logging
 import os
 import tempfile
 from pathlib import Path
+from uuid import UUID
 
 from fastapi import (
     APIRouter,
@@ -18,7 +19,8 @@ from fastapi import (
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
-from app.auth.security import require_role
+from app.auth.authorization_contract import Principal
+from app.auth.security import require_principal_role
 from app.database.connection import get_db
 from app.schemas.async_ingestion import (
     QueuedIngestionResponse,
@@ -28,7 +30,11 @@ from app.schemas.validation_config import (
 )
 from app.services.async_upload_service import (
     IngestionQueueError,
-    create_and_queue_ingestion,
+    UploadLockUnavailableError,
+    create_and_queue_ingestion_scoped,
+)
+from app.services.dataset_permission_service import (
+    SqlAlchemyDatasetScopeReader,
 )
 from app.services.file_security import (
     FileSecurityError,
@@ -99,15 +105,14 @@ def get_storage_service() -> StorageBackend:
     status_code=202,
     summary="Upload and queue scientific data",
     description=(
-        "Validates and stores a CSV, JSON or NDJSON "
+        "Validates and stores a CSV, TSV, JSON or NDJSON "
         "upload, creates an ingestion job and queues "
         "asynchronous processing."
     ),
     responses={
         200: {
             "description": (
-                "An identical completed ingestion "
-                "already exists"
+                "An identical ingestion already exists"
             )
         },
         400: {
@@ -146,8 +151,13 @@ async def upload_file(
     validation_config: str | None = Form(
         default=None
     ),
+    schema_configuration_version_id: UUID | None = Form(
+        default=None
+    ),
     database_session: Session = Depends(get_db),
-    current_user: dict = Depends(require_role("ADMIN")),
+    principal: Principal = Depends(
+        require_principal_role("ADMIN")
+    ),
     storage_service: StorageBackend = Depends(
         get_storage_service
     ),
@@ -188,7 +198,7 @@ async def upload_file(
         elif error_message.startswith("UPLOAD-002"):
             status_code = 400
             detail = (
-                "Only CSV, JSON, and NDJSON "
+                "Only CSV, TSV, JSON, and NDJSON "
                 "files are allowed"
             )
 
@@ -242,7 +252,11 @@ async def upload_file(
         ) from error
 
     try:
-        queue_result = create_and_queue_ingestion(
+        scope_reader = SqlAlchemyDatasetScopeReader(
+            database_session
+        )
+
+        queue_result = await create_and_queue_ingestion_scoped(
             database_session=database_session,
             original_filename=(
                 storage_metadata[
@@ -268,8 +282,19 @@ async def upload_file(
                 is not None
                 else None
             ),
+            schema_configuration_version_id=(
+                schema_configuration_version_id
+            ),
             storage_service=storage_service,
+            subject=principal.sub,
+            scope_reader=scope_reader,
         )
+
+    except UploadLockUnavailableError as error:
+        raise HTTPException(
+            status_code=503,
+            detail="Upload is temporarily unavailable",
+        ) from error
 
     except IngestionQueueError as error:
         raise HTTPException(
@@ -296,7 +321,7 @@ async def upload_file(
             job_id=queue_result.job_id,
             status=queue_result.status,
             message=(
-                "Identical completed ingestion "
+                "Identical ingestion "
                 "already exists"
             ),
         )

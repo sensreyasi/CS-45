@@ -226,3 +226,29 @@ def test_reject_mismatched_content_type(tmp_path):
                 service,
             )
         )
+
+
+def test_store_tsv_upload(tmp_path):
+    content = (
+        b"variant_id\tposition\n"
+        b"rs123\t123\n"
+    )
+
+    upload = make_upload(
+        "variants.tsv",
+        content,
+        "text/tab-separated-values",
+    )
+
+    service = LocalStorageService(tmp_path)
+
+    result = asyncio.run(
+        store_secure_raw_upload(
+            upload,
+            service,
+        )
+    )
+
+    assert result["source_format"] == "tsv"
+    assert result["storage_key"].endswith(".tsv")
+    assert result["size_bytes"] == len(content)

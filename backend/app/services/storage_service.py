@@ -19,6 +19,7 @@ MAX_UPLOAD_SIZE_BYTES = (
 
 ALLOWED_FORMATS = {
     ".csv": "csv",
+    ".tsv": "tsv",
     ".json": "json",
     ".ndjson": "ndjson",
 }
@@ -38,7 +39,7 @@ def detect_source_format(filename: str) -> str:
     if extension not in ALLOWED_FORMATS:
         raise StorageError(
             "Unsupported source format. "
-            "Only CSV, JSON and NDJSON are allowed."
+            "Only CSV, TSV, JSON and NDJSON are allowed."
         )
 
     return ALLOWED_FORMATS[extension]
@@ -49,6 +50,7 @@ def generate_storage_key(
 ) -> str:
     if source_format not in {
         "csv",
+        "tsv",
         "json",
         "ndjson",
     }:

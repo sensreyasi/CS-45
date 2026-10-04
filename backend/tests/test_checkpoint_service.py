@@ -436,3 +436,88 @@ def test_job_progress_status_and_result_locations():
             )
 
         database_session.close()
+
+
+def test_retry_preserves_validation_config_and_job_identity():
+    database_session = SessionLocal()
+    dataset_id = None
+
+    try:
+        dataset_id, job_id = create_test_job(
+            database_session
+        )
+
+        original_job = database_session.get(
+            IngestionJob,
+            job_id,
+        )
+
+        assert original_job is not None
+
+        original_config = {
+            "week9_test_configuration": "config-A",
+            "required_columns": [
+                "variant_id",
+                "chromosome",
+                "position",
+                "p_value",
+            ],
+        }
+
+        original_job.validation_config = dict(
+            original_config
+        )
+
+        database_session.add(original_job)
+        database_session.commit()
+        database_session.refresh(original_job)
+
+        original_file_id = original_job.file_id
+
+        failed_job = update_job_status(
+            database_session=database_session,
+            job_id=job_id,
+            status="failed",
+            error_message="Week 9 retry test",
+        )
+
+        assert failed_job.status == "failed"
+        assert (
+            failed_job.validation_config
+            == original_config
+        )
+
+        retry_job = prepare_job_retry(
+            database_session=database_session,
+            job_id=job_id,
+        )
+
+        assert str(retry_job.job_id) == job_id
+        assert retry_job.file_id == original_file_id
+        assert retry_job.status == "queued"
+        assert retry_job.retry_count == 1
+
+        assert (
+            retry_job.validation_config
+            == original_config
+        )
+
+        job_count = database_session.scalar(
+            select(
+                func.count(IngestionJob.job_id)
+            ).where(
+                IngestionJob.file_id
+                == original_file_id
+            )
+        )
+
+        assert job_count == 1
+
+    finally:
+        if dataset_id is not None:
+            remove_test_dataset(
+                database_session,
+                dataset_id,
+            )
+
+        database_session.close()

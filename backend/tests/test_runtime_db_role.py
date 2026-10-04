@@ -146,6 +146,43 @@ def test_runtime_role_has_schema_usage_without_create():
         connection.close()
 
 
+
+def test_runtime_role_can_access_dataset_permissions():
+    connection = runtime_connection()
+
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT dataset_id, subject, permission
+                FROM dataset_permissions
+                LIMIT 0
+                """
+            )
+    finally:
+        connection.close()
+
+
+def test_runtime_role_can_use_dataset_permission_sequence():
+    connection = runtime_connection()
+
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT has_sequence_privilege(
+                    current_user,
+                    'dataset_permissions_id_seq',
+                    'USAGE'
+                )
+                """
+            )
+
+            assert cursor.fetchone() == (True,)
+    finally:
+        connection.close()
+
+
 def test_runtime_role_cannot_create_schema_objects():
     assert_runtime_ddl_denied(
         """

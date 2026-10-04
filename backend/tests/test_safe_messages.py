@@ -56,6 +56,8 @@ def test_stack_trace_is_not_exposed():
     assert "Traceback" not in safe_message
     assert "/app/services/parser.py" not in safe_message
     assert "line 42" not in safe_message
+    assert "process_record()" not in safe_message
+    assert "ValueError" not in safe_message
 
 
 def test_password_is_redacted():
@@ -73,6 +75,24 @@ def test_bearer_token_is_redacted():
     safe_message = sanitise_rejection_message(message)
 
     assert "very-secret-token-123" not in safe_message
+    assert "[redacted]" in safe_message
+
+
+def test_api_key_is_redacted():
+    message = "Request failed api_key=abc123-super-secret-key"
+
+    safe_message = sanitise_rejection_message(message)
+
+    assert "abc123-super-secret-key" not in safe_message
+    assert "[redacted]" in safe_message
+
+
+def test_generic_token_is_redacted():
+    message = "Validation failed token=my-private-token-987"
+
+    safe_message = sanitise_rejection_message(message)
+
+    assert "my-private-token-987" not in safe_message
     assert "[redacted]" in safe_message
 
 

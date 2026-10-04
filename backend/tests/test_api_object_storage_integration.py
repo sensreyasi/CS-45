@@ -351,6 +351,195 @@ def test_database_failure_removes_raw_storage_object(
         )
 
 
+
+def test_lock_timeout_removes_current_raw_storage_object(
+    monkeypatch,
+):
+    storage = FakeStorageService()
+
+    app.dependency_overrides[
+        get_storage_service
+    ] = lambda: storage
+
+    class TimeoutScopedUploadLock:
+        def __init__(self, **kwargs):
+            del kwargs
+
+        async def acquire(self):
+            raise TimeoutError(
+                "forced upload lock timeout"
+            )
+
+        def release(self):
+            raise AssertionError(
+                "release must not run for an unacquired lock"
+            )
+
+    monkeypatch.setattr(
+        "app.services.async_upload_service."
+        "PostgresScopedUploadLock",
+        TimeoutScopedUploadLock,
+    )
+
+    failure_client = TestClient(
+        app,
+        raise_server_exceptions=False,
+    )
+
+    unique_name = (
+        f"e2e_lock_timeout_{uuid4().hex}"
+    )
+
+    content = b"""[
+        {
+            "variant_id": "rs-lock-timeout-1",
+            "chromosome": "1",
+            "position": 12345,
+            "p_value": 0.05
+        }
+    ]"""
+
+    try:
+        response = failure_client.post(
+            "/api/files/upload",
+            headers=ADMIN_HEADERS,
+            files={
+                "file": (
+                    f"{unique_name}.json",
+                    content,
+                    "application/json",
+                )
+            },
+        )
+
+        assert response.status_code == 503
+        assert response.json() == {
+            "detail": "Upload is temporarily unavailable"
+        }
+
+        # The raw object belongs only to this failed request
+        # and must not remain orphaned.
+        assert storage.objects == {}
+
+    finally:
+        app.dependency_overrides.pop(
+            get_storage_service,
+            None,
+        )
+
+
+def test_lock_cleanup_failure_does_not_mask_lock_error(
+    monkeypatch,
+    caplog,
+):
+    storage = FakeStorageService()
+
+    app.dependency_overrides[
+        get_storage_service
+    ] = lambda: storage
+
+    class TimeoutScopedUploadLock:
+        def __init__(self, **kwargs):
+            del kwargs
+
+        async def acquire(self):
+            raise TimeoutError(
+                "forced upload lock timeout"
+            )
+
+        def release(self):
+            raise AssertionError(
+                "release must not run for an unacquired lock"
+            )
+
+    monkeypatch.setattr(
+        "app.services.async_upload_service."
+        "PostgresScopedUploadLock",
+        TimeoutScopedUploadLock,
+    )
+
+    def fail_cleanup(storage_key):
+        del storage_key
+        raise StorageError(
+            "forced raw cleanup failure"
+        )
+
+    monkeypatch.setattr(
+        storage,
+        "delete_object",
+        fail_cleanup,
+    )
+
+    failure_client = TestClient(
+        app,
+        raise_server_exceptions=False,
+    )
+
+    unique_name = (
+        f"e2e_lock_cleanup_failure_{uuid4().hex}"
+    )
+
+    content = b"""[
+        {
+            "variant_id": "rs-lock-cleanup-1",
+            "chromosome": "1",
+            "position": 12345,
+            "p_value": 0.05
+        }
+    ]"""
+
+    try:
+        with caplog.at_level(
+            "ERROR",
+            logger=(
+                "app.services."
+                "async_upload_service"
+            ),
+        ):
+            response = failure_client.post(
+                "/api/files/upload",
+                headers=ADMIN_HEADERS,
+                files={
+                    "file": (
+                        f"{unique_name}.json",
+                        content,
+                        "application/json",
+                    )
+                },
+            )
+
+        # Cleanup failure must not replace the
+        # original lock-acquisition response.
+        assert response.status_code == 503
+        assert response.json() == {
+            "detail": "Upload is temporarily unavailable"
+        }
+
+        assert (
+            "Failed to remove raw upload after "
+            "upload lock acquisition failure"
+            in caplog.text
+        )
+
+    finally:
+        app.dependency_overrides.pop(
+            get_storage_service,
+            None,
+        )
+
+
+def test_upload_openapi_duplicate_response_is_status_neutral():
+    schema = app.openapi()
+
+    description = (
+        schema["paths"]["/api/files/upload"]
+        ["post"]["responses"]["200"]["description"]
+    )
+
+    assert description == (
+        "An identical ingestion already exists"
+    )
+
 def test_result_upload_failure_removes_partial_result():
     storage = FakeStorageService(
         fail_on_suffix="rejected.ndjson"
@@ -474,6 +663,188 @@ def test_result_upload_failure_removes_partial_result():
                 job.rejected_output_location
                 is None
             )
+
+    finally:
+        app.dependency_overrides.pop(
+            get_storage_service,
+            None,
+        )
+
+        if dataset_id is not None:
+            with SessionLocal() as database_session:
+                dataset = database_session.get(
+                    Dataset,
+                    dataset_id,
+                )
+
+                if dataset is not None:
+                    database_session.delete(dataset)
+                    database_session.commit()
+
+
+def test_identical_retry_reuses_single_raw_storage_object():
+    storage = FakeStorageService()
+
+    app.dependency_overrides[
+        get_storage_service
+    ] = lambda: storage
+
+    unique_name = (
+        f"w9_raw_reuse_{uuid4().hex}"
+    )
+    filename = f"{unique_name}.json"
+
+    content = (
+        b'[{"variant_id":"rs-w9-reuse",'
+        b'"chromosome":"1","position":100,'
+        b'"p_value":0.01}]'
+    )
+
+    dataset_id = None
+
+    try:
+        with patch(
+            "app.services.async_upload_service."
+            "process_ingestion_job.delay"
+        ) as first_queue:
+            first_response = client.post(
+                "/api/files/upload",
+                headers=ADMIN_HEADERS,
+                files={
+                    "file": (
+                        filename,
+                        content,
+                        "application/json",
+                    )
+                },
+            )
+
+        assert first_response.status_code == 202
+
+        first_job_id = first_response.json()["job_id"]
+
+        first_queue.assert_called_once_with(
+            first_job_id
+        )
+
+        raw_keys = [
+            key
+            for key in storage.objects
+            if key.startswith("raw/")
+        ]
+
+        assert len(raw_keys) == 1
+
+        original_raw_key = raw_keys[0]
+
+        assert (
+            storage.objects[original_raw_key]
+            == content
+        )
+
+        with SessionLocal() as database_session:
+            first_job = database_session.get(
+                IngestionJob,
+                first_job_id,
+            )
+
+            assert first_job is not None
+
+            first_file = database_session.get(
+                FileAsset,
+                first_job.file_id,
+            )
+
+            assert first_file is not None
+
+            dataset_id = first_file.dataset_id
+
+            # A failed job is retryable rather than reusable
+            # as a duplicate, so the second upload creates
+            # another job while reusing the same raw file.
+            first_job.status = "failed"
+            database_session.commit()
+
+        with patch(
+            "app.services.async_upload_service."
+            "process_ingestion_job.delay"
+        ) as second_queue:
+            second_response = client.post(
+                "/api/files/upload",
+                headers=ADMIN_HEADERS,
+                files={
+                    "file": (
+                        filename,
+                        content,
+                        "application/json",
+                    )
+                },
+            )
+
+        assert second_response.status_code == 202
+
+        second_job_id = second_response.json()["job_id"]
+
+        assert second_job_id != first_job_id
+
+        second_queue.assert_called_once_with(
+            second_job_id
+        )
+
+        raw_keys = [
+            key
+            for key in storage.objects
+            if key.startswith("raw/")
+        ]
+
+        # The second request temporarily stores another
+        # object, but it must be removed after the existing
+        # FileAsset/raw object is selected for reuse.
+        assert raw_keys == [original_raw_key]
+
+        assert (
+            storage.objects[original_raw_key]
+            == content
+        )
+
+        with SessionLocal() as database_session:
+            file_assets = database_session.scalars(
+                select(FileAsset).where(
+                    FileAsset.dataset_id
+                    == dataset_id
+                )
+            ).all()
+
+            jobs = database_session.scalars(
+                select(IngestionJob)
+                .join(
+                    FileAsset,
+                    IngestionJob.file_id
+                    == FileAsset.id,
+                )
+                .where(
+                    FileAsset.dataset_id
+                    == dataset_id
+                )
+            ).all()
+
+            assert len(file_assets) == 1
+            assert len(jobs) == 2
+
+            assert {
+                str(job.job_id)
+                for job in jobs
+            } == {
+                first_job_id,
+                second_job_id,
+            }
+
+            assert {
+                job.file_id
+                for job in jobs
+            } == {
+                file_assets[0].id
+            }
 
     finally:
         app.dependency_overrides.pop(

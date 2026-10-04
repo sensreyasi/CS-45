@@ -13,6 +13,7 @@ from app.models.database_models import (
 
 VALID_SOURCE_FORMATS = {
     "csv",
+    "tsv",
     "json",
     "ndjson",
 }

@@ -296,7 +296,7 @@ def test_same_file_can_retry_after_fatal_failure(
                 )
             ).all()
 
-            assert len(file_assets) == 2
+            assert len(file_assets) == 1
 
             assert all(
                 file_asset.dataset_version_id

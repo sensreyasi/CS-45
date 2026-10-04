@@ -58,6 +58,24 @@ def test_accept_ndjson_content_type():
     )
 
 
+def test_accept_ndjson_octet_stream_fallback():
+    validate_content_type(
+        "application/octet-stream",
+        "dataset.ndjson",
+    )
+
+
+def test_reject_octet_stream_for_csv():
+    with pytest.raises(
+        FileSecurityError,
+        match="UPLOAD-003",
+    ):
+        validate_content_type(
+            "application/octet-stream",
+            "dataset.csv",
+        )
+
+
 def test_reject_mismatched_content_type():
     with pytest.raises(
         FileSecurityError,
@@ -224,3 +242,124 @@ def test_uploaded_file_validation_uses_bounded_reads(
     )
 
     assert stream.tell() == 0
+
+
+
+def test_ndjson_octet_stream_fallback_validates_content():
+    content = (
+        b'{"variant_id":"rs1"}\n'
+        b'{"variant_id":"rs2"}\n'
+    )
+
+    upload = UploadFile(
+        filename="fallback.ndjson",
+        file=io.BytesIO(content),
+        headers=Headers(
+            {
+                "content-type": (
+                    "application/octet-stream"
+                ),
+            }
+        ),
+    )
+
+    result = asyncio.run(
+        file_security.validate_uploaded_file(
+            upload
+        )
+    )
+
+    assert result["source_format"] == "ndjson"
+    assert result["size_bytes"] == len(content)
+    assert upload.file.tell() == 0
+
+
+def test_ndjson_octet_stream_rejects_malformed_content():
+    content = (
+        b'{"variant_id":"rs1"}\n'
+        b'{"variant_id":}\n'
+    )
+
+    upload = UploadFile(
+        filename="fallback.ndjson",
+        file=io.BytesIO(content),
+        headers=Headers(
+            {
+                "content-type": (
+                    "application/octet-stream"
+                ),
+            }
+        ),
+    )
+
+    with pytest.raises(
+        FileSecurityError,
+        match="UPLOAD-012",
+    ):
+        asyncio.run(
+            file_security.validate_uploaded_file(
+                upload
+            )
+        )
+
+    assert upload.file.tell() == 0
+
+
+def test_ndjson_octet_stream_rejects_non_object_record():
+    upload = UploadFile(
+        filename="fallback.ndjson",
+        file=io.BytesIO(b'"not-an-object"\n'),
+        headers=Headers(
+            {
+                "content-type": (
+                    "application/octet-stream"
+                ),
+            }
+        ),
+    )
+
+    with pytest.raises(
+        FileSecurityError,
+        match="JSON object",
+    ):
+        asyncio.run(
+            file_security.validate_uploaded_file(
+                upload
+            )
+        )
+
+    assert upload.file.tell() == 0
+
+
+def test_accept_tsv_extension():
+    validate_extension("dataset.tsv")
+
+
+def test_detect_tsv_source_format():
+    assert detect_source_format("dataset.tsv") == "tsv"
+
+
+@pytest.mark.parametrize(
+    "content_type",
+    [
+        "text/tab-separated-values",
+        "text/tsv",
+        "text/plain",
+    ],
+)
+def test_accept_tsv_content_type(content_type):
+    validate_content_type(
+        content_type,
+        "dataset.tsv",
+    )
+
+
+def test_reject_octet_stream_for_tsv():
+    with pytest.raises(
+        FileSecurityError,
+        match="UPLOAD-003",
+    ):
+        validate_content_type(
+            "application/octet-stream",
+            "dataset.tsv",
+        )

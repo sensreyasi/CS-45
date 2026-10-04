@@ -2,9 +2,29 @@ from types import SimpleNamespace
 from unittest.mock import ANY, patch
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
+from app.api.ingestions import get_authorization_policy
 from app.main import app
+
+
+class AllowAllAuthorization:
+    def require_dataset_read(self, principal, dataset_id):
+        return None
+
+    def require_job_read(self, principal, job_id):
+        return 1
+
+
+def _allow_all_authorization():
+    return AllowAllAuthorization()
+
+
+app.dependency_overrides[
+    get_authorization_policy
+] = _allow_all_authorization
+
 
 client = TestClient(app)
 
@@ -173,6 +193,71 @@ def test_get_ingestion_rejections_allows_viewer():
         )
 
     assert response.status_code == 200
+
+
+def test_cross_user_rejection_access_returns_404_before_query():
+    class DenyCrossUserAuthorization:
+        def require_dataset_read(
+            self,
+            principal,
+            dataset_id,
+        ):
+            raise HTTPException(
+                status_code=404,
+                detail="Dataset not found",
+            )
+
+        def require_job_read(
+            self,
+            principal,
+            job_id,
+        ):
+            raise HTTPException(
+                status_code=404,
+                detail="Ingestion job not found",
+            )
+
+    previous_override = (
+        app.dependency_overrides.get(
+            get_authorization_policy
+        )
+    )
+
+    app.dependency_overrides[
+        get_authorization_policy
+    ] = lambda: DenyCrossUserAuthorization()
+
+    try:
+        with patch(
+            "app.api.ingestions.get_rejection_page"
+        ) as rejection_query:
+            response = client.get(
+                (
+                    f"/api/v1/ingestions/"
+                    f"{TEST_JOB_ID}/rejections"
+                ),
+                headers=VIEWER_HEADERS,
+            )
+
+        assert response.status_code == 404
+        assert response.json() == {
+            "detail": "Ingestion job not found"
+        }
+
+        # Authorization must fail before rejection
+        # rows or totals are queried.
+        rejection_query.assert_not_called()
+
+    finally:
+        if previous_override is None:
+            app.dependency_overrides.pop(
+                get_authorization_policy,
+                None,
+            )
+        else:
+            app.dependency_overrides[
+                get_authorization_policy
+            ] = previous_override
 
 
 def test_get_rejections_returns_structured_reasons():
