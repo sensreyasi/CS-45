@@ -2,15 +2,13 @@
 
 ## Status
 
-Implementation prepared and validated on `feature/aditya-w9-runtime-ci`.
+Integrated with the current Week 9 release candidate on
+`feature/aditya-w9-runtime-ci`.
 
-Final Week 9 validation is pending Mayur's migration and database models. At
-the time of preparation, the latest migration available on this branch is
-`a1352cd1a644` and no schema-configuration tables are present.
-
-The available migration chain and role controls were validated on 1 October
-2026 using a disposable PostgreSQL 16 container. The container used synthetic
-credentials, did not mount a persistent volume and was removed after testing.
+The current Alembic head is `615641db98a8`, which adds schema
+configuration persistence and exact ingestion-job configuration-version
+linkage. Local validation confirms that the database is at this head and
+that SQLAlchemy metadata has no pending upgrade operations.
 
 ## Purpose
 
@@ -44,6 +42,9 @@ The automated tests verify that the runtime role:
 - is not a superuser;
 - cannot create databases or roles;
 - has `USAGE` but not `CREATE` on the `public` schema;
+- can access the dataset-permission table and sequence;
+- can perform approved operations on the Week 9 configuration tables;
+- can use the schema-field sequence;
 - cannot create a table;
 - cannot alter an application table;
 - cannot drop an application table.
@@ -51,33 +52,38 @@ The automated tests verify that the runtime role:
 The DDL-denial tests run inside transactions. If a forbidden statement is
 unexpectedly accepted, the transaction is rolled back before the test fails.
 
-## Final validation required after Mayur's integration
+## Integrated Week 9 validation
 
-The following work cannot be completed until the Week 9 migration is present:
+The integrated checks now verify that:
 
-- confirm the Week 8 migration revision used as the populated-database start;
-- upgrade a Week 8-populated database to the Week 9 head;
-- confirm historical ingestion jobs remain readable;
-- verify the application role can perform approved operations on
-  `schema_configurations`, `schema_configuration_versions`, `schema_fields`
-  and their required sequences;
-- confirm the application role still cannot create, alter or drop those
-  objects;
-- record the Week 9 revision IDs and CI evidence.
+- the database is at revision `615641db98a8`;
+- `alembic check` detects no model/schema drift;
+- the restricted runtime role can access approved application tables;
+- the runtime role can access `schema_configurations`,
+  `schema_configuration_versions` and `schema_fields`;
+- the runtime role can use `schema_fields_id_seq`;
+- the runtime role still cannot create, alter or drop schema objects;
+- Docker Compose preserves migration-before-runtime-role ordering.
+
+The refreshed GitHub Actions run must provide the final upgrade,
+downgrade, re-upgrade, Bandit, dependency-audit and Gitleaks evidence.
 
 ## Evidence table
 
-| Check | Current status | Required evidence |
+| Check | Current status | Evidence |
 | --- | --- | --- |
-| Clean-database upgrade | PASS for current head `a1352cd1a644` | Alembic upgraded both available revisions |
-| Downgrade and re-upgrade | PASS for current head | Downgrade to `06a66b5e483e` and re-upgrade succeeded |
-| Model/schema consistency | PASS for current head | `alembic check` reported no new upgrade operations |
-| Populated Week 8 upgrade | Blocked by Week 8/9 migration availability | Starting revision, seed evidence and successful upgrade |
-| Runtime role attributes | PASS | Included in 7 passing role tests |
-| Runtime schema `CREATE` denied | PASS | Included in 7 passing role tests |
-| Runtime table `ALTER` denied | PASS | Included in 7 passing role tests |
-| Runtime table `DROP` denied | PASS | Included in 7 passing role tests |
-| New configuration-table access | Blocked by Mayur's schema | Passing allowed-operation tests |
+| Current migration head | PASS | `615641db98a8` |
+| Model/schema consistency | PASS | No new upgrade operations detected |
+| Runtime role attributes | PASS | Non-superuser and no role/database creation |
+| Runtime schema `CREATE` denied | PASS | Executable DDL-denial test |
+| Runtime table `ALTER` denied | PASS | Executable DDL-denial test |
+| Runtime table `DROP` denied | PASS | Executable DDL-denial test |
+| Dataset-permission access | PASS | Table and sequence tests |
+| Configuration-table access | PASS | Approved table privileges verified |
+| Schema-field sequence access | PASS | `schema_fields_id_seq` usage verified |
+| Docker Compose configuration | PASS | Compose configuration validated |
+| Full backend regression | PASS | 580 passed, 5 skipped |
+| Complete migration cycle and security scans | PENDING REFRESHED CI | GitHub Actions evidence required |
 
 ## Jira evidence notes
 

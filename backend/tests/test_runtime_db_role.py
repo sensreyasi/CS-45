@@ -183,6 +183,58 @@ def test_runtime_role_can_use_dataset_permission_sequence():
         connection.close()
 
 
+
+def test_runtime_role_can_access_week9_configuration_tables():
+    connection = runtime_connection()
+
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT
+                    has_table_privilege(
+                        current_user,
+                        'schema_configurations',
+                        'SELECT,INSERT,UPDATE,DELETE'
+                    ),
+                    has_table_privilege(
+                        current_user,
+                        'schema_configuration_versions',
+                        'SELECT,INSERT,UPDATE,DELETE'
+                    ),
+                    has_table_privilege(
+                        current_user,
+                        'schema_fields',
+                        'SELECT,INSERT,UPDATE,DELETE'
+                    )
+                """
+            )
+
+            assert cursor.fetchone() == (True, True, True)
+    finally:
+        connection.close()
+
+
+def test_runtime_role_can_use_schema_fields_sequence():
+    connection = runtime_connection()
+
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT has_sequence_privilege(
+                    current_user,
+                    'schema_fields_id_seq',
+                    'USAGE'
+                )
+                """
+            )
+
+            assert cursor.fetchone() == (True,)
+    finally:
+        connection.close()
+
+
 def test_runtime_role_cannot_create_schema_objects():
     assert_runtime_ddl_denied(
         """

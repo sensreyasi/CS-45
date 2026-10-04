@@ -36,34 +36,43 @@ automatically after integration.
 
 All values are synthetic and contain no client or research data.
 
-These are CI inputs and fixture-integrity checks. Production TSV parsing,
-validation reason codes and accepted/rejected counts remain dependent on the
-TSV reader and schema-validation work owned by Pallavi and Ravi.
+These fixtures remain synthetic CI inputs. Pallavi's production TSV
+reader and bounded processing are now integrated. Final schema-driven reason
+codes, mapping and transformation acceptance remain dependent on Ravi's
+Week 9 validation work.
 
-## Baseline results - 1 October 2026
+## Integrated results - 4 October 2026
 
-| Check | Result | Evidence or limitation |
+The branch has now been integrated with the completed Week 9 contract,
+TSV processing, database persistence, configuration-integrity and
+authorization changes.
+
+| Check | Result | Evidence |
 | --- | --- | --- |
-| Week 9 fixture and existing cross-format tests | PASS | 18 passed |
-| Ruff on the new fixture test | PASS | No issues found |
-| Python compilation | PASS | Application and test sources compiled |
-| Bandit (`-ll`) | PASS | No medium or high severity issues found |
-| Dependency vulnerability audit | PASS | No known vulnerabilities found |
-| Gitleaks | PENDING CI | The local executable is unavailable; the existing GitHub Actions Gitleaks step remains enabled |
-| Full local Pytest suite | ENVIRONMENT BLOCKED | 338 passed, 5 skipped and 58 database-dependent failures; local PostgreSQL access was unavailable in the execution sandbox |
+| Week 9 fixture and cross-format tests | PASS | 29 focused tests passed |
+| Full backend suite | PASS | 580 passed, 5 skipped |
+| Ruff | PASS | Alembic, application, scripts and tests passed |
+| Python compilation | PASS | Application, tests and scripts compiled |
+| Alembic current revision | PASS | `615641db98a8` |
+| Model/schema consistency | PASS | No new upgrade operations detected |
+| Docker Compose validation | PASS | `docker compose config --quiet` |
+| Runtime role checks | PASS | 11 least-privilege tests passed |
+| Bandit, dependency audit and Gitleaks | PENDING REFRESHED CI | Existing workflow gates remain enabled |
 
-The database-dependent failures must be rerun in GitHub Actions or the approved
-Docker environment before the task can be closed. This baseline does not treat
-those failures as passed.
+The single Starlette/httpx deprecation warning is pre-existing and does
+not affect the Week 9 implementation.
 
-## Integration dependencies
+## Integrated dependencies
 
-| Needed work | Owner | Effect on this task |
-| --- | --- | --- |
-| Frozen schema configuration contract and contract tests | Sreya | Required for final W9-ADI-07.2 evidence |
-| Production TSV reader and processing tests | Pallavi | Required for TSV end-to-end assertions |
-| Cross-format schema validation tests | Ravi | Required for final accepted/rejected and reason-code evidence |
-| Final Week 9 migration and database objects | Mayur | Required for migration-cycle and grant checks |
+| Dependency | Status |
+| --- | --- |
+| Sreya schema contract | Integrated |
+| Pallavi TSV reader and processing | Integrated |
+| Mayur Week 9 migration and repository | Integrated |
+| Ankush configuration-aware integrity | Integrated |
+| Diksha configuration authorization | Integrated |
+| Ravi schema-driven mapping and validation | Not yet submitted |
+| Yuze independent acceptance | Not yet performed |
 
 ## Evidence for Jira
 
@@ -74,9 +83,12 @@ those failures as passed.
   `Run cross-format validation regression` and `Run full Pytest suite` steps.
 - Do not attach local logs containing credentials or connection strings.
 
-## Remaining Step 2 work after integration
+## Remaining closure evidence
 
-- Add Sreya's schema contract tests to the named CI evidence set.
-- Extend the cross-format assertion to TSV after Pallavi's reader is merged.
-- Rerun the full suite with PostgreSQL available.
-- Record the Gitleaks result from GitHub Actions.
+- Obtain the refreshed GitHub Actions results for Gitleaks, Bandit,
+  dependency audit and the complete migration cycle.
+- Complete the real-service Docker runtime test required by W9-ADI-07.6.
+- Add Ravi's schema-driven mapping and validation regression after it is
+  submitted.
+- Provide the final CI and runtime evidence checklist to Yuze for independent
+  acceptance.
