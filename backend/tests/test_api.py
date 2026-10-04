@@ -531,6 +531,8 @@ def test_upload_passes_verified_principal_sub_to_scoped_workflow():
         "Authorization"
     ].removeprefix("Bearer ")
 
+    schema_version_id = uuid4()
+
     storage_metadata = {
         "original_filename": filename,
         "storage_reference": (
@@ -562,6 +564,11 @@ def test_upload_passes_verified_principal_sub_to_scoped_workflow():
         response = client.post(
             "/api/files/upload",
             headers=ADMIN_HEADERS,
+            data={
+                "schema_configuration_version_id": (
+                    str(schema_version_id)
+                )
+            },
             files={
                 "file": (
                     filename,
@@ -576,6 +583,11 @@ def test_upload_passes_verified_principal_sub_to_scoped_workflow():
     scoped_queue.assert_awaited_once()
 
     kwargs = scoped_queue.await_args.kwargs
+
+    assert (
+        kwargs["schema_configuration_version_id"]
+        == schema_version_id
+    )
 
     assert isinstance(kwargs["subject"], str)
     assert kwargs["subject"]

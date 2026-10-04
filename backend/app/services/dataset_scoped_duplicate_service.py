@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -51,6 +52,32 @@ def _validate_subject(
         )
 
     return subject
+
+
+def configuration_versions_are_compatible(
+    *,
+    selected_version_id: UUID | str | None,
+    existing_version_id: UUID | str | None,
+) -> bool:
+    """Return whether two schema configuration versions can reuse results.
+
+    Legacy uploads without a selected configuration version are compatible
+    only with other legacy uploads. Configured uploads must use the exact
+    same immutable configuration version.
+    """
+
+    selected = (
+        str(selected_version_id)
+        if selected_version_id is not None
+        else None
+    )
+    existing = (
+        str(existing_version_id)
+        if existing_version_id is not None
+        else None
+    )
+
+    return selected == existing
 
 
 def find_dataset_in_owner_scope(
@@ -114,8 +141,9 @@ def _find_duplicate_job(
     dataset: Dataset,
     checksum_sha256: str,
     statuses: tuple[str, ...],
+    schema_configuration_version_id: UUID | str | None = None,
 ) -> IngestionJob | None:
-    return database_session.scalars(
+    candidate_jobs = database_session.scalars(
         select(IngestionJob)
         .join(
             FileAsset,
@@ -133,7 +161,24 @@ def _find_duplicate_job(
             FileAsset.uploaded_at.asc(),
             FileAsset.id.asc(),
         )
-    ).first()
+    ).all()
+
+    for job in candidate_jobs:
+        existing_version_id = getattr(
+            job,
+            "schema_configuration_version_id",
+            None,
+        )
+
+        if configuration_versions_are_compatible(
+            selected_version_id=(
+                schema_configuration_version_id
+            ),
+            existing_version_id=existing_version_id,
+        ):
+            return job
+
+    return None
 
 
 def find_completed_duplicate_in_owner_scope(
@@ -143,6 +188,9 @@ def find_completed_duplicate_in_owner_scope(
     checksum_sha256: str,
     subject: str,
     scope_reader: DatasetScopeReader,
+    schema_configuration_version_id: (
+        UUID | str | None
+    ) = None,
 ) -> ScopedDuplicateResult:
     """
     Find a completed duplicate only inside the
@@ -167,6 +215,9 @@ def find_completed_duplicate_in_owner_scope(
         dataset=dataset,
         checksum_sha256=checksum_sha256,
         statuses=COMPLETED_JOB_STATUSES,
+        schema_configuration_version_id=(
+            schema_configuration_version_id
+        ),
     )
 
     return ScopedDuplicateResult(
@@ -182,6 +233,9 @@ def find_reusable_duplicate_in_owner_scope(
     checksum_sha256: str,
     subject: str,
     scope_reader: DatasetScopeReader,
+    schema_configuration_version_id: (
+        UUID | str | None
+    ) = None,
 ) -> ScopedDuplicateResult:
     """
     Find a reusable in-flight or completed job only
@@ -209,6 +263,9 @@ def find_reusable_duplicate_in_owner_scope(
         dataset=dataset,
         checksum_sha256=checksum_sha256,
         statuses=REUSABLE_JOB_STATUSES,
+        schema_configuration_version_id=(
+            schema_configuration_version_id
+        ),
     )
 
     return ScopedDuplicateResult(

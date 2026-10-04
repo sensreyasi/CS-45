@@ -5,6 +5,7 @@ import logging
 import os
 import tempfile
 from pathlib import Path
+from uuid import UUID
 
 from fastapi import (
     APIRouter,
@@ -150,6 +151,9 @@ async def upload_file(
     validation_config: str | None = Form(
         default=None
     ),
+    schema_configuration_version_id: UUID | None = Form(
+        default=None
+    ),
     database_session: Session = Depends(get_db),
     principal: Principal = Depends(
         require_principal_role("ADMIN")
@@ -277,6 +281,9 @@ async def upload_file(
                 if parsed_validation_config
                 is not None
                 else None
+            ),
+            schema_configuration_version_id=(
+                schema_configuration_version_id
             ),
             storage_service=storage_service,
             subject=principal.sub,
