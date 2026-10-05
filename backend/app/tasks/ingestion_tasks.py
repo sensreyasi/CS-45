@@ -38,6 +38,13 @@ from app.services.result_storage_service import (
     append_result_batch,
     store_result_streams,
 )
+from app.services.runtime_audit_service import (
+    INGESTION_COMPLETED,
+    INGESTION_FAILED,
+    INGESTION_STARTED,
+    WORKER_ACTOR,
+    emit_ingestion_audit_event,
+)
 from app.services.s3_storage_service import (
     S3StorageService,
 )
@@ -627,6 +634,17 @@ def _run_ingestion_job(
             status="processing",
         )
 
+        emit_ingestion_audit_event(
+            database_session=database_session,
+            job_id=job_id,
+            action=INGESTION_STARTED,
+            actor=WORKER_ACTOR,
+            event_details={
+                "source_format": source_format,
+                "start_batch": start_batch,
+            },
+        )
+
         validation_config = (
             _resolve_job_validation_config(
                 database_session=database_session,
@@ -736,6 +754,28 @@ def _run_ingestion_job(
             status=final_status,
         )
 
+        emit_ingestion_audit_event(
+            database_session=database_session,
+            job_id=job_id,
+            action=INGESTION_COMPLETED,
+            actor=WORKER_ACTOR,
+            event_details={
+                "status": job.status,
+                "processed_records": (
+                    job.processed_records or 0
+                ),
+                "accepted_records": (
+                    job.accepted_records or 0
+                ),
+                "rejected_records": (
+                    job.rejected_records or 0
+                ),
+                "error_count": (
+                    job.error_count or 0
+                ),
+            },
+        )
+
         return {
             "job_id": str(job.job_id),
             "status": job.status,
@@ -787,6 +827,20 @@ def _run_ingestion_job(
                         "Worker processing failed"
                     ),
                 )
+
+                emit_ingestion_audit_event(
+                    database_session=database_session,
+                    job_id=job_id,
+                    action=INGESTION_FAILED,
+                    actor=WORKER_ACTOR,
+                    event_details={
+                        "status": "failed",
+                        "reason_code": (
+                            "WORKER_PROCESSING_FAILED"
+                        ),
+                    },
+                )
+
             except Exception:
                 # Preserve the original worker failure.
                 logger.exception(
