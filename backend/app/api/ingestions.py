@@ -45,6 +45,11 @@ from app.services.job_recovery_lock import try_job_lock
 from app.services.rejection_service import (
     get_rejection_page,
 )
+from app.services.runtime_audit_service import (
+    INGESTION_RECOVERED,
+    INGESTION_RETRIED,
+    emit_ingestion_audit_event,
+)
 from app.services.safe_messages import (
     sanitise_rejection_message,
 )
@@ -386,6 +391,16 @@ def retry_ingestion(
             ),
         )
 
+    emit_ingestion_audit_event(
+        database_session=database_session,
+        job_id=queued_job_id,
+        action=INGESTION_RETRIED,
+        actor=principal.sub,
+        event_details={
+            "resulting_status": "queued",
+        },
+    )
+
     return RetryIngestionResponse(
         job_id=queued_job_id,
         status="queued",
@@ -516,6 +531,19 @@ def recover_interrupted_ingestion(
                 "Ingestion queue is unavailable"
             ),
         )
+
+    emit_ingestion_audit_event(
+        database_session=database_session,
+        job_id=queued_job_id,
+        action=INGESTION_RECOVERED,
+        actor=principal.sub,
+        event_details={
+            "resulting_status": "queued",
+            "recovery_reason": (
+                "worker_execution_interrupted"
+            ),
+        },
+    )
 
     return RetryIngestionResponse(
         job_id=queued_job_id,

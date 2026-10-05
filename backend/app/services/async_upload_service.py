@@ -31,6 +31,10 @@ from app.services.provenance_service import (
     attach_file_provenance,
     create_dataset_version,
 )
+from app.services.runtime_audit_service import (
+    INGESTION_QUEUED,
+    emit_ingestion_audit_event,
+)
 from app.services.secure_intake_service import (
     StorageBackend,
 )
@@ -396,6 +400,22 @@ def create_and_queue_ingestion(
         raise IngestionQueueError(
             error_message
         ) from error
+
+    emit_ingestion_audit_event(
+        database_session=database_session,
+        job_id=job_id,
+        action=INGESTION_QUEUED,
+        actor=subject,
+        event_details={
+            "source_format": source_format,
+            "schema_configuration_version_id": (
+                str(schema_configuration_version_id)
+                if schema_configuration_version_id
+                is not None
+                else None
+            ),
+        },
+    )
 
     return QueueIngestionResult(
         job_id=job_id,
