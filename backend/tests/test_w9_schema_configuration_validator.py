@@ -1,17 +1,23 @@
 from datetime import datetime, timezone
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 import pytest
 
 from app.schemas.schema_configuration import (
     SchemaConfigurationVersion,
+    ValidateSchemaSampleRequest,
 )
 from app.services.record_validator import (
     validate_record_with_config,
 )
+from app.services.schema_configuration_contract import (
+    SchemaConfigurationNotFoundError,
+)
 from app.services.schema_configuration_validator import (
     SchemaConfigurationAdapterError,
+    SchemaConfigurationSampleValidator,
     schema_configuration_to_validation_config,
 )
 
@@ -278,3 +284,67 @@ def test_adapter_allows_inactive_version_for_existing_job():
 
     assert config.required_columns == ["sample_id"]
     assert config.config_version == (f"schema-configuration:{version.id}")
+
+
+def test_sample_validator_counts_accepted_and_rejected_records():
+    version = build_version()
+    repository = Mock()
+    repository.get_configuration.return_value = SimpleNamespace(
+        active_version_id=version.id
+    )
+    repository.get_configuration_version.return_value = version
+
+    validator = SchemaConfigurationSampleValidator(repository)
+
+    result = validator.validate_sample(
+        principal_sub="w9-admin-01",
+        configuration_id=version.configuration_id,
+        request=ValidateSchemaSampleRequest(
+            records=[
+                {
+                    "sample_code": "sample-001",
+                    "source_age": "21",
+                },
+                {
+                    "sample_code": "sample-002",
+                    "source_age": "invalid-age",
+                },
+            ]
+        ),
+    )
+
+    assert result.valid is False
+    assert result.accepted_records == 1
+    assert result.rejected_records == 1
+    assert any("INVALID_TYPE" in error for error in result.errors)
+
+    repository.get_configuration.assert_called_once_with(
+        "w9-admin-01",
+        version.configuration_id,
+    )
+    repository.get_configuration_version.assert_called_once_with(version.id)
+
+
+def test_sample_validator_rejects_missing_configuration():
+    repository = Mock()
+    repository.get_configuration.return_value = None
+
+    validator = SchemaConfigurationSampleValidator(repository)
+
+    with pytest.raises(
+        SchemaConfigurationNotFoundError,
+        match="not found",
+    ):
+        validator.validate_sample(
+            principal_sub="w9-admin-01",
+            configuration_id=uuid4(),
+            request=ValidateSchemaSampleRequest(
+                records=[
+                    {
+                        "sample_code": "sample-001",
+                    }
+                ]
+            ),
+        )
+
+    repository.get_configuration_version.assert_not_called()
