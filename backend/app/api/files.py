@@ -44,6 +44,10 @@ from app.services.s3_storage_service import (
     S3StorageService,
 )
 from app.services.safe_messages import sanitise_rejection_message
+from app.services.schema_configuration_contract import (
+    SchemaConfigurationInactiveError,
+    SchemaConfigurationNotFoundError,
+)
 from app.services.secure_intake_service import (
     StorageBackend,
     store_secure_raw_upload,
@@ -130,6 +134,11 @@ def get_storage_service() -> StorageBackend:
         415: {
             "description": (
                 "Unsupported upload content type"
+            )
+        },
+        409: {
+            "description": (
+                "Selected schema configuration is inactive"
             )
         },
         422: {
@@ -306,6 +315,18 @@ async def upload_file(
         raise HTTPException(
             status_code=503,
             detail="Upload storage is unavailable",
+        ) from error
+
+    except SchemaConfigurationInactiveError as error:
+        raise HTTPException(
+            status_code=409,
+            detail="Schema configuration is inactive",
+        ) from error
+
+    except SchemaConfigurationNotFoundError as error:
+        raise HTTPException(
+            status_code=404,
+            detail="Schema configuration not found",
         ) from error
 
     except Exception as error:
