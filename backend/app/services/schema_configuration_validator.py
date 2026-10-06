@@ -1,14 +1,26 @@
 """Adapt immutable schema configurations to the runtime validator."""
 
 from typing import Any
+from uuid import UUID
 
 from app.schemas.schema_configuration import (
     SchemaConfigurationVersion,
+    ValidateSchemaSampleRequest,
+    ValidateSchemaSampleResponse,
 )
 from app.schemas.validation_config import (
     FieldValidationRule,
     TransformationConfig,
     ValidationConfig,
+)
+from app.services.record_validator import (
+    validate_record_with_config,
+)
+from app.services.schema_configuration_contract import (
+    SchemaConfigurationNotFoundError,
+)
+from app.services.schema_configuration_repository import (
+    SqlAlchemySchemaConfigurationRepository,
 )
 
 
@@ -197,3 +209,81 @@ def schema_configuration_to_validation_config(
         config_version=(f"schema-configuration:{version.id}"),
         source_required_columns=(source_required_columns),
     )
+
+
+class SchemaConfigurationSampleValidator:
+    """Validate sample records using an accessible active version."""
+
+    def __init__(
+        self,
+        repository: SqlAlchemySchemaConfigurationRepository,
+    ):
+        self.repository = repository
+
+    def validate_sample(
+        self,
+        principal_sub: str,
+        configuration_id: UUID,
+        request: ValidateSchemaSampleRequest,
+    ) -> ValidateSchemaSampleResponse:
+        configuration = self.repository.get_configuration(
+            principal_sub,
+            configuration_id,
+        )
+
+        if configuration is None or configuration.active_version_id is None:
+            raise SchemaConfigurationNotFoundError("Schema configuration not found")
+
+        version = self.repository.get_configuration_version(
+            configuration.active_version_id
+        )
+
+        if version is None:
+            raise SchemaConfigurationNotFoundError(
+                "Schema configuration version not found"
+            )
+
+        validation_config = schema_configuration_to_validation_config(version)
+
+        accepted_records = 0
+        errors: list[str] = []
+
+        for record_index, record in enumerate(
+            request.records,
+            start=1,
+        ):
+            result = validate_record_with_config(
+                record,
+                validation_config,
+            )
+
+            if result["accepted"]:
+                accepted_records += 1
+                continue
+
+            for error in result["errors"]:
+                field_path = error.get(
+                    "field_path",
+                    "$",
+                )
+                reason_code = error.get(
+                    "reason_code",
+                    "VALIDATION_ERROR",
+                )
+                message = error.get(
+                    "message",
+                    "Record validation failed",
+                )
+
+                errors.append(
+                    f"record {record_index}: {field_path}: {reason_code}: {message}"
+                )
+
+        rejected_records = len(request.records) - accepted_records
+
+        return ValidateSchemaSampleResponse(
+            valid=rejected_records == 0,
+            accepted_records=accepted_records,
+            rejected_records=rejected_records,
+            errors=errors,
+        )

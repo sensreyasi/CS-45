@@ -242,3 +242,83 @@ def test_duplicate_name_and_inactive_version_handling():
             )
 
         database_session.close()
+
+
+def test_configuration_can_be_deactivated_and_reactivated():
+    database_session = SessionLocal()
+    configuration_id = None
+
+    try:
+        repository = (
+            SqlAlchemySchemaConfigurationRepository(
+                database_session
+            )
+        )
+
+        configuration = repository.create_configuration(
+            principal_sub="lifecycle-admin",
+            request=_configuration_request(
+                f"lifecycle-{uuid4()}"
+            ),
+        )
+        configuration_id = configuration.id
+
+        deactivated = (
+            repository.set_configuration_active(
+                principal_sub="lifecycle-admin",
+                configuration_id=configuration.id,
+                is_active=False,
+            )
+        )
+
+        assert deactivated.is_active is False
+
+        with pytest.raises(
+            SchemaConfigurationInactiveError
+        ):
+            repository.get_configuration_version(
+                configuration.active_version_id
+            )
+
+        retry_version = (
+            repository.get_configuration_version_for_job(
+                configuration.active_version_id
+            )
+        )
+
+        assert retry_version is not None
+        assert retry_version.id == (
+            configuration.active_version_id
+        )
+
+        assert repository.get_configuration(
+            principal_sub="lifecycle-viewer",
+            configuration_id=configuration.id,
+        ) is None
+
+        reactivated = (
+            repository.set_configuration_active(
+                principal_sub="lifecycle-admin",
+                configuration_id=configuration.id,
+                is_active=True,
+            )
+        )
+
+        assert reactivated.is_active is True
+
+        visible = repository.get_configuration(
+            principal_sub="lifecycle-viewer",
+            configuration_id=configuration.id,
+        )
+
+        assert visible is not None
+        assert visible.id == configuration.id
+
+    finally:
+        if configuration_id is not None:
+            _remove_configuration(
+                database_session,
+                configuration_id,
+            )
+
+        database_session.close()

@@ -3,18 +3,19 @@
 
 """Mock-backable Week 9 schema-configuration API contract.
 
-The router is intentionally not mounted in the production application yet.
-Week 9 integration can wire concrete database-backed dependencies after the
-Week 8 baseline is stable.
+The router uses the production SQLAlchemy repository and the
+schema-driven sample-validation service.
 """
 
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.orm import Session
 
 from app.auth.authorization_contract import Principal
 from app.auth.schema_configuration_policy import require_admin
 from app.auth.security import get_current_principal
+from app.database.connection import get_db
 from app.schemas.schema_configuration import (
     CreateSchemaConfigurationRequest,
     CreateSchemaConfigurationVersionRequest,
@@ -24,12 +25,26 @@ from app.schemas.schema_configuration import (
     ValidateSchemaSampleRequest,
     ValidateSchemaSampleResponse,
 )
+from app.services.schema_configuration_audit_service import (
+    SCHEMA_CONFIGURATION_ACTIVATED,
+    SCHEMA_CONFIGURATION_CREATED,
+    SCHEMA_CONFIGURATION_DEACTIVATED,
+    SCHEMA_CONFIGURATION_SAMPLE_VALIDATED,
+    SCHEMA_CONFIGURATION_VERSION_CREATED,
+    emit_schema_configuration_audit_event,
+)
 from app.services.schema_configuration_contract import (
     SchemaConfigurationConflictError,
     SchemaConfigurationNotFoundError,
     SchemaConfigurationReader,
     SchemaConfigurationValidator,
     SchemaConfigurationWriter,
+)
+from app.services.schema_configuration_repository import (
+    SqlAlchemySchemaConfigurationRepository,
+)
+from app.services.schema_configuration_validator import (
+    SchemaConfigurationSampleValidator,
 )
 
 router = APIRouter(
@@ -53,41 +68,42 @@ def get_admin_schema_principal(
     return principal
 
 
-def get_schema_configuration_reader() -> SchemaConfigurationReader:
-    """Integration seam for the future SQLAlchemy repository."""
-
-    raise HTTPException(
-        status_code=503,
-        detail=(
-            "Schema configuration repository "
-            "is not configured"
-        ),
+def get_schema_configuration_repository(
+    database_session: Session = Depends(get_db),
+) -> SqlAlchemySchemaConfigurationRepository:
+    """Provide the production schema repository."""
+    return SqlAlchemySchemaConfigurationRepository(
+        database_session
     )
 
 
-def get_schema_configuration_writer() -> SchemaConfigurationWriter:
-    """Integration seam for the future SQLAlchemy writer."""
+def get_schema_configuration_reader(
+    repository: SqlAlchemySchemaConfigurationRepository = Depends(
+        get_schema_configuration_repository
+    ),
+) -> SchemaConfigurationReader:
+    """Provide the production schema reader."""
+    return repository
 
-    raise HTTPException(
-        status_code=503,
-        detail=(
-            "Schema configuration repository "
-            "is not configured"
-        ),
+
+def get_schema_configuration_writer(
+    repository: SqlAlchemySchemaConfigurationRepository = Depends(
+        get_schema_configuration_repository
+    ),
+) -> SchemaConfigurationWriter:
+    """Provide the production schema writer."""
+    return repository
+
+
+def get_schema_configuration_validator(
+    repository: SqlAlchemySchemaConfigurationRepository = Depends(
+        get_schema_configuration_repository
+    ),
+) -> SchemaConfigurationValidator:
+    """Provide production sample validation."""
+    return SchemaConfigurationSampleValidator(
+        repository
     )
-
-
-def get_schema_configuration_validator() -> SchemaConfigurationValidator:
-    """Integration seam for the future validation implementation."""
-
-    raise HTTPException(
-        status_code=503,
-        detail=(
-            "Schema configuration validator "
-            "is not configured"
-        ),
-    )
-
 
 
 @router.post(
@@ -120,10 +136,11 @@ def create_schema_configuration(
     writer: SchemaConfigurationWriter = Depends(
         get_schema_configuration_writer
     ),
+    database_session: Session = Depends(get_db),
 ) -> SchemaConfiguration:
 
     try:
-        return writer.create_configuration(
+        configuration = writer.create_configuration(
             principal.sub,
             request,
         )
@@ -133,6 +150,21 @@ def create_schema_configuration(
             detail="Schema configuration already exists",
         ) from error
 
+    emit_schema_configuration_audit_event(
+        database_session=database_session,
+        action=SCHEMA_CONFIGURATION_CREATED,
+        actor=principal.sub,
+        configuration_id=configuration.id,
+        configuration_version_id=(
+            configuration.active_version_id
+        ),
+        event_details={
+            "configuration_name": configuration.name,
+            "source_format": request.format,
+        },
+    )
+
+    return configuration
 
 @router.get(
     "",
@@ -221,9 +253,10 @@ def create_schema_configuration_version(
     writer: SchemaConfigurationWriter = Depends(
         get_schema_configuration_writer
     ),
+    database_session: Session = Depends(get_db),
 ) -> SchemaConfigurationVersion:
     try:
-        return writer.create_version(
+        version = writer.create_version(
             principal.sub,
             configuration_id,
             request,
@@ -233,6 +266,129 @@ def create_schema_configuration_version(
             status_code=404,
             detail="Schema configuration not found",
         ) from error
+
+    emit_schema_configuration_audit_event(
+        database_session=database_session,
+        action=(
+            SCHEMA_CONFIGURATION_VERSION_CREATED
+        ),
+        actor=principal.sub,
+        configuration_id=configuration_id,
+        configuration_version_id=version.id,
+        event_details={
+            "source_format": request.format,
+        },
+    )
+
+    return version
+
+def _set_schema_configuration_active(
+    *,
+    configuration_id: UUID,
+    is_active: bool,
+    action: str,
+    principal: Principal,
+    writer: SchemaConfigurationWriter,
+    database_session: Session,
+) -> SchemaConfiguration:
+    try:
+        configuration = (
+            writer.set_configuration_active(
+                principal.sub,
+                configuration_id,
+                is_active=is_active,
+            )
+        )
+    except SchemaConfigurationNotFoundError as error:
+        raise HTTPException(
+            status_code=404,
+            detail="Schema configuration not found",
+        ) from error
+
+    emit_schema_configuration_audit_event(
+        database_session=database_session,
+        action=action,
+        actor=principal.sub,
+        configuration_id=configuration_id,
+        configuration_version_id=(
+            configuration.active_version_id
+        ),
+        event_details={
+            "is_active": is_active,
+        },
+    )
+
+    return configuration
+
+
+@router.post(
+    "/{configuration_id}/activate",
+    response_model=SchemaConfiguration,
+    summary="Activate a schema configuration",
+    responses={
+        403: {
+            "description": "ADMIN role required"
+        },
+        404: {
+            "description": (
+                "Schema configuration not found"
+            )
+        },
+    },
+)
+def activate_schema_configuration(
+    configuration_id: UUID,
+    principal: Principal = Depends(
+        get_admin_schema_principal
+    ),
+    writer: SchemaConfigurationWriter = Depends(
+        get_schema_configuration_writer
+    ),
+    database_session: Session = Depends(get_db),
+) -> SchemaConfiguration:
+    return _set_schema_configuration_active(
+        configuration_id=configuration_id,
+        is_active=True,
+        action=SCHEMA_CONFIGURATION_ACTIVATED,
+        principal=principal,
+        writer=writer,
+        database_session=database_session,
+    )
+
+
+@router.post(
+    "/{configuration_id}/deactivate",
+    response_model=SchemaConfiguration,
+    summary="Deactivate a schema configuration",
+    responses={
+        403: {
+            "description": "ADMIN role required"
+        },
+        404: {
+            "description": (
+                "Schema configuration not found"
+            )
+        },
+    },
+)
+def deactivate_schema_configuration(
+    configuration_id: UUID,
+    principal: Principal = Depends(
+        get_admin_schema_principal
+    ),
+    writer: SchemaConfigurationWriter = Depends(
+        get_schema_configuration_writer
+    ),
+    database_session: Session = Depends(get_db),
+) -> SchemaConfiguration:
+    return _set_schema_configuration_active(
+        configuration_id=configuration_id,
+        is_active=False,
+        action=SCHEMA_CONFIGURATION_DEACTIVATED,
+        principal=principal,
+        writer=writer,
+        database_session=database_session,
+    )
 
 
 @router.post(
@@ -265,10 +421,11 @@ def validate_schema_configuration_sample(
     validator: SchemaConfigurationValidator = Depends(
         get_schema_configuration_validator
     ),
+    database_session: Session = Depends(get_db),
 ) -> ValidateSchemaSampleResponse:
 
     try:
-        return validator.validate_sample(
+        result = validator.validate_sample(
             principal.sub,
             configuration_id,
             request,
@@ -278,3 +435,23 @@ def validate_schema_configuration_sample(
             status_code=404,
             detail="Schema configuration not found",
         ) from error
+
+    emit_schema_configuration_audit_event(
+        database_session=database_session,
+        action=(
+            SCHEMA_CONFIGURATION_SAMPLE_VALIDATED
+        ),
+        actor=principal.sub,
+        configuration_id=configuration_id,
+        event_details={
+            "valid": result.valid,
+            "accepted_records": (
+                result.accepted_records
+            ),
+            "rejected_records": (
+                result.rejected_records
+            ),
+        },
+    )
+
+    return result

@@ -81,6 +81,16 @@ class SchemaConfigurationWriter(Protocol):
         """Create a new immutable version under one configuration."""
         ...
 
+    def set_configuration_active(
+        self,
+        principal_sub: str,
+        configuration_id: UUID,
+        *,
+        is_active: bool,
+    ) -> SchemaConfiguration:
+        """Activate or deactivate a reusable configuration."""
+        ...
+
 
 class SchemaConfigurationValidator(Protocol):
     """Validate sample records without persisting an ingestion job."""

@@ -153,14 +153,24 @@ class SqlAlchemySchemaConfigurationRepository:
 
         record = self.database_session.scalar(
             select(SchemaConfigurationVersionRecord)
-            .options(selectinload(SchemaConfigurationVersionRecord.fields))
+            .options(
+                selectinload(
+                    SchemaConfigurationVersionRecord.fields
+                ),
+                selectinload(
+                    SchemaConfigurationVersionRecord.configuration
+                ),
+            )
             .where(SchemaConfigurationVersionRecord.id == normalised_id)
         )
 
         if record is None:
             return None
 
-        if not record.is_active:
+        if (
+            not record.is_active
+            or not record.configuration.is_active
+        ):
             raise SchemaConfigurationInactiveError(
                 "Schema configuration version is inactive"
             )
@@ -320,6 +330,56 @@ class SqlAlchemySchemaConfigurationRepository:
             raise SchemaConfigurationConflictError(
                 "Schema configuration version conflict"
             ) from exc
+
+        except Exception:
+            self.database_session.rollback()
+            raise
+
+    def set_configuration_active(
+        self,
+        principal_sub: str,
+        configuration_id: UUID,
+        *,
+        is_active: bool,
+    ) -> SchemaConfigurationResponse:
+        """Activate or deactivate a reusable configuration."""
+
+        _clean_principal(principal_sub)
+        normalised_id = _normalise_uuid(
+            configuration_id
+        )
+
+        try:
+            configuration = self.database_session.scalar(
+                select(
+                    SchemaConfigurationRecord
+                )
+                .where(
+                    SchemaConfigurationRecord.id
+                    == normalised_id
+                )
+                .with_for_update()
+            )
+
+            if configuration is None:
+                raise SchemaConfigurationNotFoundError(
+                    "Schema configuration not found"
+                )
+
+            configuration.is_active = is_active
+
+            self.database_session.commit()
+            self.database_session.refresh(
+                configuration
+            )
+
+            return _to_configuration_response(
+                configuration
+            )
+
+        except SchemaConfigurationNotFoundError:
+            self.database_session.rollback()
+            raise
 
         except Exception:
             self.database_session.rollback()

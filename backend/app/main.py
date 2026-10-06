@@ -6,6 +6,9 @@ from fastapi.staticfiles import StaticFiles
 
 from app.api.files import router as files_router
 from app.api.ingestions import router as ingestions_router
+from app.api.schema_configurations_contract import (
+    router as schema_configurations_router,
+)
 
 STATIC_DIRECTORY = (
     Path(__file__).resolve().parent / "static"
@@ -24,6 +27,7 @@ app.mount(
 
 app.include_router(files_router)
 app.include_router(ingestions_router)
+app.include_router(schema_configurations_router)
 
 
 @app.get("/", include_in_schema=False)
