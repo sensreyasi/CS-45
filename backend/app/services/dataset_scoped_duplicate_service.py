@@ -9,6 +9,7 @@ from app.models.database_models import (
     Dataset,
     FileAsset,
     IngestionJob,
+    SchemaConfigurationVersion,
 )
 
 COMPLETED_JOB_STATUSES = (
@@ -135,6 +136,35 @@ def find_dataset_in_owner_scope(
     return None
 
 
+def _selected_configuration_is_active(
+    *,
+    database_session: Session,
+    schema_configuration_version_id: UUID | str | None,
+) -> bool:
+    if schema_configuration_version_id is None:
+        return True
+
+    try:
+        normalised_id = str(
+            UUID(str(schema_configuration_version_id))
+        )
+    except (TypeError, ValueError, AttributeError):
+        return False
+
+    version = database_session.get(
+        SchemaConfigurationVersion,
+        normalised_id,
+    )
+
+    if version is None:
+        return False
+
+    return bool(
+        version.is_active
+        and version.configuration.is_active
+    )
+
+
 def _find_duplicate_job(
     *,
     database_session: Session,
@@ -143,6 +173,14 @@ def _find_duplicate_job(
     statuses: tuple[str, ...],
     schema_configuration_version_id: UUID | str | None = None,
 ) -> IngestionJob | None:
+    if not _selected_configuration_is_active(
+        database_session=database_session,
+        schema_configuration_version_id=(
+            schema_configuration_version_id
+        ),
+    ):
+        return None
+
     candidate_jobs = database_session.scalars(
         select(IngestionJob)
         .join(
