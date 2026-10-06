@@ -2,6 +2,7 @@
 
 import inspect
 from datetime import datetime, timezone
+from unittest.mock import Mock, patch
 from uuid import UUID
 
 import pytest
@@ -17,6 +18,7 @@ from app.api.schema_configurations_contract import (
     router,
 )
 from app.auth.authorization_contract import Principal
+from app.database.connection import get_db
 from app.schemas import schema_configuration as schema_models
 from app.schemas.schema_configuration import (
     CreateSchemaConfigurationRequest,
@@ -25,6 +27,13 @@ from app.schemas.schema_configuration import (
     SchemaConfigurationVersion,
     UploadSchemaSelectionRequest,
     ValidateSchemaSampleResponse,
+)
+from app.services.schema_configuration_audit_service import (
+    SCHEMA_CONFIGURATION_ACTIVATED,
+    SCHEMA_CONFIGURATION_CREATED,
+    SCHEMA_CONFIGURATION_DEACTIVATED,
+    SCHEMA_CONFIGURATION_SAMPLE_VALIDATED,
+    SCHEMA_CONFIGURATION_VERSION_CREATED,
 )
 
 CONFIGURATION_ID = UUID(
@@ -181,6 +190,25 @@ class FakeWriter:
             **request.model_dump(),
         )
 
+    def set_configuration_active(
+        self,
+        principal_sub: str,
+        configuration_id: UUID,
+        *,
+        is_active: bool,
+    ) -> SchemaConfiguration:
+        return SchemaConfiguration(
+            id=configuration_id,
+            name="clinical-sample-schema",
+            description=(
+                "Configuration for clinical sample ingestion"
+            ),
+            active_version_id=VERSION_ID,
+            is_active=is_active,
+            created_by=principal_sub,
+            created_at=CREATED_AT,
+        )
+
 
 class FakeValidator:
     def validate_sample(
@@ -204,6 +232,10 @@ def contract_client(
 ) -> TestClient:
     app = FastAPI()
     app.include_router(router)
+
+    app.dependency_overrides[
+        get_db
+    ] = lambda: Mock()
 
     app.dependency_overrides[
         get_schema_configuration_reader
@@ -502,3 +534,210 @@ def test_admin_create_uses_principal_subject():
         response.json()["created_by"]
         == "w9-admin-01"
     )
+
+
+def test_create_configuration_emits_audit_event():
+    client = contract_client(
+        principal=Principal(
+            sub="w9-admin-01",
+            role="ADMIN",
+        )
+    )
+
+    with patch(
+        "app.api.schema_configurations_contract."
+        "emit_schema_configuration_audit_event"
+    ) as emit_audit:
+        response = client.post(
+            "/api/v1/schema-configurations",
+            json=valid_tsv_payload(),
+        )
+
+    assert response.status_code == 201
+
+    event = emit_audit.call_args.kwargs
+
+    assert event["action"] == (
+        SCHEMA_CONFIGURATION_CREATED
+    )
+    assert event["actor"] == "w9-admin-01"
+    assert event["configuration_id"] == (
+        CONFIGURATION_ID
+    )
+    assert event["event_details"] == {
+        "configuration_name": (
+            "clinical-sample-schema"
+        ),
+        "source_format": "TSV",
+    }
+
+
+def test_create_version_emits_audit_event():
+    client = contract_client(
+        principal=Principal(
+            sub="w9-admin-01",
+            role="ADMIN",
+        )
+    )
+
+    with patch(
+        "app.api.schema_configurations_contract."
+        "emit_schema_configuration_audit_event"
+    ) as emit_audit:
+        response = client.post(
+            (
+                "/api/v1/schema-configurations/"
+                f"{CONFIGURATION_ID}/versions"
+            ),
+            json=version_payload(),
+        )
+
+    assert response.status_code == 201
+
+    event = emit_audit.call_args.kwargs
+
+    assert event["action"] == (
+        SCHEMA_CONFIGURATION_VERSION_CREATED
+    )
+    assert event["actor"] == "w9-admin-01"
+    assert event["configuration_id"] == (
+        CONFIGURATION_ID
+    )
+    assert event[
+        "configuration_version_id"
+    ] == VERSION_ID
+    assert event["event_details"] == {
+        "source_format": "TSV",
+    }
+
+
+def test_validate_sample_emits_audit_event():
+    client = contract_client(
+        principal=Principal(
+            sub="w9-admin-01",
+            role="ADMIN",
+        )
+    )
+
+    with patch(
+        "app.api.schema_configurations_contract."
+        "emit_schema_configuration_audit_event"
+    ) as emit_audit:
+        response = client.post(
+            (
+                "/api/v1/schema-configurations/"
+                f"{CONFIGURATION_ID}/validate-sample"
+            ),
+            json={
+                "records": [
+                    {
+                        "sample_id": "sample-001"
+                    }
+                ]
+            },
+        )
+
+    assert response.status_code == 200
+
+    event = emit_audit.call_args.kwargs
+
+    assert event["action"] == (
+        SCHEMA_CONFIGURATION_SAMPLE_VALIDATED
+    )
+    assert event["actor"] == "w9-admin-01"
+    assert event["configuration_id"] == (
+        CONFIGURATION_ID
+    )
+    assert event["event_details"] == {
+        "valid": True,
+        "accepted_records": 1,
+        "rejected_records": 0,
+    }
+
+
+@pytest.mark.parametrize(
+    ("operation", "expected_active", "action"),
+    [
+        (
+            "activate",
+            True,
+            SCHEMA_CONFIGURATION_ACTIVATED,
+        ),
+        (
+            "deactivate",
+            False,
+            SCHEMA_CONFIGURATION_DEACTIVATED,
+        ),
+    ],
+)
+def test_admin_can_change_configuration_lifecycle(
+    operation,
+    expected_active,
+    action,
+):
+    client = contract_client(
+        principal=Principal(
+            sub="w9-admin-01",
+            role="ADMIN",
+        )
+    )
+
+    with patch(
+        "app.api.schema_configurations_contract."
+        "emit_schema_configuration_audit_event"
+    ) as emit_audit:
+        response = client.post(
+
+                "/api/v1/schema-configurations/"
+                f"{CONFIGURATION_ID}/{operation}"
+
+        )
+
+    assert response.status_code == 200
+    assert response.json()["is_active"] is (
+        expected_active
+    )
+
+    event = emit_audit.call_args.kwargs
+
+    assert event["action"] == action
+    assert event["actor"] == "w9-admin-01"
+    assert event["configuration_id"] == (
+        CONFIGURATION_ID
+    )
+    assert event[
+        "configuration_version_id"
+    ] == VERSION_ID
+    assert event["event_details"] == {
+        "is_active": expected_active,
+    }
+
+
+@pytest.mark.parametrize(
+    "operation",
+    [
+        "activate",
+        "deactivate",
+    ],
+)
+def test_viewer_cannot_change_configuration_lifecycle(
+    operation,
+):
+    client = contract_client(
+        principal=Principal(
+            sub="w9-viewer-01",
+            role="VIEWER",
+        )
+    )
+
+    response = client.post(
+
+            "/api/v1/schema-configurations/"
+            f"{CONFIGURATION_ID}/{operation}"
+
+    )
+
+    assert response.status_code == 403
+    assert response.json() == {
+        "detail": "Insufficient permissions"
+    }

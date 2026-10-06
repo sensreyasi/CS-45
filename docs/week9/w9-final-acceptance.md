@@ -2,17 +2,21 @@
 
 ## Status
 
-Week 9 is accepted and ready for closure.
+Week 9 final closure verification passed.
 
-Baseline commit: `4709256`
-Review branch: `review/week9-final-acceptance`
+Closure baseline commit: `aec0278`
+Closure branch: `feature/week9-final-closure`
 
 ## Delivered capabilities
 
 - Persistent schema configurations and immutable versions
 - Schema-field definitions, mappings and validation rules
-- ADMIN-only schema configuration mutation and validation
+- Production schema-configuration API mounted in FastAPI
+- ADMIN-only schema creation, versioning and sample validation
+- ADMIN-only configuration activation and deactivation
 - Schema-version selection persisted with ingestion jobs
+- Inactive configurations blocked from new ingestion selection
+- Existing jobs retain immutable versions for retry and provenance
 - Worker resolution of the selected immutable schema version
 - Schema-driven validation and transformations
 - Consistent CSV, TSV, JSON and NDJSON processing
@@ -20,15 +24,33 @@ Review branch: `review/week9-final-acceptance`
 - PostgreSQL schema migration and final persistence structure
 - Restricted PostgreSQL runtime identity
 - Automatic ingestion lifecycle audit events
+- Automatic schema lifecycle audit events for creation, versioning,
+  selection, validation, activation and deactivation
 - Sanitised audit payloads and safe audit-failure handling
 - CI and reusable Week 9 test fixtures
+
+## Final closure additions
+
+The final closure review identified and resolved production integration gaps
+that were not covered by the earlier acceptance baseline:
+
+- mounted the schema-configuration router in the production application;
+- replaced placeholder dependencies with the SQLAlchemy repository and
+  schema-driven validator;
+- added production tests for all schema-configuration routes;
+- added automatic schema lifecycle audit-event emission;
+- added ADMIN activation and deactivation operations;
+- prevented inactive configurations from being selected by new ingestion
+  jobs;
+- retained immutable version resolution for existing job retry and
+  provenance workflows.
 
 ## Automated verification
 
 | Check | Result |
 | --- | --- |
 | Ruff | Passed |
-| Pytest | 602 passed |
+| Pytest | 618 passed |
 | Skipped tests | 5 |
 | Compileall | Passed |
 | Alembic current | `615641db98a8 (head)` |

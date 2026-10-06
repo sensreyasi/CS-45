@@ -35,6 +35,10 @@ from app.services.runtime_audit_service import (
     INGESTION_QUEUED,
     emit_ingestion_audit_event,
 )
+from app.services.schema_configuration_audit_service import (
+    SCHEMA_CONFIGURATION_SELECTED,
+    emit_schema_configuration_audit_event,
+)
 from app.services.secure_intake_service import (
     StorageBackend,
 )
@@ -416,6 +420,20 @@ def create_and_queue_ingestion(
             ),
         },
     )
+
+    if schema_configuration_version_id is not None:
+        emit_schema_configuration_audit_event(
+            database_session=database_session,
+            action=SCHEMA_CONFIGURATION_SELECTED,
+            actor=subject,
+            configuration_version_id=(
+                schema_configuration_version_id
+            ),
+            job_id=job_id,
+            event_details={
+                "source_format": source_format,
+            },
+        )
 
     return QueueIngestionResult(
         job_id=job_id,

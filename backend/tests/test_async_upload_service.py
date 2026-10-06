@@ -92,6 +92,9 @@ def test_create_and_queue_ingestion_records_provenance():
         "create_ingestion_job",
     ) as create_job, patch(
         "app.services.async_upload_service."
+        "emit_schema_configuration_audit_event",
+    ) as emit_schema_audit, patch(
+        "app.services.async_upload_service."
         "process_ingestion_job.delay",
     ) as queue_task:
         result = create_and_queue_ingestion(
@@ -160,6 +163,19 @@ def test_create_and_queue_ingestion_records_provenance():
 
     queue_task.assert_called_once_with(
         job_id
+    )
+
+    emit_schema_audit.assert_called_once_with(
+        database_session=database_session,
+        action="SCHEMA_CONFIGURATION_SELECTED",
+        actor=None,
+        configuration_version_id=(
+            schema_version_id
+        ),
+        job_id=job_id,
+        event_details={
+            "source_format": "json",
+        },
     )
 
 

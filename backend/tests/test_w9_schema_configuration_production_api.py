@@ -21,6 +21,8 @@ def test_production_app_exposes_schema_configuration_routes():
         ("/api/v1/schema-configurations/{configuration_id}"),
         ("/api/v1/schema-configurations/{configuration_id}/versions"),
         ("/api/v1/schema-configurations/{configuration_id}/validate-sample"),
+        ("/api/v1/schema-configurations/{configuration_id}/activate"),
+        ("/api/v1/schema-configurations/{configuration_id}/deactivate"),
     }
 
     available_paths = set(app.openapi()["paths"])
