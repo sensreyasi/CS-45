@@ -30,6 +30,9 @@ client = TestClient(app)
 ADMIN_HEADERS = {
     "Authorization": "Bearer admin-local-test-token"
 }
+VIEWER_HEADERS = {
+    "Authorization": "Bearer viewer-local-test-token"
+}
 
 
 def _schema_request(name: str) -> CreateSchemaConfigurationRequest:
@@ -129,6 +132,19 @@ def test_production_upload_rejects_deactivated_configuration(
                 is_active=False,
             )
 
+            inactive_configuration = database_session.get(
+                SchemaConfigurationRecord,
+                str(configuration.id),
+            )
+            unchanged_version = database_session.get(
+                SchemaConfigurationVersionRecord,
+                str(selected_version_id),
+            )
+            assert inactive_configuration is not None
+            assert inactive_configuration.is_active is False
+            assert unchanged_version is not None
+            assert unchanged_version.is_active is True
+
         content = b"sample_id\nS1\n"
 
         with patch(
@@ -180,6 +196,60 @@ def test_production_upload_rejects_deactivated_configuration(
                 configuration_id=configuration_id,
                 dataset_id=dataset_id,
             )
+
+
+def test_viewer_cannot_probe_inactive_schema_upload_selection():
+    with patch(
+        "app.services.async_upload_service."
+        "process_ingestion_job.delay"
+    ) as queue_task:
+        response = client.post(
+            "/api/files/upload",
+            headers=VIEWER_HEADERS,
+            data={
+                "schema_configuration_version_id": (
+                    str(uuid4())
+                )
+            },
+            files={
+                "file": (
+                    "viewer-probe.csv",
+                    b"sample_id\nS1\n",
+                    "text/csv",
+                )
+            },
+        )
+
+    assert response.status_code == 403
+    assert response.json() == {
+        "detail": "Insufficient permissions"
+    }
+    queue_task.assert_not_called()
+
+
+def test_unauthenticated_caller_cannot_probe_schema_selection():
+    with patch(
+        "app.services.async_upload_service."
+        "process_ingestion_job.delay"
+    ) as queue_task:
+        response = client.post(
+            "/api/files/upload",
+            data={
+                "schema_configuration_version_id": (
+                    str(uuid4())
+                )
+            },
+            files={
+                "file": (
+                    "anonymous-probe.csv",
+                    b"sample_id\nS1\n",
+                    "text/csv",
+                )
+            },
+        )
+
+    assert response.status_code == 401
+    queue_task.assert_not_called()
 
 
 def test_existing_job_retry_keeps_version_after_deactivation(
