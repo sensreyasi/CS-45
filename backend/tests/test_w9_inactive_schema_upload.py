@@ -9,7 +9,11 @@ from app.main import app
 from app.models.database_models import (
     Dataset,
     IngestionJob,
+)
+from app.models.database_models import (
     SchemaConfiguration as SchemaConfigurationRecord,
+)
+from app.models.database_models import (
     SchemaConfigurationVersion as SchemaConfigurationVersionRecord,
 )
 from app.schemas.schema_configuration import (
