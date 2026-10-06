@@ -185,7 +185,10 @@ def create_ingestion_job(
                 "Schema configuration version not found"
             )
 
-        if not schema_version.is_active:
+        if (
+            not schema_version.is_active
+            or not schema_version.configuration.is_active
+        ):
             raise SchemaConfigurationInactiveError(
                 "Schema configuration version is inactive"
             )
