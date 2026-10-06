@@ -256,12 +256,6 @@ def test_existing_job_retry_keeps_version_after_deactivation(
             )
             dataset_id = job.file_asset.dataset_id
 
-            fail_job(
-                database_session=database_session,
-                job_id=job_id,
-                error_message="retry regression setup",
-            )
-
             repository = (
                 SqlAlchemySchemaConfigurationRepository(
                     database_session
@@ -280,6 +274,37 @@ def test_existing_job_retry_keeps_version_after_deactivation(
             )
             assert version_for_job is not None
             assert version_for_job.id == selected_version_id
+
+        with patch(
+            "app.services.async_upload_service."
+            "process_ingestion_job.delay"
+        ) as duplicate_queue:
+            duplicate_response = client.post(
+                "/api/files/upload",
+                headers=ADMIN_HEADERS,
+                data={
+                    "schema_configuration_version_id": (
+                        str(selected_version_id)
+                    )
+                },
+                files={
+                    "file": (
+                        f"{dataset_name}.csv",
+                        content,
+                        "text/csv",
+                    )
+                },
+            )
+
+        assert duplicate_response.status_code == 409
+        duplicate_queue.assert_not_called()
+
+        with SessionLocal() as database_session:
+            fail_job(
+                database_session=database_session,
+                job_id=job_id,
+                error_message="retry regression setup",
+            )
 
         with patch(
             "app.api.ingestions."
