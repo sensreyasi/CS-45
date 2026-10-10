@@ -149,16 +149,20 @@ class TargetProfileVersion(BaseModel):
             field.name
             for field in self.fields
         }
+        mapping_sources = [
+            mapping.source_field
+            for mapping in self.mappings
+        ]
         mapping_targets = [
             mapping.target_field
             for mapping in self.mappings
         ]
 
-        if len(mapping_targets) != len(
-            set(mapping_targets)
+        if len(mapping_sources) != len(
+            set(mapping_sources)
         ):
             raise ValueError(
-                "duplicate target mappings are not allowed"
+                "duplicate source mappings are not allowed"
             )
 
         unknown_targets = (
