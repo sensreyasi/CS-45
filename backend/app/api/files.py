@@ -148,8 +148,8 @@ def get_storage_service() -> StorageBackend:
         },
         503: {
             "description": (
-                "Storage or ingestion queue is "
-                "unavailable"
+                "Storage, target-profile persistence, "
+                "or ingestion queue is unavailable"
             )
         },
     },
@@ -163,6 +163,9 @@ async def upload_file(
     schema_configuration_version_id: UUID | None = Form(
         default=None
     ),
+    target_profile_version_id: UUID | None = Form(
+        default=None
+    ),
     database_session: Session = Depends(get_db),
     principal: Principal = Depends(
         require_principal_role("ADMIN")
@@ -172,6 +175,14 @@ async def upload_file(
     ),
 ):
     parsed_validation_config = None
+
+    if target_profile_version_id is not None:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Target profile persistence is unavailable"
+            ),
+        )
 
     if (
         validation_config is not None
