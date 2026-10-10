@@ -420,10 +420,8 @@ def test_inaccessible_job_target_records_return_404():
     )
 
     response = client.get(
-        (
-            "/api/v1/ingestions/"
-            f"{JOB_ID}/target-records"
-        )
+        "/api/v1/ingestions/"
+        f"{JOB_ID}/target-records"
     )
 
     assert response.status_code == 404
