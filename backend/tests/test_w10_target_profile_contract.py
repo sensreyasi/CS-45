@@ -1,7 +1,6 @@
 """Contract tests for W10-SRE-01 target-profile API."""
 
 from datetime import datetime, timezone
-from unittest.mock import Mock
 from uuid import UUID
 
 import pytest
@@ -16,11 +15,13 @@ from app.api.target_profiles import (
     router,
 )
 from app.auth.authorization_contract import Principal
+from app.main import app as production_app
 from app.schemas.target_profile import (
     TargetFieldDefinition,
     TargetProfile,
     TargetProfileVersion,
     TypedTargetRecord,
+    UploadTargetProfileSelectionRequest,
 )
 
 PROFILE_ID = UUID(
@@ -207,6 +208,14 @@ def contract_client(
     )
 
     return TestClient(app)
+
+
+def test_upload_selection_contract_accepts_optional_uuid():
+    request = UploadTargetProfileSelectionRequest(
+        target_profile_version_id=VERSION_ID
+    )
+
+    assert request.target_profile_version_id == VERSION_ID
 
 
 def test_target_field_rejects_required_nullable():
@@ -421,6 +430,55 @@ def test_openapi_documents_target_profile_routes():
         "/api/v1/ingestions/{job_id}/target-records"
         in openapi["paths"]
     )
+
+
+def test_production_openapi_documents_upload_target_profile_field():
+    openapi = TestClient(
+        production_app
+    ).get(
+        "/openapi.json"
+    ).json()
+
+    request_body = openapi["paths"][
+        "/api/files/upload"
+    ]["post"]["requestBody"]
+
+    assert (
+        "target_profile_version_id"
+        in str(request_body)
+    )
+
+
+def test_unintegrated_upload_selection_fails_safely():
+    response = TestClient(
+        production_app
+    ).post(
+        "/api/files/upload",
+        headers={
+            "Authorization": (
+                "Bearer admin-local-test-token"
+            )
+        },
+        data={
+            "target_profile_version_id": str(
+                VERSION_ID
+            )
+        },
+        files={
+            "file": (
+                "week10.csv",
+                b"sample_id\nS-001\n",
+                "text/csv",
+            )
+        },
+    )
+
+    assert response.status_code == 503
+    assert response.json() == {
+        "detail": (
+            "Target profile persistence is unavailable"
+        )
+    }
 
 
 def test_unintegrated_repository_fails_safely():
