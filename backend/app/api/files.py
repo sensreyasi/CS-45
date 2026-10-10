@@ -56,6 +56,11 @@ from app.services.storage_service import (
     LocalStorageService,
     StorageError,
 )
+from app.services.target_profile_contract import (
+    TargetProfileInactiveError,
+    TargetProfileNotFoundError,
+    TargetProfileReader,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +68,11 @@ router = APIRouter(
     prefix="/api/files",
     tags=["files"],
 )
+
+
+def get_target_profile_upload_reader() -> TargetProfileReader | None:
+    """Return the Week 10 target-profile selector when integrated."""
+    return None
 
 
 def get_storage_service() -> StorageBackend:
@@ -136,9 +146,16 @@ def get_storage_service() -> StorageBackend:
                 "Unsupported upload content type"
             )
         },
+        404: {
+            "description": (
+                "Selected schema configuration or target profile "
+                "is unavailable"
+            )
+        },
         409: {
             "description": (
-                "Selected schema configuration is inactive"
+                "Selected schema configuration or target profile "
+                "is inactive"
             )
         },
         422: {
@@ -173,14 +190,41 @@ async def upload_file(
     storage_service: StorageBackend = Depends(
         get_storage_service
     ),
+    target_profile_reader: TargetProfileReader | None = Depends(
+        get_target_profile_upload_reader
+    ),
 ):
     parsed_validation_config = None
 
     if target_profile_version_id is not None:
+        if target_profile_reader is None:
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "Target profile persistence is unavailable"
+                ),
+            )
+
+        try:
+            target_profile_reader.resolve_active_version_for_upload(
+                principal.sub,
+                target_profile_version_id,
+            )
+        except TargetProfileNotFoundError as error:
+            raise HTTPException(
+                status_code=404,
+                detail="Target profile not found",
+            ) from error
+        except TargetProfileInactiveError as error:
+            raise HTTPException(
+                status_code=409,
+                detail="Target profile is inactive",
+            ) from error
+
         raise HTTPException(
             status_code=503,
             detail=(
-                "Target profile persistence is unavailable"
+                "Target profile job persistence is unavailable"
             ),
         )
 
