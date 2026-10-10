@@ -439,13 +439,21 @@ def test_production_openapi_documents_upload_target_profile_field():
         "/openapi.json"
     ).json()
 
-    request_body = openapi["paths"][
+    request_schema = openapi["paths"][
         "/api/files/upload"
-    ]["post"]["requestBody"]
+    ]["post"]["requestBody"]["content"][
+        "multipart/form-data"
+    ]["schema"]
+    schema_name = request_schema["$ref"].split(
+        "/"
+    )[-1]
+    properties = openapi["components"][
+        "schemas"
+    ][schema_name]["properties"]
 
     assert (
         "target_profile_version_id"
-        in str(request_body)
+        in properties
     )
 
 
