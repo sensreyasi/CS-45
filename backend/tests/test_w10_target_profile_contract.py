@@ -1,6 +1,6 @@
 """Contract tests for W10-SRE-01 target-profile API."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import UUID
 
 import pytest
@@ -19,16 +19,16 @@ from app.api.target_profiles import (
 )
 from app.auth.authorization_contract import Principal
 from app.main import app as production_app
-from app.services.target_profile_contract import (
-    TargetProfileInactiveError,
-    TargetProfileNotFoundError,
-)
 from app.schemas.target_profile import (
     TargetFieldDefinition,
     TargetProfile,
     TargetProfileVersion,
     TypedTargetRecord,
     UploadTargetProfileSelectionRequest,
+)
+from app.services.target_profile_contract import (
+    TargetProfileInactiveError,
+    TargetProfileNotFoundError,
 )
 
 PROFILE_ID = UUID(
@@ -46,7 +46,7 @@ CREATED_AT = datetime(
     8,
     0,
     0,
-    tzinfo=timezone.utc,
+    tzinfo=UTC,
 )
 
 
@@ -374,10 +374,8 @@ def test_versions_endpoint_returns_immutable_versions():
     )
 
     response = client.get(
-        (
-            "/api/v1/target-profiles/"
-            f"{PROFILE_ID}/versions"
-        )
+        "/api/v1/target-profiles/"
+        f"{PROFILE_ID}/versions"
     )
 
     assert response.status_code == 200
@@ -395,10 +393,8 @@ def test_target_records_endpoint_returns_typed_values():
     )
 
     response = client.get(
-        (
-            "/api/v1/ingestions/"
-            f"{JOB_ID}/target-records"
-        )
+        "/api/v1/ingestions/"
+        f"{JOB_ID}/target-records"
     )
 
     assert response.status_code == 200
