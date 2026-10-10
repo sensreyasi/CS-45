@@ -8,6 +8,9 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
+from app.api.files import (
+    get_target_profile_upload_reader,
+)
 from app.api.target_profiles import (
     get_target_profile_principal,
     get_target_profile_reader,
@@ -16,6 +19,10 @@ from app.api.target_profiles import (
 )
 from app.auth.authorization_contract import Principal
 from app.main import app as production_app
+from app.services.target_profile_contract import (
+    TargetProfileInactiveError,
+    TargetProfileNotFoundError,
+)
 from app.schemas.target_profile import (
     TargetFieldDefinition,
     TargetProfile,
@@ -157,6 +164,32 @@ class FakeTargetProfileReader:
         target_profile_version_id: UUID,
     ) -> TargetProfileVersion:
         return version_resource()
+
+
+class MissingUploadTargetProfileReader(
+    FakeTargetProfileReader
+):
+    def resolve_active_version_for_upload(
+        self,
+        principal_sub: str,
+        target_profile_version_id: UUID,
+    ) -> TargetProfileVersion:
+        raise TargetProfileNotFoundError(
+            "Target profile not found"
+        )
+
+
+class InactiveUploadTargetProfileReader(
+    FakeTargetProfileReader
+):
+    def resolve_active_version_for_upload(
+        self,
+        principal_sub: str,
+        target_profile_version_id: UUID,
+    ) -> TargetProfileVersion:
+        raise TargetProfileInactiveError(
+            "Target profile is inactive"
+        )
 
 
 class FakeTargetRecordReader:
@@ -455,6 +488,78 @@ def test_production_openapi_documents_upload_target_profile_field():
         "target_profile_version_id"
         in properties
     )
+
+
+def _post_target_profile_upload(
+    reader,
+):
+    production_app.dependency_overrides[
+        get_target_profile_upload_reader
+    ] = lambda: reader
+
+    try:
+        return TestClient(
+            production_app
+        ).post(
+            "/api/files/upload",
+            headers={
+                "Authorization": (
+                    "Bearer admin-local-test-token"
+                )
+            },
+            data={
+                "target_profile_version_id": str(
+                    VERSION_ID
+                )
+            },
+            files={
+                "file": (
+                    "week10.csv",
+                    b"sample_id\nS-001\n",
+                    "text/csv",
+                )
+            },
+        )
+    finally:
+        production_app.dependency_overrides.pop(
+            get_target_profile_upload_reader,
+            None,
+        )
+
+
+def test_upload_target_profile_missing_returns_404():
+    response = _post_target_profile_upload(
+        MissingUploadTargetProfileReader()
+    )
+
+    assert response.status_code == 404
+    assert response.json() == {
+        "detail": "Target profile not found"
+    }
+
+
+def test_upload_target_profile_inactive_returns_409():
+    response = _post_target_profile_upload(
+        InactiveUploadTargetProfileReader()
+    )
+
+    assert response.status_code == 409
+    assert response.json() == {
+        "detail": "Target profile is inactive"
+    }
+
+
+def test_active_selection_waits_for_job_persistence():
+    response = _post_target_profile_upload(
+        FakeTargetProfileReader()
+    )
+
+    assert response.status_code == 503
+    assert response.json() == {
+        "detail": (
+            "Target profile job persistence is unavailable"
+        )
+    }
 
 
 def test_unintegrated_upload_selection_fails_safely():
