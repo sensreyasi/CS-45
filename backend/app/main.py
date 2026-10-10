@@ -9,6 +9,9 @@ from app.api.ingestions import router as ingestions_router
 from app.api.schema_configurations_contract import (
     router as schema_configurations_router,
 )
+from app.api.target_profiles import (
+    router as target_profiles_router,
+)
 
 STATIC_DIRECTORY = (
     Path(__file__).resolve().parent / "static"
@@ -28,6 +31,7 @@ app.mount(
 app.include_router(files_router)
 app.include_router(ingestions_router)
 app.include_router(schema_configurations_router)
+app.include_router(target_profiles_router)
 
 
 @app.get("/", include_in_schema=False)
