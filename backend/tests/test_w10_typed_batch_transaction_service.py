@@ -392,8 +392,8 @@ def test_typed_count_mismatch_rolls_back_before_progress():
     with pytest.raises(
         ValueError,
         match=(
-            "Typed inserted count does not "
-            "match accepted records"
+            "typed_inserted_records must equal "
+            "accepted_records"
         ),
     ):
         run_transaction(

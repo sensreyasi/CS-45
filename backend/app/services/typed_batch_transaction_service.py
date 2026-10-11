@@ -9,6 +9,9 @@ from dataclasses import dataclass
 from typing import Protocol
 from uuid import UUID
 
+from app.services.batch_count_reconciliation import (
+    reconcile_batch_counts,
+)
 from app.services.typed_batch_writer_contract import (
     RejectedBatchRecord,
     TypedBatchRecord,
@@ -142,13 +145,14 @@ def commit_typed_batch_transaction(
             + rejected_count
         )
 
-        if (
-            stage_result.staged_typed_records
-            != accepted_count
-        ):
-            raise ValueError(
-                "Typed inserted count does not match accepted records"
-            )
+        count_summary = reconcile_batch_counts(
+            processed_records=processed_count,
+            accepted_records=accepted_count,
+            rejected_records=rejected_count,
+            typed_inserted_records=(
+                stage_result.staged_typed_records
+            ),
+        )
 
         progress_stager.stage_progress(
             job_id=job_id,
@@ -161,16 +165,16 @@ def commit_typed_batch_transaction(
                     last_source_line
                 ),
                 processed_records=(
-                    processed_count
+                    count_summary.processed_records
                 ),
                 accepted_records=(
-                    accepted_count
+                    count_summary.accepted_records
                 ),
                 rejected_records=(
-                    rejected_count
+                    count_summary.rejected_records
                 ),
                 typed_inserted_records=(
-                    stage_result.staged_typed_records
+                    count_summary.typed_inserted_records
                 ),
             ),
         )
