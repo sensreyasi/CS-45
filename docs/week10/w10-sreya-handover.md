@@ -53,12 +53,20 @@ Required for typed result production:
 
 ### Pallavi - W10-PAL-04
 
-Required for the target-record retrieval endpoint to have persisted output:
+Pallavi's PR #49 is now merged into `main`.
 
-- transactional typed batch writer;
-- target-record lineage;
-- bounded-memory persistence;
-- checkpoint integration.
+Available for integration now:
+
+- typed batch-writer contract;
+- bounded typed/rejected record staging;
+- transactional commit/rollback coordination;
+- count reconciliation;
+- checkpoint/progress staging;
+- `target_profile_version_id` carried through the batch interface;
+- large-file baseline evidence.
+
+The final physical PostgreSQL typed-target repository is still dependent on the
+Week 10 target schema/database implementation.
 
 ### Diksha - W10-DIK-06
 
@@ -68,7 +76,14 @@ Required for final production security acceptance:
 - target lifecycle/persistence audit actions;
 - negative security tests.
 
-## Sreya follow-up after dependencies merge
+## Current integration status
+
+This branch has been updated onto the latest `main` containing Pallavi's
+merged PR #49. Sreya's typed target-record response contract is now regression
+tested against Pallavi's `TypedBatchRecord` shape, including source record
+number, source line and typed values.
+
+## Sreya follow-up after remaining dependencies merge
 
 Once Mayur's repository/migration branch is available:
 
