@@ -30,12 +30,18 @@ from app.services.target_profile_contract import (
     TargetProfileInactiveError,
     TargetProfileNotFoundError,
 )
+from app.services.typed_batch_writer_contract import (
+    TypedBatchRecord,
+)
 
 PROFILE_ID = UUID(
     "11111111-1111-1111-1111-111111111111"
 )
 VERSION_ID = UUID(
     "22222222-2222-2222-2222-222222222222"
+)
+SCHEMA_VERSION_ID = UUID(
+    "44444444-4444-4444-4444-444444444444"
 )
 JOB_ID = UUID(
     "33333333-3333-3333-3333-333333333333"
@@ -109,6 +115,10 @@ def record_resource() -> TypedTargetRecord:
     return TypedTargetRecord(
         job_id=JOB_ID,
         source_record_number=1,
+        source_line=2,
+        schema_configuration_version_id=(
+            SCHEMA_VERSION_ID
+        ),
         target_profile_version_id=VERSION_ID,
         values={
             "sample_id": "S-001",
@@ -249,6 +259,38 @@ def test_upload_selection_contract_accepts_optional_uuid():
     )
 
     assert request.target_profile_version_id == VERSION_ID
+
+
+def test_typed_target_record_aligns_with_typed_batch_record():
+    batch_record = TypedBatchRecord(
+        source_record_number=1,
+        source_line=2,
+        values={
+            "sample_id": "S-001",
+            "subject_age": 21,
+        },
+    )
+
+    response_record = TypedTargetRecord(
+        job_id=JOB_ID,
+        source_record_number=(
+            batch_record.source_record_number
+        ),
+        source_line=batch_record.source_line,
+        schema_configuration_version_id=(
+            SCHEMA_VERSION_ID
+        ),
+        target_profile_version_id=VERSION_ID,
+        values=dict(batch_record.values),
+        created_at=CREATED_AT,
+    )
+
+    assert response_record.source_record_number == 1
+    assert response_record.source_line == 2
+    assert response_record.values == {
+        "sample_id": "S-001",
+        "subject_age": 21,
+    }
 
 
 def test_target_field_rejects_required_nullable():
@@ -399,9 +441,13 @@ def test_target_records_endpoint_returns_typed_values():
 
     assert response.status_code == 200
     record = response.json()["records"][0]
+    assert record["schema_configuration_version_id"] == str(
+        SCHEMA_VERSION_ID
+    )
     assert record["target_profile_version_id"] == str(
         VERSION_ID
     )
+    assert record["source_line"] == 2
     assert record["values"] == {
         "sample_id": "S-001",
         "subject_age": 21,
