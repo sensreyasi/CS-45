@@ -23,8 +23,9 @@ W10-SRE-01 defines the production contract for:
 - retry compatibility;
 - authentication and safe error behaviour.
 
-The database schema, Alembic migration, typed mapping engine and typed batch
-writer remain owned by the corresponding Week 10 stories.
+The database schema, Alembic migration and typed mapping engine remain owned
+by the corresponding Week 10 stories. Pallavi's typed batch-writer service
+layer is now merged in PR #49 and this contract is aligned with that interface.
 
 ## Target-profile resources
 
@@ -118,6 +119,8 @@ containing:
 
 - job ID;
 - source record number;
+- optional source line;
+- immutable schema-configuration version ID;
 - immutable target-profile version ID;
 - typed target values;
 - persistence timestamp.
@@ -150,8 +153,11 @@ approved target fields/data types.
 
 ### Pallavi
 
-Persist typed batches against the exact target-profile version stored on the
-job.
+PR #49 is merged. The typed batch-writer contract now carries both
+`schema_configuration_version_id` and `target_profile_version_id`, and Sreya's
+typed response contract is regression tested against Pallavi's
+`TypedBatchRecord` values/source metadata shape. The final PostgreSQL target
+repository remains a downstream database integration dependency.
 
 ### Diksha
 
@@ -180,6 +186,8 @@ retrieval after integration freeze.
 - [x] ADMIN/VIEWER/authentication contract tests added.
 - [x] Inaccessible-resource behaviour covered.
 - [x] OpenAPI paths covered by tests.
+- [x] Updated onto main after Pallavi PR #49.
+- [x] Typed response contract aligned with Pallavi's batch-record interface.
 - [ ] Client target data dictionary available.
 - [ ] Persistent target-profile repository integrated.
 - [ ] Immutable target-profile version stored on ingestion jobs.
