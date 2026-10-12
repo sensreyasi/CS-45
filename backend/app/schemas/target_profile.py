@@ -225,6 +225,11 @@ class TypedTargetRecord(BaseModel):
 
     job_id: UUID
     source_record_number: int = Field(ge=1)
+    source_line: int | None = Field(
+        default=None,
+        ge=1,
+    )
+    schema_configuration_version_id: UUID
     target_profile_version_id: UUID
     values: dict[str, TypedTargetValue]
     created_at: datetime
