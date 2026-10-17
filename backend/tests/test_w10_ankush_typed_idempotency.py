@@ -115,3 +115,27 @@ def test_source_record_number_must_be_positive_integer(
                 source_record_number
             )
         )
+
+
+def test_concurrent_attempts_build_same_record_identity():
+    from concurrent.futures import ThreadPoolExecutor
+
+    def build_same_key(_):
+        return build_key(
+            job_id=JOB_ID,
+            source_record_number=1,
+            schema_version=SCHEMA_VERSION_A,
+            target_version=TARGET_VERSION_A,
+        )
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        keys = list(
+            executor.map(
+                build_same_key,
+                range(100),
+            )
+        )
+
+    assert len(keys) == 100
+    assert len(set(keys)) == 1
+    assert keys[0] == build_key()
