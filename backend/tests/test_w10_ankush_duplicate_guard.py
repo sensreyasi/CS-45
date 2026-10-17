@@ -178,3 +178,48 @@ def test_empty_batch_returns_empty_selection():
     assert result.duplicate_keys == ()
     assert result.insert_count == 0
     assert result.duplicate_count == 0
+
+
+def test_same_source_record_with_two_configurations_stays_separate():
+    record = make_record(1)
+
+    first_configuration = select(
+        [record],
+        job_id=JOB_ID,
+        schema_version=SCHEMA_A,
+        target_version=TARGET_A,
+    )
+
+    first_key = existing_key(
+        record,
+        job_id=JOB_ID,
+        schema_version=SCHEMA_A,
+        target_version=TARGET_A,
+    )
+
+    second_configuration = select(
+        [record],
+        job_id=OTHER_JOB_ID,
+        schema_version=SCHEMA_B,
+        target_version=TARGET_B,
+        existing_keys={first_key},
+    )
+
+    assert first_configuration.records_to_insert == (
+        record,
+    )
+
+    assert second_configuration.records_to_insert == (
+        record,
+    )
+
+    second_key = existing_key(
+        record,
+        job_id=OTHER_JOB_ID,
+        schema_version=SCHEMA_B,
+        target_version=TARGET_B,
+    )
+
+    assert first_key != second_key
+    assert first_configuration.duplicate_count == 0
+    assert second_configuration.duplicate_count == 0
