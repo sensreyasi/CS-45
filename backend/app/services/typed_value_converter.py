@@ -6,6 +6,10 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any, Literal
 
+from app.services.typed_reason_codes import (
+    TypedReasonCode,
+)
+
 TargetType = Literal[
     "string",
     "integer",
@@ -29,14 +33,14 @@ class TypedConversionResult:
 
     success: bool
     value: Any
-    reason_code: str | None = None
+    reason_code: TypedReasonCode | None = None
     message: str | None = None
 
 
 def _failed(
     *,
     value: Any,
-    reason_code: str,
+    reason_code: TypedReasonCode,
     message: str,
 ) -> TypedConversionResult:
     return TypedConversionResult(

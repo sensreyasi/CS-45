@@ -6,6 +6,11 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
+from app.services.typed_reason_codes import (
+    TypedReasonCode,
+    require_typed_reason_code,
+)
+
 
 def _require_positive_integer(
     name: str,
@@ -47,7 +52,7 @@ class TypedValidationIssue:
 
     source_field: str | None
     target_field: str | None
-    reason_code: str
+    reason_code: TypedReasonCode
     message: str
     value_preview: str | None = None
 
@@ -61,13 +66,9 @@ class TypedValidationIssue:
             self.target_field,
         )
 
-        if (
-            not isinstance(self.reason_code, str)
-            or not self.reason_code.strip()
-        ):
-            raise ValueError(
-                "reason_code must be a non-empty string"
-            )
+        require_typed_reason_code(
+            self.reason_code
+        )
 
         if (
             not isinstance(self.message, str)

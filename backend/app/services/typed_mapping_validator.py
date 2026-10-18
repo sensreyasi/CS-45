@@ -11,6 +11,9 @@ from app.services.typed_mapping_contract import (
     TypedRecordResult,
     TypedValidationIssue,
 )
+from app.services.typed_reason_codes import (
+    TypedReasonCode,
+)
 from app.services.typed_value_converter import (
     CaseNormalisation,
     TargetType,
@@ -138,7 +141,7 @@ def _issue(
     *,
     source_field: str | None,
     target_field: str | None,
-    reason_code: str,
+    reason_code: TypedReasonCode,
     message: str,
     value: Any = None,
 ) -> TypedValidationIssue:
