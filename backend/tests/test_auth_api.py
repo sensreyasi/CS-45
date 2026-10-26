@@ -1,4 +1,3 @@
-import os
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -7,7 +6,6 @@ from fastapi.testclient import TestClient
 
 from app.auth.authorization_contract import Principal
 from app.main import app
-
 
 client = TestClient(app)
 
@@ -121,8 +119,8 @@ def test_login_rejects_when_jwt_secret_is_not_configured(mock_db, monkeypatch):
 
 
 def test_viewer_cannot_create_account():
-    from app.database.connection import get_db
     from app.auth.security import get_current_principal
+    from app.database.connection import get_db
 
     db = MagicMock()
     app.dependency_overrides[get_db] = lambda: db
@@ -147,8 +145,8 @@ def test_viewer_cannot_create_account():
 
 
 def test_admin_can_create_account_and_password_is_hashed():
-    from app.database.connection import get_db
     from app.auth.security import get_current_principal
+    from app.database.connection import get_db
 
     db = MagicMock()
     db.query.return_value.filter.return_value.first.return_value = None
@@ -189,8 +187,8 @@ def test_admin_can_create_account_and_password_is_hashed():
 
 
 def test_admin_cannot_create_duplicate_username():
-    from app.database.connection import get_db
     from app.auth.security import get_current_principal
+    from app.database.connection import get_db
 
     db = MagicMock()
     db.query.return_value.filter.return_value.first.return_value = (
@@ -227,8 +225,8 @@ def test_admin_cannot_create_duplicate_username():
     ],
 )
 def test_account_creation_rejects_invalid_input(payload):
-    from app.database.connection import get_db
     from app.auth.security import get_current_principal
+    from app.database.connection import get_db
 
     app.dependency_overrides[get_db] = lambda: MagicMock()
     app.dependency_overrides[get_current_principal] = lambda: Principal(

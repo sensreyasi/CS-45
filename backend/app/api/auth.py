@@ -1,4 +1,5 @@
-﻿import base64
+# ruff: noqa: B008
+import base64
 import hashlib
 import hmac
 import json

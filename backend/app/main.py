@@ -4,10 +4,12 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from app.api.auth import router as auth_router
 from app.api.files import router as files_router
 from app.api.ingestions import router as ingestions_router
-from app.api.schema_configurations_contract import router as schema_configurations_router
-from app.api.auth import router as auth_router
+from app.api.schema_configurations_contract import (
+    router as schema_configurations_router,
+)
 
 STATIC_DIRECTORY = (
     Path(__file__).resolve().parent / "static"
