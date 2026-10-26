@@ -536,6 +536,12 @@ def _post_target_profile_upload(
     production_app.dependency_overrides[
         get_target_profile_upload_reader
     ] = lambda: reader
+    production_app.dependency_overrides[
+        get_current_principal
+    ] = lambda: Principal(
+        sub="week10-admin",
+        role="ADMIN",
+    )
 
     try:
         return TestClient(
@@ -563,6 +569,10 @@ def _post_target_profile_upload(
     finally:
         production_app.dependency_overrides.pop(
             get_target_profile_upload_reader,
+            None,
+        )
+        production_app.dependency_overrides.pop(
+            get_current_principal,
             None,
         )
 
@@ -603,28 +613,36 @@ def test_active_selection_waits_for_job_persistence():
 
 
 def test_unintegrated_upload_selection_fails_safely():
-    response = TestClient(
-        production_app
-    ).post(
-        "/api/files/upload",
-        headers={
-            "Authorization": (
-                "Bearer admin-local-test-token"
-            )
-        },
-        data={
-            "target_profile_version_id": str(
-                VERSION_ID
-            )
-        },
-        files={
-            "file": (
-                "week10.csv",
-                b"sample_id\nS-001\n",
-                "text/csv",
-            )
-        },
+    production_app.dependency_overrides[
+        get_current_principal
+    ] = lambda: Principal(
+        sub="week10-admin",
+        role="ADMIN",
     )
+
+    try:
+        response = TestClient(
+            production_app
+        ).post(
+            "/api/files/upload",
+            data={
+                "target_profile_version_id": str(
+                    VERSION_ID
+                )
+            },
+            files={
+                "file": (
+                    "week10.csv",
+                    b"sample_id\nS-001\n",
+                    "text/csv",
+                )
+            },
+        )
+    finally:
+        production_app.dependency_overrides.pop(
+            get_current_principal,
+            None,
+        )
 
     assert response.status_code == 503
     assert response.json() == {
