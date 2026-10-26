@@ -32,3 +32,5 @@ SQLAlchemy==2.0.52
 boto3==1.43.92
 celery==5.5.3
 redis==6.4.0
+
+pwdlib[argon2]==0.3.1

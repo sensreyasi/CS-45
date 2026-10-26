@@ -1,4 +1,5 @@
 from collections.abc import Callable, Iterable, Iterator
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -221,7 +222,6 @@ def _normalise_validation_result(
         ),
     )
 
-
 def process_file(
     file_location: str | Path,
     source_format: str,
@@ -264,106 +264,106 @@ def process_file(
         validation_config=validation_config,
     )
 
-    for batch_number, batch in enumerate(
-        batch_records(
-            records,
-            batch_size=batch_size,
-        ),
-        start=1,
-    ):
-        if batch_number < start_batch:
-            continue
+    # Ensure the record reader closes if processing fails.
+    with closing(records):
+        for batch_number, batch in enumerate(
+            batch_records(
+                records,
+                batch_size=batch_size,
+            ),
+            start=1,
+        ):
+            if batch_number < start_batch:
+                continue
 
-        accepted_batch: list[dict[str, Any]] = []
-        rejected_batch: list[dict[str, Any]] = []
+            accepted_batch: list[dict[str, Any]] = []
+            rejected_batch: list[dict[str, Any]] = []
 
-        for item in batch:
-            processed_count += 1
+            for item in batch:
+                processed_count += 1
 
-            errors = list(
-                item.get("parse_errors") or []
-            )
-
-            original_payload = item["payload"]
-            record_data = original_payload
-
-            if (
-                not errors
-                and validator is not None
-            ):
-                validation_result = validator(
-                    original_payload,
-                    validation_config,
+                errors = list(
+                    item.get("parse_errors") or []
                 )
 
-                record_data, errors = (
-                    _normalise_validation_result(
-                        validation_result,
+                original_payload = item["payload"]
+                record_data = original_payload
+
+                if (
+                    not errors
+                    and validator is not None
+                ):
+                    validation_result = validator(
                         original_payload,
+                        validation_config,
                     )
-                )
 
-            if errors:
-                rejected_count += 1
-                error_count += len(errors)
-
-                rejected_record_data = (
-                    original_payload
-                    if isinstance(
-                        original_payload,
-                        dict,
+                    record_data, errors = (
+                        _normalise_validation_result(
+                            validation_result,
+                            original_payload,
+                        )
                     )
-                    else {
-                        "raw_value": original_payload,
-                    }
+
+                if errors:
+                    rejected_count += 1
+                    error_count += len(errors)
+
+                    rejected_record_data = (
+                        original_payload
+                        if isinstance(
+                            original_payload,
+                            dict,
+                        )
+                        else {
+                            "raw_value": original_payload,
+                        }
+                    )
+
+                    rejected_batch.append(
+                        {
+                            "record_index": item[
+                                "record_index"
+                            ],
+                            "source_line": item[
+                                "source_line"
+                            ],
+                            "record_data": rejected_record_data,
+                            "errors": errors,
+                        }
+                    )
+
+                else:
+                    accepted_count += 1
+
+                    accepted_batch.append(
+                        {
+                            "record_index": item[
+                                "record_index"
+                            ],
+                            "source_line": item[
+                                "source_line"
+                            ],
+                            "record_data": record_data,
+                        }
+                    )
+
+            if batch_writer is not None:
+                batch_writer(
+                    job_id,
+                    batch_number,
+                    accepted_batch,
+                    rejected_batch,
                 )
 
-                rejected_batch.append(
-                    {
-                        "record_index": item[
-                            "record_index"
-                        ],
-                        "source_line": item[
-                            "source_line"
-                        ],
-                        "record_data": (
-                            rejected_record_data
-                        ),
-                        "errors": errors,
-                    }
+            completed_batches = batch_number
+
+            if checkpoint_callback is not None:
+                checkpoint_callback(
+                    job_id,
+                    batch_number,
+                    processed_count,
                 )
-
-            else:
-                accepted_count += 1
-
-                accepted_batch.append(
-                    {
-                        "record_index": item[
-                            "record_index"
-                        ],
-                        "source_line": item[
-                            "source_line"
-                        ],
-                        "record_data": record_data,
-                    }
-                )
-
-        if batch_writer is not None:
-            batch_writer(
-                job_id,
-                batch_number,
-                accepted_batch,
-                rejected_batch,
-            )
-
-        completed_batches = batch_number
-
-        if checkpoint_callback is not None:
-            checkpoint_callback(
-                job_id,
-                batch_number,
-                processed_count,
-            )
 
     return {
         "processed_count": processed_count,
