@@ -131,8 +131,7 @@ Client clarification:
 
 In this supplied file, 196 of 510 rows (38.4314%) match that missing-field pattern.
 
-The meaning of \`N\` remains the only field clarification still pending. The exact file has now been identified for follow-up:
-\`Sample_Data-2/Results/chr1/ACAP3/N_snps_1000/raw_N_snps_15_cl_0.csv\`.
+The client has confirmed that \`N\` in \`Results/Results/chr1/ACAP3/N_snps_1000/raw_N_snps_15_cl_0.csv\` represents **sample size**. Decimal values such as \`98032.2999999999\` must be preserved exactly as they appear in the source data and must not be rounded or converted to integers.
 
 ---
 
@@ -186,7 +185,8 @@ Therefore a cluster entity should be identified using the owning gene plus the s
 - 196 records have the client-identified missing SNP-field pattern.
 - Those records should be skipped during ingestion.
 - Remaining records should preserve original scientific field names and values.
-- \`N\` contains decimal values; do not coerce it to integer until the client confirms its intended meaning/type.
+- \`N\` is the client-confirmed **sample size** field.
+- Decimal \`N\` values must be preserved exactly as supplied, including values such as \`98032.2999999999\`; do not round or convert them to integers.
 
 ## GTX_Tissue_Expression
 - Entire directory excluded by client.
@@ -366,14 +366,15 @@ For \`raw_N_snps_15_cl_0.csv\`:
 - No additional genome-build field is required for the current implementation.
 
 ## N
-Pending confirmation for:
-\`Sample_Data-2/Results/chr1/ACAP3/N_snps_1000/raw_N_snps_15_cl_0.csv\`.
+Client-confirmed meaning for:
+\`Results/Results/chr1/ACAP3/N_snps_1000/raw_N_snps_15_cl_0.csv\`.
 
-Until confirmed:
-- preserve the original numeric value;
-- do not round;
-- do not force to integer;
-- use a numeric type capable of retaining the observed decimals.
+- \`N\` represents **sample size**.
+- Preserve the exact source value.
+- Decimal values such as \`98032.2999999999\` are valid and must be retained exactly.
+- Do not round.
+- Do not convert to an integer type.
+- Use a decimal-capable PostgreSQL type that preserves the supplied precision (for example, \`NUMERIC\`/\`DECIMAL\` rather than \`BIGINT\`).
 
 ---
 
@@ -390,17 +391,15 @@ The wider GenEngine platform may still support chunked/batched processing for ot
 
 ---
 
-# 9. Remaining Client Clarification
+# 9. Client Clarification Status
 
-Only one clarification from the investigation remains open:
+All dataset clarification questions raised from this investigation are now resolved.
 
-### \`N\` in:
-\`Sample_Data-2/Results/chr1/ACAP3/N_snps_1000/raw_N_snps_15_cl_0.csv\`
-
-Question:
-- What does \`N\` represent in this exact file?
-- Is it sample size/effective sample size?
-- Are decimal values such as \`6306.41\` expected and required to be preserved?
+For \`Results/Results/chr1/ACAP3/N_snps_1000/raw_N_snps_15_cl_0.csv\`, the client confirmed:
+- \`N\` means **sample size**;
+- decimal values are expected;
+- decimal values must be preserved exactly as they appear in the source data;
+- values must not be rounded or converted to integers.
 
 All previously raised questions about GTEx RNA-seq, GTEx Proteomics, duplicate Proteomics rows, genome-build storage, and the mathematical meaning of the result-algorithm fields are resolved or made unnecessary by the client's clarification.
 
@@ -422,7 +421,7 @@ All previously raised questions about GTEx RNA-seq, GTEx Proteomics, duplicate P
 | V001 excluded | COMPLETE |
 | Genome-build storage removed from current requirement | COMPLETE |
 | Current logical relational design updated | COMPLETE |
-| \`N\` meaning/type confirmation | PENDING CLIENT CLARIFICATION |
+| \`N\` meaning/type confirmation | COMPLETE — sample size; preserve decimal values exactly |
 
 ## Final conclusion
 
@@ -431,3 +430,5 @@ Following Kayvan's clarification, the current ingestion/database design should f
 The key schema requirement is to model clusters as **gene-specific entities** and represent cluster–phenotype, cluster–variant, and variant–phenotype relationships as many-to-many relationships.
 
 The entire \`GTX_Tissue_Expression\` directory and all expired V001-only references must be ignored for the current implementation.
+
+All client clarification questions from this CSV investigation are now resolved.
