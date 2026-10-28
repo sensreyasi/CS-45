@@ -235,3 +235,33 @@ def test_invalid_chunk_size_is_rejected(
         chunk_size=chunk_size,
     ):
         pass
+
+
+def test_truncated_zstd_is_rejected(
+    tmp_path,
+):
+    source = tmp_path / "truncated.json.zst"
+
+    payload = (
+        b'[{"sample_id":"ANK-TRUNC","value":42}]'
+        * 20
+    )
+
+    compressed = (
+        zstandard.ZstdCompressor().compress(
+            payload
+        )
+    )
+
+    source.write_bytes(
+        compressed[:-8]
+    )
+
+    with pytest.raises(
+        ZstdInputError,
+    ), decompress_json_zst_to_temporary_file(
+        source,
+        max_decompressed_bytes=4096,
+        chunk_size=16,
+    ):
+        pass

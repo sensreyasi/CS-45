@@ -702,3 +702,68 @@ def test_prepare_regular_processing_source(
         assert processing_format == "json"
 
     assert source.exists()
+
+
+def test_prepare_corrupt_json_zst_fails_safely(
+    tmp_path,
+):
+    from app.services.zstd_json_service import (
+        ZstdInputError,
+    )
+    from app.tasks.ingestion_tasks import (
+        _prepare_processing_source,
+    )
+
+    source = tmp_path / "corrupt.json.zst"
+
+    source.write_bytes(
+        b"not-valid-zstandard"
+    )
+
+    with pytest.raises(
+        ZstdInputError,
+    ), _prepare_processing_source(
+        source,
+        "json_zst",
+    ):
+        pass
+
+    assert source.exists()
+
+
+def test_prepare_json_zst_enforces_worker_limit(
+    tmp_path,
+    monkeypatch,
+):
+    import zstandard
+
+    from app.services.zstd_json_service import (
+        ZstdDecompressedLimitError,
+    )
+    from app.tasks import ingestion_tasks
+
+    source = tmp_path / "oversized.json.zst"
+
+    source.write_bytes(
+        zstandard.ZstdCompressor().compress(
+            b'{"payload":"'
+            + (b"x" * 500)
+            + b'"}'
+        )
+    )
+
+    monkeypatch.setattr(
+        ingestion_tasks,
+        "MAX_DECOMPRESSED_SIZE_BYTES",
+        100,
+    )
+
+    with pytest.raises(
+        ZstdDecompressedLimitError,
+    ), ingestion_tasks._prepare_processing_source(
+        source,
+        "json_zst",
+    ):
+        pass
+
+    assert source.exists()
