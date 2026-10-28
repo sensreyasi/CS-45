@@ -875,3 +875,81 @@ def test_second_batch_uses_cumulative_counts(profile_data):
     assert checkpoint.processed_records == 4
     assert checkpoint.accepted_records == 2
     assert checkpoint.last_record_index == 4
+
+
+def test_scientific_result_page_is_bounded(profile_data):
+    from app.auth.authorization_contract import Principal
+    from app.services.scientific_batch_service import (
+        stage_scientific_batch,
+    )
+    from app.services.scientific_result_reader import ScientificResultReader
+
+    session, _, actor, _, _ = profile_data
+    job, schema, version = make_scientific_job(profile_data)
+
+    stage_scientific_batch(
+        session,
+        **scientific_batch_arguments(job, schema, version),
+    )
+
+    reader = ScientificResultReader(session)
+    principal = Principal(sub=actor, role="VIEWER")
+
+    page = reader.get_page(principal, job.job_id, limit=1, offset=0)
+
+    assert page["total"] == 1
+    assert page["limit"] == 1
+    assert page["offset"] == 0
+    assert len(page["records"]) == 1
+    assert page["records"][0]["values"]["gene_symbol"] == "TEST"
+
+    later = reader.get_page(principal, job.job_id, limit=1, offset=1)
+    assert later["total"] == 1
+    assert later["records"] == []
+
+
+def test_scientific_results_deny_unrelated_viewer(profile_data):
+    from fastapi import HTTPException
+
+    from app.auth.authorization_contract import Principal
+    from app.services.scientific_result_reader import ScientificResultReader
+
+    session = profile_data[0]
+    job, _, _ = make_scientific_job(profile_data)
+
+    with pytest.raises(HTTPException) as error:
+        ScientificResultReader(session).get_page(
+            Principal(sub=f"unrelated-{uuid4()}", role="VIEWER"),
+            job.job_id,
+        )
+
+    assert error.value.status_code == 404
+
+
+def test_scientific_results_allow_explicit_read_grant(profile_data):
+    from app.auth.authorization_contract import Principal
+    from app.models.database_models import DatasetPermission, FileAsset
+    from app.services.scientific_result_reader import ScientificResultReader
+
+    session, _, actor, _, _ = profile_data
+    job, _, _ = make_scientific_job(profile_data)
+    asset = session.get(FileAsset, job.file_id)
+    viewer = f"granted-{uuid4()}"
+
+    session.add(
+        DatasetPermission(
+            dataset_id=asset.dataset_id,
+            subject=viewer,
+            permission="READ",
+            granted_by=actor,
+        )
+    )
+    session.flush()
+
+    page = ScientificResultReader(session).get_page(
+        Principal(sub=viewer, role="VIEWER"),
+        job.job_id,
+    )
+
+    assert page["total"] == 0
+    assert page["records"] == []
