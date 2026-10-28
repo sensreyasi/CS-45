@@ -12,6 +12,7 @@ from app.auth.resource_policy import DatabaseAuthorizationPolicy
 from app.models.database_models import (
     IngestionJob,
     TargetProfileVersionModel,
+    WesMaskRecord,
 )
 from app.services.dataset_permission_service import (
     SqlAlchemyDatasetScopeReader,
@@ -105,6 +106,26 @@ class ScientificResultReader:
             .offset(offset)
         ).all()
 
+        masks_by_parent = {}
+        if version.target_kind == "wes" and rows:
+            masks = self.session.scalars(
+                select(WesMaskRecord)
+                .where(WesMaskRecord.parent_id.in_([row.id for row in rows]))
+                .order_by(WesMaskRecord.parent_id, WesMaskRecord.mask_index)
+            ).all()
+            for mask in masks:
+                mask_values = {}
+                for column in WesMaskRecord.__table__.columns:
+                    if column.name in {"id", "parent_id"}:
+                        continue
+                    value = getattr(mask, column.name)
+                    mask_values[column.name] = (
+                        str(value) if isinstance(value, Decimal) else value
+                    )
+                masks_by_parent.setdefault(mask.parent_id, []).append(
+                    mask_values
+                )
+
         records = []
         for row in rows:
             values = {}
@@ -115,6 +136,9 @@ class ScientificResultReader:
                 values[column.name] = (
                     str(value) if isinstance(value, Decimal) else value
                 )
+
+            if version.target_kind == "wes":
+                values["masks"] = masks_by_parent.get(row.id, [])
 
             records.append({
                 "job_id": row.job_id,

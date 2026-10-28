@@ -798,3 +798,294 @@ def test_other_administrator_cannot_link_nearest_gene(context):
             source_record_id=source.id,
         )
     assert error.value.status_code == 404
+
+
+def prepare_wes_batch_context(context):
+    from decimal import Decimal
+
+    from app.services.wes_ndjson_mapper import map_wes_record
+
+    session = context.session
+    session.delete(context.source)
+    context.version.target_kind = "wes"
+    context.job.status = "processing"
+    context.job.total_records = 0
+    context.job.processed_records = 0
+    context.job.accepted_records = 0
+    context.job.rejected_records = 0
+    context.job.skipped_records = 0
+    context.job.error_count = 0
+    context.job.current_batch = 0
+    session.flush()
+
+    source = {
+        "source": "AMP T2D-GENES",
+        "phenotype": "2hrG",
+        "gene": "RNF14",
+        "pValue": Decimal("0.36312718816642"),
+        "beta": Decimal("-1.0787"),
+        "masks": [{
+            "mask": "5of5",
+            "pValue": Decimal("0.08628544755042822"),
+            "beta": Decimal("-1.0787"),
+            "stdErr": Decimal("0.6288600000000001"),
+            "n": 1655,
+            "combinedAF": Decimal("0.0036254"),
+            "singleVariants": 4,
+            "passingVariants": 5,
+        }],
+    }
+    return map_wes_record(
+        source, source_record_number=1, source_line=1
+    )
+
+
+def stage_test_wes_batch(context, record):
+    from app.services.wes_batch_service import stage_wes_batch
+
+    return stage_wes_batch(
+        context.session,
+        job_id=context.job.job_id,
+        batch_number=1,
+        schema_configuration_version_id=(
+            context.job.schema_configuration_version_id
+        ),
+        target_profile_version_id=context.job.target_profile_version_id,
+        last_record_index=1,
+        last_source_line=1,
+        accepted_records=[record],
+        rejected_records=[],
+    )
+
+
+def test_wes_batch_stages_parent_masks_and_checkpoint_without_commit(context):
+    from app.models.database_models import (
+        JobCheckpoint,
+        WesGeneRecord,
+        WesMaskRecord,
+    )
+
+    record = prepare_wes_batch_context(context)
+    with patch.object(
+        context.session, "commit",
+        side_effect=AssertionError("Batch service must not commit"),
+    ):
+        stage_test_wes_batch(context, record)
+
+    parent = context.session.scalar(
+        select(WesGeneRecord).where(
+            WesGeneRecord.job_id == context.job.job_id
+        )
+    )
+    assert parent is not None
+    masks = context.session.scalars(
+        select(WesMaskRecord).where(WesMaskRecord.parent_id == parent.id)
+    ).all()
+    assert len(masks) == 1
+    assert masks[0].std_err == record.masks[0]["std_err"]
+    assert masks[0].mask_index == 1
+    assert context.session.scalar(
+        select(func.count()).select_from(JobCheckpoint).where(
+            JobCheckpoint.job_id == context.job.job_id
+        )
+    ) == 1
+    context.session.refresh(context.job)
+    assert context.job.processed_records == context.job.accepted_records == 1
+
+
+def test_wes_mask_failure_rolls_back_entire_batch(context):
+    from sqlalchemy.exc import IntegrityError
+
+    from app.models.database_models import (
+        JobCheckpoint,
+        WesGeneRecord,
+        WesMaskRecord,
+    )
+
+    record = prepare_wes_batch_context(context)
+    # Bypass mapper validation deliberately to exercise the SQL constraint.
+    record.masks[0]["sample_size"] = -1
+
+    with pytest.raises(IntegrityError):
+        stage_test_wes_batch(context, record)
+
+    assert context.session.scalar(
+        select(func.count()).select_from(WesGeneRecord).where(
+            WesGeneRecord.job_id == context.job.job_id
+        )
+    ) == 0
+    assert context.session.scalar(
+        select(func.count())
+        .select_from(WesMaskRecord)
+        .join(WesGeneRecord, WesGeneRecord.id == WesMaskRecord.parent_id)
+        .where(WesGeneRecord.job_id == context.job.job_id)
+    ) == 0
+    assert context.session.scalar(
+        select(func.count()).select_from(JobCheckpoint).where(
+            JobCheckpoint.job_id == context.job.job_id
+        )
+    ) == 0
+    context.session.refresh(context.job)
+    assert context.job.processed_records == 0
+    assert context.job.accepted_records == 0
+    assert context.job.current_batch == 0
+
+    # The session remains usable and the same source batch can succeed.
+    record.masks[0]["sample_size"] = 1655
+    stage_test_wes_batch(context, record)
+    context.session.refresh(context.job)
+    assert context.job.accepted_records == 1
+
+
+def make_wes_relationship_source(context, *, register_job=True):
+    from app.models import database_models as db
+
+    placeholder = make_results_source(
+        context, "gene_summary", register_job=False
+    )
+    session = context.session
+    job = session.get(db.IngestionJob, placeholder.job_id)
+    schema = session.get(
+        db.SchemaConfigurationVersion, job.schema_configuration_version_id
+    )
+    version = session.get(
+        db.TargetProfileVersionModel, job.target_profile_version_id
+    )
+    session.delete(placeholder)
+    session.flush()
+
+    schema.format = "NDJSON"
+    schema.delimiter = None
+    schema.has_header = False
+    version.target_kind = "wes"
+    version.source_format = "NDJSON"
+    job.file_asset.source_format = "ndjson"
+    job.file_asset.parser_version = "ndjson-v1"
+
+    from decimal import Decimal
+
+    source = db.WesGeneRecord(
+        job_id=job.job_id,
+        schema_configuration_version_id=schema.id,
+        target_profile_version_id=version.id,
+        source_record_number=1,
+        source_line=1,
+        batch_number=1,
+        source_name="AMP T2D-GENES",
+        phenotype="2hrG",
+        gene_symbol="ACAP3",
+        pvalue=Decimal("0.36312718816642"),
+        beta=Decimal("-1.0787"),
+    )
+    session.add(source)
+    session.flush()
+    if register_job:
+        context.service.register_job(
+            collection_id=context.collection.id,
+            analysis_run_id=context.run.id,
+            job_id=job.job_id,
+        )
+    return source
+
+
+def wes_link(context, source, evidence=None):
+    return context.service.link_wes_observation(
+        collection_id=context.collection.id,
+        analysis_run_id=context.run.id,
+        source_record_id=source.id,
+        gene_mapping_link_id=evidence.id if evidence else None,
+    )
+
+
+def test_wes_resolves_using_explicit_mapping_evidence(context):
+    evidence = gene_evidence(context)
+    source = make_wes_relationship_source(context)
+    result = wes_link(context, source, evidence)
+    assert result.gene_id == evidence.gene_id
+    assert result.gene_mapping_link_id == evidence.id
+    assert result.resolution_method == "gene_mapping"
+
+
+def test_wes_without_evidence_remains_unresolved(context):
+    gene_evidence(context)
+    source = make_wes_relationship_source(context)
+    result = wes_link(context, source)
+    assert result.gene_id is None
+    assert result.gene_mapping_link_id is None
+    assert result.resolution_method == "unresolved"
+    assert result.resolution_note
+
+
+def test_wes_link_is_idempotent_without_commits(context):
+    source = make_wes_relationship_source(context)
+    with patch.object(
+        context.session, "commit",
+        side_effect=AssertionError("Service must not commit"),
+    ):
+        first = wes_link(context, source)
+        second = wes_link(context, source)
+    assert first.id == second.id
+
+
+def test_wes_requires_explicit_job_membership(context):
+    source = make_wes_relationship_source(context, register_job=False)
+    with pytest.raises(
+        ScientificRelationshipIntegrityError, match="explicitly registered"
+    ):
+        wes_link(context, source)
+
+
+def test_wes_rejects_wrong_gene_evidence(context):
+    evidence = gene_evidence(context)
+    source = make_wes_relationship_source(context)
+    source.gene_symbol = "DIFFERENT-GENE"
+    context.session.flush()
+    with pytest.raises(
+        ScientificRelationshipIntegrityError, match="does not match"
+    ):
+        wes_link(context, source, evidence)
+
+
+def test_wes_rejects_evidence_from_another_analysis(context):
+    evidence = gene_evidence(context)
+    source = make_wes_relationship_source(context)
+    _, other_run = context.service.create_analysis(
+        collection_name=context.actor, run_key="other-wes-analysis"
+    )
+    context.service.register_job(
+        collection_id=context.collection.id,
+        analysis_run_id=other_run.id,
+        job_id=source.job_id,
+    )
+    with pytest.raises(
+        ScientificRelationshipIntegrityError, match="selected analysis"
+    ):
+        context.service.link_wes_observation(
+            collection_id=context.collection.id,
+            analysis_run_id=other_run.id,
+            source_record_id=source.id,
+            gene_mapping_link_id=evidence.id,
+        )
+
+
+def test_wes_rejects_wrong_target_lineage(context):
+    source = make_wes_relationship_source(context)
+    version = context.session.get(
+        TargetProfileVersionModel, source.target_profile_version_id
+    )
+    version.target_kind = "huge_common"
+    context.session.flush()
+    with pytest.raises(
+        ScientificRelationshipIntegrityError, match="lineage"
+    ):
+        wes_link(context, source)
+
+
+def test_wes_does_not_silently_replace_existing_resolution(context):
+    evidence = gene_evidence(context)
+    source = make_wes_relationship_source(context)
+    wes_link(context, source)
+    with pytest.raises(
+        ScientificRelationshipIntegrityError, match="different resolution"
+    ):
+        wes_link(context, source, evidence)

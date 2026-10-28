@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from sqlalchemy import select
 
-from app.models.database_models import IngestionJob
+from app.models.database_models import IngestionJob, WesMaskRecord
 from app.services.result_storage_service import append_result_batch
 from app.services.scientific_target_repository import (
     LINEAGE_COLUMNS,
@@ -46,6 +46,25 @@ def write_typed_accepted_results(
         if not rows:
             break
 
+        masks_by_parent = {}
+        if version.target_kind == "wes":
+            parent_ids = [row.id for row in rows]
+            masks = session.scalars(
+                select(WesMaskRecord)
+                .where(WesMaskRecord.parent_id.in_(parent_ids))
+                .order_by(WesMaskRecord.parent_id, WesMaskRecord.mask_index)
+            ).all()
+            for mask in masks:
+                values = {}
+                for column in WesMaskRecord.__table__.columns:
+                    if column.name in {"id", "parent_id"}:
+                        continue
+                    value = getattr(mask, column.name)
+                    values[column.name] = (
+                        str(value) if isinstance(value, Decimal) else value
+                    )
+                masks_by_parent.setdefault(mask.parent_id, []).append(values)
+
         records = []
         for row in rows:
             values = {}
@@ -56,6 +75,8 @@ def write_typed_accepted_results(
                 values[column.name] = (
                     str(value) if isinstance(value, Decimal) else value
                 )
+            if version.target_kind == "wes":
+                values["masks"] = masks_by_parent.get(row.id, [])
             records.append({
                 "record_index": row.source_record_number,
                 "source_line": row.source_line,

@@ -285,7 +285,7 @@ async def upload_file(
                     status_code=422,
                     detail="This target profile requires a TSV file",
                 )
-        elif version.target_kind in HUGE_FIELD_MAPS:
+        elif version.target_kind in HUGE_FIELD_MAPS or version.target_kind == "wes":
             expected_format = "NDJSON"
             if (
                 version.source_format.upper() != "NDJSON"

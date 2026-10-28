@@ -18,6 +18,7 @@ from app.schemas.scientific_relationship import (
     ScientificGeneOverview,
     ScientificNearestGenePage,
     ScientificObservationPage,
+    ScientificWesPage,
 )
 from app.services.scientific_relationship_reader import (
     ScientificRelationshipReader,
@@ -166,6 +167,42 @@ def get_nearest_genes(
         analysis_run_id=analysis_run_id,
         ensembl_id=ensembl_id,
         variant_identifier=variant_identifier,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get(
+    "/collections/{collection_id}/analyses/{analysis_run_id}/wes",
+    response_model=ScientificWesPage,
+    summary="Read WES evidence with ordered masks and gene-resolution status",
+)
+def get_wes_observations(
+    collection_id: UUID,
+    analysis_run_id: UUID,
+    ensembl_id: str | None = Query(
+        default=None, min_length=1, max_length=255, pattern=r"^\S+$"
+    ),
+    gene_symbol: str | None = Query(
+        default=None, min_length=1, max_length=255, pattern=r"^\S+$"
+    ),
+    resolution_method: Literal["gene_mapping", "unresolved"] | None = Query(
+        default=None
+    ),
+    limit: int = Query(default=20, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    principal: Principal = Depends(get_current_principal),
+    reader: ScientificRelationshipReader = Depends(
+        get_scientific_relationship_reader
+    ),
+):
+    return reader.get_wes_page(
+        principal,
+        collection_id=collection_id,
+        analysis_run_id=analysis_run_id,
+        ensembl_id=ensembl_id,
+        gene_symbol=gene_symbol,
+        resolution_method=resolution_method,
         limit=limit,
         offset=offset,
     )

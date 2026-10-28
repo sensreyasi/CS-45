@@ -1600,3 +1600,89 @@ class NearestGeneRecord(TypedSourceRowMixin, Base):
             name="ck_nearest_genes_gene",
         ),
     )
+
+
+class WesGeneRecord(TypedSourceRowMixin, Base):
+    """One accepted source-level WES observation."""
+
+    __tablename__ = "target_wes_genes"
+
+    source_name = Column(Text, nullable=False)
+    phenotype = Column(Text, nullable=False)
+    gene_symbol = Column(Text, nullable=False)
+    pvalue = Column(Numeric(), nullable=False)
+    beta = Column(Numeric(), nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "job_id", "source_record_number",
+            name="uq_wes_genes_job_record",
+        ),
+        CheckConstraint(
+            "source_record_number >= 1", name="ck_wes_genes_record",
+        ),
+        CheckConstraint(
+            "source_line IS NULL OR source_line >= 1",
+            name="ck_wes_genes_line",
+        ),
+        CheckConstraint(
+            "batch_number >= 1", name="ck_wes_genes_batch",
+        ),
+        CheckConstraint(
+            "char_length(trim(source_name)) > 0",
+            name="ck_wes_genes_source",
+        ),
+        CheckConstraint(
+            "char_length(trim(phenotype)) > 0",
+            name="ck_wes_genes_phenotype",
+        ),
+        CheckConstraint(
+            "char_length(trim(gene_symbol)) > 0",
+            name="ck_wes_genes_gene",
+        ),
+    )
+
+
+class WesMaskRecord(Base):
+    """An ordered mask observation belonging to one WES parent."""
+
+    __tablename__ = "target_wes_masks"
+
+    id = Column(BigInteger, primary_key=True)
+    parent_id = Column(
+        BigInteger,
+        ForeignKey("target_wes_genes.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    mask_index = Column(Integer, nullable=False)
+    mask_label = Column(Text, nullable=False)
+    pvalue = Column(Numeric(), nullable=False)
+    beta = Column(Numeric(), nullable=False)
+    std_err = Column(Numeric(), nullable=False)
+    sample_size = Column(BigInteger, nullable=False)
+    combined_af = Column(Numeric(), nullable=False)
+    single_variants = Column(BigInteger, nullable=False)
+    passing_variants = Column(BigInteger, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "parent_id", "mask_index",
+            name="uq_wes_masks_parent_index",
+        ),
+        CheckConstraint(
+            "mask_index >= 1", name="ck_wes_masks_index",
+        ),
+        CheckConstraint(
+            "char_length(trim(mask_label)) > 0",
+            name="ck_wes_masks_label",
+        ),
+        CheckConstraint(
+            "sample_size >= 0", name="ck_wes_masks_sample_size",
+        ),
+        CheckConstraint(
+            "single_variants >= 0", name="ck_wes_masks_single_variants",
+        ),
+        CheckConstraint(
+            "passing_variants >= 0", name="ck_wes_masks_passing_variants",
+        ),
+    )

@@ -67,3 +67,24 @@ class ScientificNearestGenePage(BaseModel):
     limit: int = Field(ge=1, le=200)
     offset: int = Field(ge=0)
     records: list[ScientificObservation]
+
+
+class ScientificWesObservation(ScientificObservation):
+    identities: dict[str, str | None]
+    values: dict[str, str | int | list[dict[str, str | int]] | None]
+    gene_mapping_link_id: UUID | None
+    resolution_method: Literal["gene_mapping", "unresolved"]
+    resolution_note: str | None
+
+
+class ScientificWesPage(BaseModel):
+    collection_id: UUID
+    analysis_run_id: UUID
+    target_kind: Literal["wes"]
+    ensembl_id: str | None
+    gene_symbol: str | None
+    resolution_method: Literal["gene_mapping", "unresolved"] | None
+    total: int = Field(ge=0)
+    limit: int = Field(ge=1, le=200)
+    offset: int = Field(ge=0)
+    records: list[ScientificWesObservation]

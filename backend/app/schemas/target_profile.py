@@ -24,9 +24,11 @@ TargetDataType = Literal[
     "timestamp",
 ]
 
+WesMaskScalar = str | int
 TypedTargetValue = (
     str
     | list[str]
+    | list[dict[str, WesMaskScalar]]
     | int
     | float
     | bool
@@ -64,9 +66,7 @@ class TargetFieldDefinition(BaseModel):
     @model_validator(mode="after")
     def validate_required_nullable(self) -> "TargetFieldDefinition":
         if self.required and self.nullable:
-            raise ValueError(
-                "a required target field cannot be nullable"
-            )
+            raise ValueError("a required target field cannot be nullable")
         return self
 
 
@@ -111,21 +111,15 @@ class TargetProfileVersion(BaseModel):
     @model_validator(mode="after")
     def validate_mapping_targets(self) -> "TargetProfileVersion":
         field_names = {field.name for field in self.fields}
-        mapping_sources = [
-            mapping.source_field for mapping in self.mappings
-        ]
-        mapping_targets = [
-            mapping.target_field for mapping in self.mappings
-        ]
+        mapping_sources = [mapping.source_field for mapping in self.mappings]
+        mapping_targets = [mapping.target_field for mapping in self.mappings]
 
         if len(mapping_sources) != len(set(mapping_sources)):
             raise ValueError("duplicate source mappings are not allowed")
 
         unknown_targets = set(mapping_targets) - field_names
         if unknown_targets:
-            raise ValueError(
-                "mappings may only reference approved target fields"
-            )
+            raise ValueError("mappings may only reference approved target fields")
 
         return self
 

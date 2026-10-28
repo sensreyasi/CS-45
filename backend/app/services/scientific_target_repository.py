@@ -19,6 +19,7 @@ from app.models.database_models import (
     IngestionJob,
     NearestGeneRecord,
     TargetProfileVersionModel,
+    WesGeneRecord,
 )
 from app.services.rejection_service import (
     stage_structured_rejection,
@@ -29,6 +30,7 @@ from app.services.typed_batch_writer_contract import (
 )
 
 TARGET_MODELS = {
+    "wes": WesGeneRecord,
     "nearest_genes": NearestGeneRecord,
     "gene_annotations": GeneAnnotationRecord,
     "gene_summary": GeneSummaryRecord,

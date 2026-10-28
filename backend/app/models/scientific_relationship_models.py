@@ -803,3 +803,74 @@ class ScientificNearestGeneLink(ScientificIdentityMixin, Base):
             "gene_id",
         ),
     )
+
+
+class ScientificWesLink(ScientificIdentityMixin, Base):
+    """WES evidence with explicit gene-resolution status."""
+
+    __tablename__ = "scientific_wes_links"
+
+    collection_id = Column(UUID(as_uuid=False), nullable=False)
+    analysis_run_id = Column(UUID(as_uuid=False), nullable=False)
+    source_record_id = Column(
+        BigInteger,
+        ForeignKey("target_wes_genes.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    gene_id = Column(UUID(as_uuid=False), nullable=True)
+    phenotype_id = Column(UUID(as_uuid=False), nullable=False)
+    gene_mapping_link_id = Column(
+        UUID(as_uuid=False),
+        ForeignKey("scientific_gene_mapping_links.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    resolution_method = Column(Text, nullable=False)
+    resolution_note = Column(Text, nullable=True)
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["collection_id", "analysis_run_id"],
+            ["scientific_analysis_runs.collection_id", "scientific_analysis_runs.id"],
+            ondelete="RESTRICT",
+            name="fk_sci_wes_run",
+        ),
+        ForeignKeyConstraint(
+            ["collection_id", "gene_id"],
+            ["scientific_genes.collection_id", "scientific_genes.id"],
+            ondelete="RESTRICT",
+            name="fk_sci_wes_gene",
+        ),
+        ForeignKeyConstraint(
+            ["collection_id", "phenotype_id"],
+            ["scientific_phenotypes.collection_id", "scientific_phenotypes.id"],
+            ondelete="RESTRICT",
+            name="fk_sci_wes_phenotype",
+        ),
+        UniqueConstraint(
+            "collection_id",
+            "analysis_run_id",
+            "source_record_id",
+            name="uq_sci_wes_source",
+        ),
+        CheckConstraint(
+            "(resolution_method = 'gene_mapping' "
+            "AND gene_id IS NOT NULL AND gene_mapping_link_id IS NOT NULL) "
+            "OR (resolution_method = 'unresolved' "
+            "AND gene_id IS NULL AND gene_mapping_link_id IS NULL)",
+            name="ck_sci_wes_resolution",
+        ),
+        Index("ix_sci_wes_source", "source_record_id"),
+        Index(
+            "ix_sci_wes_gene",
+            "collection_id",
+            "analysis_run_id",
+            "gene_id",
+        ),
+        Index(
+            "ix_sci_wes_phenotype",
+            "collection_id",
+            "analysis_run_id",
+            "phenotype_id",
+        ),
+        Index("ix_sci_wes_mapping", "gene_mapping_link_id"),
+    )

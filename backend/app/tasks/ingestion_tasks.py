@@ -67,6 +67,7 @@ from app.services.storage_service import (
     LocalStorageService,
 )
 from app.services.target_profile_repository import TargetProfileRepository
+from app.services.wes_ndjson_processor import process_wes_ndjson
 
 logger = logging.getLogger(__name__)
 
@@ -693,6 +694,16 @@ def _run_ingestion_job(
                 and source_format == "tsv"
             ):
                 process_scientific_tsv(
+                    database_session,
+                    job_id=job_id,
+                    source_path=source_path,
+                    batch_size=BATCH_SIZE,
+                )
+            elif (
+                version.target_kind == "wes"
+                and source_format in {"json", "ndjson"}
+            ):
+                process_wes_ndjson(
                     database_session,
                     job_id=job_id,
                     source_path=source_path,
