@@ -6,6 +6,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Integer,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -488,6 +489,18 @@ class SchemaField(Base):
 class IngestionJob(Base):
     __tablename__ = "ingestion_jobs"
 
+    target_profile_version_id = Column(
+        UUID(as_uuid=False),
+        ForeignKey(
+            "target_profile_versions.id",
+            name="fk_jobs_target_profile_version",
+            ondelete="RESTRICT",
+        ),
+        nullable=True,
+        index=True,
+    )
+
+
     job_id = Column(
         UUID(as_uuid=False),
         primary_key=True,
@@ -938,4 +951,452 @@ class AuditEvent(Base):
     job = relationship(
         "IngestionJob",
         back_populates="audit_events",
+    )
+
+class TargetProfileModel(Base):
+    """Named destination profile available to authorized users."""
+
+    __tablename__ = "target_profiles"
+
+    id = Column(UUID(as_uuid=False), primary_key=True)
+    name = Column(String(255), nullable=False)
+    description = Column(Text, nullable=True)
+    created_by = Column(String(255), nullable=False, index=True)
+    is_active = Column(
+        Boolean,
+        nullable=False,
+        server_default="true",
+    )
+    active_version_id = Column(
+        UUID(as_uuid=False),
+        ForeignKey(
+            "target_profile_versions.id",
+            name="fk_target_profiles_active_version",
+            ondelete="RESTRICT",
+            use_alter=True,
+        ),
+        nullable=True,
+        index=True,
+    )
+    created_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "created_by",
+            "name",
+            name="uq_target_profiles_creator_name",
+        ),
+        CheckConstraint(
+            "char_length(trim(name)) > 0",
+            name="ck_target_profiles_name",
+        ),
+    )
+
+    versions = relationship(
+        "TargetProfileVersionModel",
+        back_populates="profile",
+        foreign_keys="TargetProfileVersionModel.profile_id",
+        passive_deletes=True,
+    )
+
+    active_version = relationship(
+        "TargetProfileVersionModel",
+        foreign_keys=[active_version_id],
+        post_update=True,
+    )
+
+
+class TargetProfileVersionModel(Base):
+    """Versioned destination definition used by ingestion jobs."""
+
+    __tablename__ = "target_profile_versions"
+
+    id = Column(UUID(as_uuid=False), primary_key=True)
+    profile_id = Column(
+        UUID(as_uuid=False),
+        ForeignKey(
+            "target_profiles.id",
+            name="fk_target_versions_profile",
+            ondelete="RESTRICT",
+        ),
+        nullable=False,
+        index=True,
+    )
+    version = Column(Integer, nullable=False)
+
+    # A fixed application-supported destination key.
+    # This must never be interpolated directly into SQL.
+    target_kind = Column(String(100), nullable=False)
+
+    # Explicit parsing instructions, independent of local folder paths.
+    source_format = Column(String(16), nullable=False)
+    extraction_config = Column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default="{}",
+    )
+
+    # Profile definitions only. Scientific rows will use typed tables.
+    fields = Column(JSONB, nullable=False)
+    mappings = Column(
+        JSONB,
+        nullable=False,
+        default=list,
+        server_default="[]",
+    )
+    validation_rules = Column(
+        JSONB,
+        nullable=False,
+        default=list,
+        server_default="[]",
+    )
+
+    is_active = Column(
+        Boolean,
+        nullable=False,
+        server_default="true",
+    )
+    created_by = Column(String(255), nullable=False)
+    created_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "profile_id",
+            "version",
+            name="uq_target_versions_profile_version",
+        ),
+        CheckConstraint(
+            "version >= 1",
+            name="ck_target_versions_positive",
+        ),
+        CheckConstraint(
+            "source_format IN ('CSV', 'TSV', 'JSON', 'NDJSON')",
+            name="ck_target_versions_format",
+        ),
+        CheckConstraint(
+            "char_length(trim(target_kind)) > 0",
+            name="ck_target_versions_kind",
+        ),
+        CheckConstraint(
+            "jsonb_typeof(fields) = 'array' "
+            "AND fields <> '[]'::jsonb",
+            name="ck_target_versions_fields",
+        ),
+        CheckConstraint(
+            "jsonb_typeof(mappings) = 'array'",
+            name="ck_target_versions_mappings",
+        ),
+        CheckConstraint(
+            "jsonb_typeof(validation_rules) = 'array'",
+            name="ck_target_versions_rules",
+        ),
+        CheckConstraint(
+            "jsonb_typeof(extraction_config) = 'object'",
+            name="ck_target_versions_extraction",
+        ),
+    )
+
+    profile = relationship(
+        "TargetProfileModel",
+        back_populates="versions",
+        foreign_keys=[profile_id],
+    )
+
+
+class TypedSourceRowMixin:
+    """Lineage shared by typed scientific source observations."""
+
+    id = Column(BigInteger, primary_key=True)
+    job_id = Column(
+        UUID(as_uuid=False),
+        ForeignKey("ingestion_jobs.job_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    schema_configuration_version_id = Column(
+        UUID(as_uuid=False),
+        ForeignKey(
+            "schema_configuration_versions.id",
+            ondelete="RESTRICT",
+        ),
+        nullable=False,
+    )
+    target_profile_version_id = Column(
+        UUID(as_uuid=False),
+        ForeignKey(
+            "target_profile_versions.id",
+            ondelete="RESTRICT",
+        ),
+        nullable=False,
+    )
+    source_record_number = Column(BigInteger, nullable=False)
+    source_line = Column(BigInteger, nullable=True)
+    batch_number = Column(Integer, nullable=False)
+    created_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+
+class GeneSummaryRecord(TypedSourceRowMixin, Base):
+    __tablename__ = "target_gene_summary"
+
+    gene_symbol = Column(Text, nullable=False)
+    cluster_label = Column(Text, nullable=False)
+    phenotype = Column(Text, nullable=False)
+    mean_bg = Column(Numeric(), nullable=True)
+    cov_cluster = Column(Numeric(), nullable=True)
+    beta_g = Column(Numeric(), nullable=True)
+    std_err = Column(Numeric(), nullable=True)
+    scaled_bg = Column(Numeric(), nullable=True)
+    log_pvalue = Column(Numeric(), nullable=True)
+    zscore = Column(Numeric(), nullable=True)
+    wes_beta = Column(Numeric(), nullable=True)
+    wes_se = Column(Numeric(), nullable=True)
+    wes_zscore = Column(Numeric(), nullable=True)
+    cpu_time = Column(Numeric(), nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "job_id",
+            "source_record_number",
+            name="uq_target_gene_summary_job_record",
+        ),
+        CheckConstraint(
+            "source_record_number >= 1",
+            name="ck_target_gene_summary_record",
+        ),
+        CheckConstraint(
+            "source_line IS NULL OR source_line >= 1",
+            name="ck_target_gene_summary_line",
+        ),
+        CheckConstraint(
+            "batch_number >= 1",
+            name="ck_target_gene_summary_batch",
+        ),
+    )
+
+
+class ClusterTraitRecord(TypedSourceRowMixin, Base):
+    __tablename__ = "target_cluster_trait"
+
+    gene_symbol = Column(Text, nullable=False)
+    cluster_label = Column(Text, nullable=False)
+    phenotype = Column(Text, nullable=False)
+    log_pvalue = Column(Numeric(), nullable=True)
+    beta_g = Column(Numeric(), nullable=True)
+    scaled_bg = Column(Numeric(), nullable=True)
+    mean_cluster = Column(Numeric(), nullable=True)
+    cov_cluster = Column(Numeric(), nullable=True)
+    zscore = Column(Numeric(), nullable=True)
+    std_err = Column(Numeric(), nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "job_id",
+            "source_record_number",
+            name="uq_target_cluster_trait_job_record",
+        ),
+        CheckConstraint(
+            "source_record_number >= 1",
+            name="ck_target_cluster_trait_record",
+        ),
+        CheckConstraint(
+            "source_line IS NULL OR source_line >= 1",
+            name="ck_target_cluster_trait_line",
+        ),
+        CheckConstraint(
+            "batch_number >= 1",
+            name="ck_target_cluster_trait_batch",
+        ),
+    )
+
+
+class ClusterVariantTraitRecord(TypedSourceRowMixin, Base):
+    __tablename__ = "target_cluster_variant_trait"
+
+    gene_symbol = Column(Text, nullable=False)
+    chromosome = Column(Text, nullable=True)
+    cluster_label = Column(Text, nullable=False)
+    phenotype = Column(Text, nullable=False)
+    snp = Column(Text, nullable=False)
+    position = Column(BigInteger, nullable=False)
+    pi = Column(Numeric(), nullable=True)
+    standard_beta_hat = Column(Numeric(), nullable=False)
+    beta_hat = Column(Numeric(), nullable=False)
+    k = Column(Numeric(), nullable=True)
+    scaled_k = Column(Numeric(), nullable=True)
+    psi = Column(Numeric(), nullable=True)
+    k_psi_bg = Column(Numeric(), nullable=True)
+    beta = Column(Numeric(), nullable=True)
+    beta_std = Column(Numeric(), nullable=True)
+    beta_over_k = Column(Numeric(), nullable=True)
+    scaled_beta = Column(Numeric(), nullable=True)
+    beta_hat_from_ld = Column(Numeric(), nullable=True)
+    std_err = Column(Numeric(), nullable=True)
+    sample_size = Column(Numeric(), nullable=False)
+    sample_size_source = Column(Text, nullable=False)
+    pval = Column(Numeric(), nullable=False)
+    pip = Column(Numeric(), nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "job_id",
+            "source_record_number",
+            name="uq_target_cluster_variant_trait_job_record",
+        ),
+        CheckConstraint(
+            "source_record_number >= 1",
+            name="ck_target_cluster_variant_trait_record",
+        ),
+        CheckConstraint(
+            "source_line IS NULL OR source_line >= 1",
+            name="ck_target_cluster_variant_trait_line",
+        ),
+        CheckConstraint(
+            "batch_number >= 1",
+            name="ck_target_cluster_variant_trait_batch",
+        ),
+    )
+
+
+class HugeCommonRecord(TypedSourceRowMixin, Base):
+    __tablename__ = "target_huge_common"
+
+    gene_symbol = Column(Text, nullable=False)
+    chromosome = Column(Text, nullable=False)
+    start_position = Column(BigInteger, nullable=False)
+    end_position = Column(BigInteger, nullable=False)
+    ensembl_id = Column(Text, nullable=False)
+    phenotype = Column(Text, nullable=False)
+    bf_common = Column(Numeric(), nullable=False)
+    causal_variant_id = Column(Text, nullable=True)
+    causal_pvalue = Column(Numeric(), nullable=True)
+    consequence_impact = Column(Text, nullable=True)
+    consequence_gene_id = Column(Text, nullable=True)
+    nearest_gene_id = Column(Text, nullable=True)
+    causal_coding = Column(Boolean, nullable=True)
+    causal_nearest = Column(Boolean, nullable=True)
+    causal_gwas = Column(Boolean, nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "job_id",
+            "source_record_number",
+            name="uq_target_huge_common_job_record",
+        ),
+        CheckConstraint(
+            "source_record_number >= 1",
+            name="ck_target_huge_common_record",
+        ),
+        CheckConstraint(
+            "source_line IS NULL OR source_line >= 1",
+            name="ck_target_huge_common_line",
+        ),
+        CheckConstraint(
+            "batch_number >= 1",
+            name="ck_target_huge_common_batch",
+        ),
+    )
+
+
+class GeneIdentifierMappingRecord(TypedSourceRowMixin, Base):
+    __tablename__ = "target_gene_identifier_mapping"
+
+    chromosome = Column(Text, nullable=False)
+    start_position = Column(BigInteger, nullable=False)
+    end_position = Column(BigInteger, nullable=False)
+    gene_symbol = Column(Text, nullable=False)
+    ensembl_id = Column(Text, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "job_id",
+            "source_record_number",
+            name="uq_target_gene_identifier_mapping_job_record",
+        ),
+        CheckConstraint(
+            "source_record_number >= 1",
+            name="ck_target_gene_identifier_mapping_record",
+        ),
+        CheckConstraint(
+            "source_line IS NULL OR source_line >= 1",
+            name="ck_target_gene_identifier_mapping_line",
+        ),
+        CheckConstraint(
+            "batch_number >= 1",
+            name="ck_target_gene_identifier_mapping_batch",
+        ),
+    )
+
+
+class HugeRareRecord(TypedSourceRowMixin, Base):
+    __tablename__ = "target_huge_rare"
+
+    gene_symbol = Column(Text, nullable=False)
+    phenotype = Column(Text, nullable=False)
+    pvalue = Column(Numeric(), nullable=False)
+    beta = Column(Numeric(), nullable=False)
+    z = Column(Numeric(), nullable=False)
+    std_err = Column(Numeric(), nullable=False)
+    v = Column(Numeric(), nullable=False)
+    bf_rare = Column(Numeric(), nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "job_id",
+            "source_record_number",
+            name="uq_target_huge_rare_job_record",
+        ),
+        CheckConstraint(
+            "source_record_number >= 1",
+            name="ck_target_huge_rare_record",
+        ),
+        CheckConstraint(
+            "source_line IS NULL OR source_line >= 1",
+            name="ck_target_huge_rare_line",
+        ),
+        CheckConstraint(
+            "batch_number >= 1",
+            name="ck_target_huge_rare_batch",
+        ),
+    )
+
+
+
+class SkippedSourceRecord(TypedSourceRowMixin, Base):
+    """Source records deliberately skipped by an approved profile rule."""
+
+    __tablename__ = "skipped_source_records"
+
+    reason_code = Column(String(100), nullable=False)
+    message = Column(Text, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "job_id",
+            "source_record_number",
+            name="uq_skipped_source_job_record",
+        ),
+        CheckConstraint(
+            "source_record_number >= 1",
+            name="ck_skipped_source_record",
+        ),
+        CheckConstraint(
+            "source_line IS NULL OR source_line >= 1",
+            name="ck_skipped_source_line",
+        ),
+        CheckConstraint(
+            "batch_number >= 1",
+            name="ck_skipped_source_batch",
+        ),
     )
