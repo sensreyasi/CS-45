@@ -1,0 +1,105 @@
+# FastAPI intentionally uses dependency calls in parameter defaults.
+# ruff: noqa: B008
+
+"""Authenticated scientific joins over explicitly linked observations."""
+
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Path, Query
+from sqlalchemy.orm import Session
+
+from app.auth.authorization_contract import Principal
+from app.auth.security import get_current_principal
+from app.database.connection import get_db
+from app.schemas.scientific_relationship import (
+    ResultsKind,
+    ScientificGeneOverview,
+    ScientificObservationPage,
+)
+from app.services.scientific_relationship_reader import (
+    ScientificRelationshipReader,
+)
+
+router = APIRouter(
+    prefix="/api/v1/scientific",
+    tags=["scientific-relationships"],
+)
+
+
+def get_scientific_relationship_reader(
+    session: Session = Depends(get_db),
+):
+    return ScientificRelationshipReader(session)
+
+
+@router.get(
+    "/collections/{collection_id}/analyses/{analysis_run_id}"
+    "/genes/{ensembl_id}/observations",
+    response_model=ScientificObservationPage,
+    summary="Read one paginated family of linked gene observations",
+)
+def get_gene_observations(
+    collection_id: UUID,
+    analysis_run_id: UUID,
+    ensembl_id: str = Path(min_length=1, max_length=255, pattern=r"^\S+$"),
+    target_kind: ResultsKind = Query(default="cluster_variant_trait"),
+    limit: int = Query(default=20, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    principal: Principal = Depends(get_current_principal),
+    reader: ScientificRelationshipReader = Depends(
+        get_scientific_relationship_reader
+    ),
+):
+    return reader.get_page(
+        principal,
+        collection_id=collection_id,
+        analysis_run_id=analysis_run_id,
+        ensembl_id=ensembl_id,
+        target_kind=target_kind,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get(
+    "/collections/{collection_id}/analyses/{analysis_run_id}"
+    "/genes/{ensembl_id}/overview",
+    response_model=ScientificGeneOverview,
+    summary="Read gene summaries, cluster traits and variant associations together",
+)
+def get_gene_overview(
+    collection_id: UUID,
+    analysis_run_id: UUID,
+    ensembl_id: str = Path(min_length=1, max_length=255, pattern=r"^\S+$"),
+    limit: int = Query(default=20, ge=1, le=200),
+    gene_summary_offset: int = Query(default=0, ge=0),
+    cluster_trait_offset: int = Query(default=0, ge=0),
+    variant_offset: int = Query(default=0, ge=0),
+    principal: Principal = Depends(get_current_principal),
+    reader: ScientificRelationshipReader = Depends(
+        get_scientific_relationship_reader
+    ),
+):
+    offsets = {
+        "gene_summary": gene_summary_offset,
+        "cluster_trait": cluster_trait_offset,
+        "cluster_variant_trait": variant_offset,
+    }
+    sections = {
+        kind: reader.get_page(
+            principal,
+            collection_id=collection_id,
+            analysis_run_id=analysis_run_id,
+            ensembl_id=ensembl_id,
+            target_kind=kind,
+            limit=limit,
+            offset=offset,
+        )
+        for kind, offset in offsets.items()
+    }
+    return {
+        "collection_id": collection_id,
+        "analysis_run_id": analysis_run_id,
+        "ensembl_id": ensembl_id,
+        "sections": sections,
+    }

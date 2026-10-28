@@ -10,6 +10,7 @@ from app.api.ingestions import router as ingestions_router
 from app.api.schema_configurations_contract import (
     router as schema_configurations_router,
 )
+from app.api.scientific_relationships import router as scientific_relationships_router
 from app.api.target_profiles import (
     router as target_profiles_router,
 )
@@ -33,6 +34,7 @@ app.include_router(files_router)
 app.include_router(ingestions_router)
 app.include_router(schema_configurations_router)
 app.include_router(target_profiles_router)
+app.include_router(scientific_relationships_router)
 app.include_router(auth_router)
 
 

@@ -1,0 +1,698 @@
+"""Scientific identities and analysis context, scoped by collection.
+
+Collection membership does not itself grant access to source datasets.
+Existing typed tables remain the authoritative scientific observations.
+"""
+
+from uuid import uuid4
+
+from sqlalchemy import (
+    BigInteger,
+    Column,
+    DateTime,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy.dialects.postgresql import UUID
+
+from app.database.connection import Base
+
+
+class ScientificIdentityMixin:
+    id = Column(
+        UUID(as_uuid=False),
+        primary_key=True,
+        default=lambda: str(uuid4()),
+    )
+    created_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+
+class ScientificCollection(ScientificIdentityMixin, Base):
+    """Explicit grouping of related scientific data."""
+
+    __tablename__ = "scientific_collections"
+
+    name = Column(Text, nullable=False)
+    owner_sub = Column(String(255), nullable=False)
+    description = Column(Text, nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "owner_sub",
+            "name",
+            name="uq_scientific_collection_owner_name",
+        ),
+    )
+
+
+class ScientificAnalysisRun(ScientificIdentityMixin, Base):
+    """One explicitly identified analysis within a collection."""
+
+    __tablename__ = "scientific_analysis_runs"
+
+    collection_id = Column(
+        UUID(as_uuid=False),
+        ForeignKey("scientific_collections.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    run_key = Column(Text, nullable=False)
+    description = Column(Text, nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "collection_id",
+            "run_key",
+            name="uq_scientific_run_key",
+        ),
+        UniqueConstraint(
+            "collection_id",
+            "id",
+            name="uq_scientific_run_scope",
+        ),
+    )
+
+
+class ScientificRunJob(Base):
+    """Explicitly associate an ingestion job with an analysis run."""
+
+    __tablename__ = "scientific_run_jobs"
+
+    collection_id = Column(UUID(as_uuid=False), primary_key=True)
+    analysis_run_id = Column(UUID(as_uuid=False), primary_key=True)
+    job_id = Column(
+        UUID(as_uuid=False),
+        ForeignKey("ingestion_jobs.job_id", ondelete="RESTRICT"),
+        primary_key=True,
+    )
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["collection_id", "analysis_run_id"],
+            ["scientific_analysis_runs.collection_id", "scientific_analysis_runs.id"],
+            ondelete="RESTRICT",
+            name="fk_scientific_run_job_scope",
+        ),
+    )
+
+
+class ScientificGene(ScientificIdentityMixin, Base):
+    """Namespaced gene identity; symbols are separate identifiers."""
+
+    __tablename__ = "scientific_genes"
+
+    collection_id = Column(
+        UUID(as_uuid=False),
+        ForeignKey("scientific_collections.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    namespace = Column(Text, nullable=False)
+    accession = Column(Text, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "collection_id",
+            "namespace",
+            "accession",
+            name="uq_scientific_gene_identity",
+        ),
+        UniqueConstraint(
+            "collection_id",
+            "id",
+            name="uq_scientific_gene_scope",
+        ),
+    )
+
+
+class ScientificGeneIdentifier(ScientificIdentityMixin, Base):
+    """Preserve aliases without assuming symbols uniquely identify genes."""
+
+    __tablename__ = "scientific_gene_identifiers"
+
+    collection_id = Column(UUID(as_uuid=False), nullable=False)
+    gene_id = Column(UUID(as_uuid=False), nullable=False)
+    namespace = Column(Text, nullable=False)
+    identifier = Column(Text, nullable=False)
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["collection_id", "gene_id"],
+            ["scientific_genes.collection_id", "scientific_genes.id"],
+            ondelete="RESTRICT",
+            name="fk_scientific_gene_identifier_scope",
+        ),
+        UniqueConstraint(
+            "collection_id",
+            "gene_id",
+            "namespace",
+            "identifier",
+            name="uq_scientific_gene_identifier",
+        ),
+    )
+
+
+class ScientificVariant(ScientificIdentityMixin, Base):
+    """Source-qualified identity; rsIDs and allele IDs are not auto-merged."""
+
+    __tablename__ = "scientific_variants"
+
+    collection_id = Column(
+        UUID(as_uuid=False),
+        ForeignKey("scientific_collections.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    namespace = Column(Text, nullable=False)
+    identifier = Column(Text, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "collection_id",
+            "namespace",
+            "identifier",
+            name="uq_scientific_variant_identity",
+        ),
+        UniqueConstraint(
+            "collection_id",
+            "id",
+            name="uq_scientific_variant_scope",
+        ),
+    )
+
+
+class ScientificPhenotype(ScientificIdentityMixin, Base):
+    """Namespaced phenotype identity with its display label."""
+
+    __tablename__ = "scientific_phenotypes"
+
+    collection_id = Column(
+        UUID(as_uuid=False),
+        ForeignKey("scientific_collections.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    namespace = Column(Text, nullable=False)
+    identifier = Column(Text, nullable=False)
+    display_name = Column(Text, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "collection_id",
+            "namespace",
+            "identifier",
+            name="uq_scientific_phenotype_identity",
+        ),
+        UniqueConstraint(
+            "collection_id",
+            "id",
+            name="uq_scientific_phenotype_scope",
+        ),
+    )
+
+
+class ScientificCluster(ScientificIdentityMixin, Base):
+    """A cluster belongs to one gene and one analysis run."""
+
+    __tablename__ = "scientific_clusters"
+
+    collection_id = Column(UUID(as_uuid=False), nullable=False)
+    analysis_run_id = Column(UUID(as_uuid=False), nullable=False)
+    gene_id = Column(UUID(as_uuid=False), nullable=False)
+    source_label = Column(Text, nullable=False)
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["collection_id", "analysis_run_id"],
+            ["scientific_analysis_runs.collection_id", "scientific_analysis_runs.id"],
+            ondelete="RESTRICT",
+            name="fk_scientific_cluster_run_scope",
+        ),
+        ForeignKeyConstraint(
+            ["collection_id", "gene_id"],
+            ["scientific_genes.collection_id", "scientific_genes.id"],
+            ondelete="RESTRICT",
+            name="fk_scientific_cluster_gene_scope",
+        ),
+        UniqueConstraint(
+            "collection_id",
+            "analysis_run_id",
+            "gene_id",
+            "source_label",
+            name="uq_scientific_cluster_identity",
+        ),
+        UniqueConstraint(
+            "collection_id",
+            "id",
+            name="uq_scientific_cluster_scope",
+        ),
+        UniqueConstraint(
+            "collection_id",
+            "analysis_run_id",
+            "id",
+            name="uq_scientific_cluster_run_identity",
+        ),
+    )
+
+
+class ScientificGeneMappingLink(ScientificIdentityMixin, Base):
+    """Scientific links backed by an actual typed source row."""
+
+    __tablename__ = "scientific_gene_mapping_links"
+
+    collection_id = Column(UUID(as_uuid=False), nullable=False)
+    analysis_run_id = Column(UUID(as_uuid=False), nullable=False)
+    source_record_id = Column(
+        BigInteger,
+        ForeignKey("target_gene_identifier_mapping.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    gene_id = Column(UUID(as_uuid=False), nullable=False)
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["collection_id", "analysis_run_id"],
+            ["scientific_analysis_runs.collection_id", "scientific_analysis_runs.id"],
+            ondelete="RESTRICT",
+            name="fk_sci_gene_mapping_run",
+        ),
+        UniqueConstraint(
+            "collection_id",
+            "analysis_run_id",
+            "source_record_id",
+            name="uq_sci_gene_mapping_source",
+        ),
+        Index(
+            "ix_sci_gene_mapping_source",
+            "source_record_id",
+        ),
+        ForeignKeyConstraint(
+            ["collection_id", "gene_id"],
+            ["scientific_genes.collection_id", "scientific_genes.id"],
+            ondelete="RESTRICT",
+            name="fk_sci_gene_mapping_gene",
+        ),
+        Index(
+            "ix_sci_gene_mapping_gene",
+            "collection_id",
+            "analysis_run_id",
+            "gene_id",
+        ),
+    )
+
+
+class ScientificGeneSummaryLink(ScientificIdentityMixin, Base):
+    """Scientific links backed by an actual typed source row."""
+
+    __tablename__ = "scientific_gene_summary_links"
+
+    collection_id = Column(UUID(as_uuid=False), nullable=False)
+    analysis_run_id = Column(UUID(as_uuid=False), nullable=False)
+    source_record_id = Column(
+        BigInteger,
+        ForeignKey("target_gene_summary.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    cluster_id = Column(UUID(as_uuid=False), nullable=False)
+    phenotype_id = Column(UUID(as_uuid=False), nullable=False)
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["collection_id", "analysis_run_id"],
+            ["scientific_analysis_runs.collection_id", "scientific_analysis_runs.id"],
+            ondelete="RESTRICT",
+            name="fk_sci_gene_summary_run",
+        ),
+        UniqueConstraint(
+            "collection_id",
+            "analysis_run_id",
+            "source_record_id",
+            name="uq_sci_gene_summary_source",
+        ),
+        Index(
+            "ix_sci_gene_summary_source",
+            "source_record_id",
+        ),
+        ForeignKeyConstraint(
+            ["collection_id", "analysis_run_id", "cluster_id"],
+            [
+                "scientific_clusters.collection_id",
+                "scientific_clusters.analysis_run_id",
+                "scientific_clusters.id",
+            ],
+            ondelete="RESTRICT",
+            name="fk_sci_gene_summary_cluster",
+        ),
+        Index(
+            "ix_sci_gene_summary_cluster",
+            "collection_id",
+            "analysis_run_id",
+            "cluster_id",
+        ),
+        ForeignKeyConstraint(
+            ["collection_id", "phenotype_id"],
+            ["scientific_phenotypes.collection_id", "scientific_phenotypes.id"],
+            ondelete="RESTRICT",
+            name="fk_sci_gene_summary_phenotype",
+        ),
+        Index(
+            "ix_sci_gene_summary_phenotype",
+            "collection_id",
+            "analysis_run_id",
+            "phenotype_id",
+        ),
+    )
+
+
+class ScientificClusterTraitLink(ScientificIdentityMixin, Base):
+    """Scientific links backed by an actual typed source row."""
+
+    __tablename__ = "scientific_cluster_trait_links"
+
+    collection_id = Column(UUID(as_uuid=False), nullable=False)
+    analysis_run_id = Column(UUID(as_uuid=False), nullable=False)
+    source_record_id = Column(
+        BigInteger,
+        ForeignKey("target_cluster_trait.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    cluster_id = Column(UUID(as_uuid=False), nullable=False)
+    phenotype_id = Column(UUID(as_uuid=False), nullable=False)
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["collection_id", "analysis_run_id"],
+            ["scientific_analysis_runs.collection_id", "scientific_analysis_runs.id"],
+            ondelete="RESTRICT",
+            name="fk_sci_cluster_trait_run",
+        ),
+        UniqueConstraint(
+            "collection_id",
+            "analysis_run_id",
+            "source_record_id",
+            name="uq_sci_cluster_trait_source",
+        ),
+        Index(
+            "ix_sci_cluster_trait_source",
+            "source_record_id",
+        ),
+        ForeignKeyConstraint(
+            ["collection_id", "analysis_run_id", "cluster_id"],
+            [
+                "scientific_clusters.collection_id",
+                "scientific_clusters.analysis_run_id",
+                "scientific_clusters.id",
+            ],
+            ondelete="RESTRICT",
+            name="fk_sci_cluster_trait_cluster",
+        ),
+        Index(
+            "ix_sci_cluster_trait_cluster",
+            "collection_id",
+            "analysis_run_id",
+            "cluster_id",
+        ),
+        ForeignKeyConstraint(
+            ["collection_id", "phenotype_id"],
+            ["scientific_phenotypes.collection_id", "scientific_phenotypes.id"],
+            ondelete="RESTRICT",
+            name="fk_sci_cluster_trait_phenotype",
+        ),
+        Index(
+            "ix_sci_cluster_trait_phenotype",
+            "collection_id",
+            "analysis_run_id",
+            "phenotype_id",
+        ),
+    )
+
+
+class ScientificRawResultLink(ScientificIdentityMixin, Base):
+    """Scientific links backed by an actual typed source row."""
+
+    __tablename__ = "scientific_raw_result_links"
+
+    collection_id = Column(UUID(as_uuid=False), nullable=False)
+    analysis_run_id = Column(UUID(as_uuid=False), nullable=False)
+    source_record_id = Column(
+        BigInteger,
+        ForeignKey("target_cluster_variant_trait.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    cluster_id = Column(UUID(as_uuid=False), nullable=False)
+    variant_id = Column(UUID(as_uuid=False), nullable=False)
+    phenotype_id = Column(UUID(as_uuid=False), nullable=False)
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["collection_id", "analysis_run_id"],
+            ["scientific_analysis_runs.collection_id", "scientific_analysis_runs.id"],
+            ondelete="RESTRICT",
+            name="fk_sci_raw_result_run",
+        ),
+        UniqueConstraint(
+            "collection_id",
+            "analysis_run_id",
+            "source_record_id",
+            name="uq_sci_raw_result_source",
+        ),
+        Index(
+            "ix_sci_raw_result_source",
+            "source_record_id",
+        ),
+        ForeignKeyConstraint(
+            ["collection_id", "analysis_run_id", "cluster_id"],
+            [
+                "scientific_clusters.collection_id",
+                "scientific_clusters.analysis_run_id",
+                "scientific_clusters.id",
+            ],
+            ondelete="RESTRICT",
+            name="fk_sci_raw_result_cluster",
+        ),
+        Index(
+            "ix_sci_raw_result_cluster",
+            "collection_id",
+            "analysis_run_id",
+            "cluster_id",
+        ),
+        ForeignKeyConstraint(
+            ["collection_id", "variant_id"],
+            ["scientific_variants.collection_id", "scientific_variants.id"],
+            ondelete="RESTRICT",
+            name="fk_sci_raw_result_variant",
+        ),
+        Index(
+            "ix_sci_raw_result_variant",
+            "collection_id",
+            "analysis_run_id",
+            "variant_id",
+        ),
+        ForeignKeyConstraint(
+            ["collection_id", "phenotype_id"],
+            ["scientific_phenotypes.collection_id", "scientific_phenotypes.id"],
+            ondelete="RESTRICT",
+            name="fk_sci_raw_result_phenotype",
+        ),
+        Index(
+            "ix_sci_raw_result_phenotype",
+            "collection_id",
+            "analysis_run_id",
+            "phenotype_id",
+        ),
+    )
+
+
+class ScientificHugeCommonLink(ScientificIdentityMixin, Base):
+    """Scientific links backed by an actual typed source row."""
+
+    __tablename__ = "scientific_huge_common_links"
+
+    collection_id = Column(UUID(as_uuid=False), nullable=False)
+    analysis_run_id = Column(UUID(as_uuid=False), nullable=False)
+    source_record_id = Column(
+        BigInteger,
+        ForeignKey("target_huge_common.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    gene_id = Column(UUID(as_uuid=False), nullable=False)
+    phenotype_id = Column(UUID(as_uuid=False), nullable=False)
+    variant_id = Column(UUID(as_uuid=False), nullable=True)
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["collection_id", "analysis_run_id"],
+            ["scientific_analysis_runs.collection_id", "scientific_analysis_runs.id"],
+            ondelete="RESTRICT",
+            name="fk_sci_huge_common_run",
+        ),
+        UniqueConstraint(
+            "collection_id",
+            "analysis_run_id",
+            "source_record_id",
+            name="uq_sci_huge_common_source",
+        ),
+        Index(
+            "ix_sci_huge_common_source",
+            "source_record_id",
+        ),
+        ForeignKeyConstraint(
+            ["collection_id", "gene_id"],
+            ["scientific_genes.collection_id", "scientific_genes.id"],
+            ondelete="RESTRICT",
+            name="fk_sci_huge_common_gene",
+        ),
+        Index(
+            "ix_sci_huge_common_gene",
+            "collection_id",
+            "analysis_run_id",
+            "gene_id",
+        ),
+        ForeignKeyConstraint(
+            ["collection_id", "phenotype_id"],
+            ["scientific_phenotypes.collection_id", "scientific_phenotypes.id"],
+            ondelete="RESTRICT",
+            name="fk_sci_huge_common_phenotype",
+        ),
+        Index(
+            "ix_sci_huge_common_phenotype",
+            "collection_id",
+            "analysis_run_id",
+            "phenotype_id",
+        ),
+        ForeignKeyConstraint(
+            ["collection_id", "variant_id"],
+            ["scientific_variants.collection_id", "scientific_variants.id"],
+            ondelete="RESTRICT",
+            name="fk_sci_huge_common_variant",
+        ),
+        Index(
+            "ix_sci_huge_common_variant",
+            "collection_id",
+            "analysis_run_id",
+            "variant_id",
+        ),
+    )
+
+
+class ScientificHugeRareLink(ScientificIdentityMixin, Base):
+    """Scientific links backed by an actual typed source row."""
+
+    __tablename__ = "scientific_huge_rare_links"
+
+    collection_id = Column(UUID(as_uuid=False), nullable=False)
+    analysis_run_id = Column(UUID(as_uuid=False), nullable=False)
+    source_record_id = Column(
+        BigInteger,
+        ForeignKey("target_huge_rare.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    gene_id = Column(UUID(as_uuid=False), nullable=False)
+    phenotype_id = Column(UUID(as_uuid=False), nullable=False)
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["collection_id", "analysis_run_id"],
+            ["scientific_analysis_runs.collection_id", "scientific_analysis_runs.id"],
+            ondelete="RESTRICT",
+            name="fk_sci_huge_rare_run",
+        ),
+        UniqueConstraint(
+            "collection_id",
+            "analysis_run_id",
+            "source_record_id",
+            name="uq_sci_huge_rare_source",
+        ),
+        Index(
+            "ix_sci_huge_rare_source",
+            "source_record_id",
+        ),
+        ForeignKeyConstraint(
+            ["collection_id", "gene_id"],
+            ["scientific_genes.collection_id", "scientific_genes.id"],
+            ondelete="RESTRICT",
+            name="fk_sci_huge_rare_gene",
+        ),
+        Index(
+            "ix_sci_huge_rare_gene",
+            "collection_id",
+            "analysis_run_id",
+            "gene_id",
+        ),
+        ForeignKeyConstraint(
+            ["collection_id", "phenotype_id"],
+            ["scientific_phenotypes.collection_id", "scientific_phenotypes.id"],
+            ondelete="RESTRICT",
+            name="fk_sci_huge_rare_phenotype",
+        ),
+        Index(
+            "ix_sci_huge_rare_phenotype",
+            "collection_id",
+            "analysis_run_id",
+            "phenotype_id",
+        ),
+    )
+
+
+class ScientificGwasLink(ScientificIdentityMixin, Base):
+    """Scientific links backed by an actual typed source row."""
+
+    __tablename__ = "scientific_gwas_links"
+
+    collection_id = Column(UUID(as_uuid=False), nullable=False)
+    analysis_run_id = Column(UUID(as_uuid=False), nullable=False)
+    source_record_id = Column(
+        BigInteger,
+        ForeignKey("target_gwas_summary.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    variant_id = Column(UUID(as_uuid=False), nullable=False)
+    phenotype_id = Column(UUID(as_uuid=False), nullable=False)
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["collection_id", "analysis_run_id"],
+            ["scientific_analysis_runs.collection_id", "scientific_analysis_runs.id"],
+            ondelete="RESTRICT",
+            name="fk_sci_gwas_run",
+        ),
+        UniqueConstraint(
+            "collection_id",
+            "analysis_run_id",
+            "source_record_id",
+            name="uq_sci_gwas_source",
+        ),
+        Index(
+            "ix_sci_gwas_source",
+            "source_record_id",
+        ),
+        ForeignKeyConstraint(
+            ["collection_id", "variant_id"],
+            ["scientific_variants.collection_id", "scientific_variants.id"],
+            ondelete="RESTRICT",
+            name="fk_sci_gwas_variant",
+        ),
+        Index(
+            "ix_sci_gwas_variant",
+            "collection_id",
+            "analysis_run_id",
+            "variant_id",
+        ),
+        ForeignKeyConstraint(
+            ["collection_id", "phenotype_id"],
+            ["scientific_phenotypes.collection_id", "scientific_phenotypes.id"],
+            ondelete="RESTRICT",
+            name="fk_sci_gwas_phenotype",
+        ),
+        Index(
+            "ix_sci_gwas_phenotype",
+            "collection_id",
+            "analysis_run_id",
+            "phenotype_id",
+        ),
+    )
