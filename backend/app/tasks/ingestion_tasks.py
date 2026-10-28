@@ -77,6 +77,7 @@ SUPPORTED_FORMATS = {
     ".tsv": "tsv",
     ".json": "json",
     ".ndjson": "ndjson",
+    ".json.zst": "json_zst",
 }
 
 BATCH_SIZE = 1000
@@ -144,9 +145,13 @@ def _resolve_job_validation_config(
 def _detect_source_format(
     original_filename: str,
 ) -> str:
-    extension = Path(
-        original_filename
-    ).suffix.lower()
+    lowered = original_filename.lower()
+
+    extension = (
+        ".json.zst"
+        if lowered.endswith(".json.zst")
+        else Path(original_filename).suffix.lower()
+    )
 
     source_format = SUPPORTED_FORMATS.get(
         extension

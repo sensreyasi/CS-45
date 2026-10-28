@@ -611,3 +611,21 @@ def test_worker_failure_returns_safe_message():
 
     database_session.rollback.assert_called()
     database_session.close.assert_called_once()
+
+
+def test_detect_json_zst_source_format():
+    assert (
+        _detect_source_format(
+            "dataset.json.zst"
+        )
+        == "json_zst"
+    )
+
+
+def test_detect_uppercase_json_zst_source_format():
+    assert (
+        _detect_source_format(
+            "DATASET.JSON.ZST"
+        )
+        == "json_zst"
+    )
