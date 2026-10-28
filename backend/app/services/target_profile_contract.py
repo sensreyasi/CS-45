@@ -7,10 +7,10 @@ repository, typed mapping and persistence stories are integrated.
 from typing import Protocol
 from uuid import UUID
 
+from app.auth.authorization_contract import Principal
 from app.schemas.target_profile import (
     TargetProfile,
     TargetProfileVersion,
-    TypedTargetRecord,
 )
 
 
@@ -57,13 +57,17 @@ class TargetProfileReader(Protocol):
         ...
 
 
-class TargetRecordReader(Protocol):
-    """Read dataset-scoped typed results for completed ingestion jobs."""
 
-    def list_job_target_records(
+class TargetRecordReader(Protocol):
+    """Read one authorized page of typed ingestion results."""
+
+    def get_page(
         self,
-        principal_sub: str,
-        job_id: UUID,
-    ) -> list[TypedTargetRecord] | None:
-        """Return visible target records or None for an inaccessible job."""
+        principal: Principal,
+        job_id: UUID | str,
+        *,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> dict:
+        """Authorize the job and paginate in the database."""
         ...

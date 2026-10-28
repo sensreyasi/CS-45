@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
@@ -18,6 +18,7 @@ from app.api.target_profiles import (
     router,
 )
 from app.auth.authorization_contract import Principal
+from app.auth.security import get_current_principal
 from app.main import app as production_app
 from app.schemas.target_profile import (
     TargetFieldDefinition,
@@ -202,25 +203,35 @@ class InactiveUploadTargetProfileReader(
         )
 
 
-class FakeTargetRecordReader:
-    def __init__(
-        self,
-        *,
-        visible: bool = True,
-    ) -> None:
-        self.visible = visible
 
-    def list_job_target_records(
+class FakeTargetRecordReader:
+    def __init__(self, *, visible: bool = True) -> None:
+        self.visible = visible
+        self.calls = []
+
+    def get_page(
         self,
-        principal_sub: str,
-        job_id: UUID,
-    ) -> list[TypedTargetRecord] | None:
-        if (
-            not self.visible
-            or job_id != JOB_ID
-        ):
-            return None
-        return [record_resource()]
+        principal: Principal,
+        job_id: UUID | str,
+        *,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> dict:
+        self.calls.append((principal, job_id, limit, offset))
+        if not self.visible or job_id != JOB_ID:
+            raise HTTPException(
+                status_code=404,
+                detail="Ingestion job not found",
+            )
+
+        records = [record_resource()]
+        return {
+            "job_id": job_id,
+            "total": len(records),
+            "limit": limit,
+            "offset": offset,
+            "records": records[offset:offset + limit],
+        }
 
 
 def contract_client(
@@ -672,3 +683,46 @@ def test_unintegrated_repository_fails_safely():
             "Target profile repository is unavailable"
         )
     }
+
+
+def test_target_records_forward_verified_principal_and_pagination():
+    principal = Principal(sub="week11-viewer", role="VIEWER")
+    reader = FakeTargetRecordReader()
+    client = contract_client(
+        principal=principal,
+        record_reader=reader,
+    )
+
+    response = client.get(
+        f"/api/v1/ingestions/{JOB_ID}/target-records",
+        params={"limit": 7, "offset": 1},
+    )
+
+    assert response.status_code == 200
+    assert reader.calls == [(principal, JOB_ID, 7, 1)]
+    assert response.json()["total"] == 1
+    assert response.json()["records"] == []
+
+
+@pytest.mark.parametrize(
+    "parameters",
+    [
+        {"limit": 0},
+        {"limit": 201},
+        {"offset": -1},
+    ],
+)
+def test_invalid_target_record_pagination_never_calls_reader(parameters):
+    reader = FakeTargetRecordReader()
+    client = contract_client(
+        principal=Principal(sub="week11-viewer", role="VIEWER"),
+        record_reader=reader,
+    )
+
+    response = client.get(
+        f"/api/v1/ingestions/{JOB_ID}/target-records",
+        params=parameters,
+    )
+
+    assert response.status_code == 422
+    assert reader.calls == []

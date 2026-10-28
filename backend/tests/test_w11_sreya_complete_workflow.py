@@ -43,6 +43,25 @@ class MultiRecordReader:
         ]
 
 
+    def get_page(self, principal, job_id, *, limit=20, offset=0):
+        from fastapi import HTTPException
+
+        records = self.list_job_target_records(principal.sub, job_id)
+        if records is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Ingestion job not found",
+            )
+
+        return {
+            "job_id": job_id,
+            "total": len(records),
+            "limit": limit,
+            "offset": offset,
+            "records": records[offset:offset + limit],
+        }
+
+
 def client() -> TestClient:
     app = FastAPI()
     app.include_router(router)

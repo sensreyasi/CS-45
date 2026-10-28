@@ -6,15 +6,19 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.orm import Session
 
 from app.auth.authorization_contract import Principal
 from app.auth.security import get_current_principal
+from app.database.connection import get_db
 from app.schemas.target_profile import (
     TargetProfile,
     TargetProfileListResponse,
     TargetProfileVersionListResponse,
     TargetRecordListResponse,
 )
+from app.services.scientific_result_reader import ScientificResultReader
+from app.services.scientific_target_repository import ScientificTargetIntegrityError
 from app.services.target_profile_contract import (
     TargetProfileReader,
     TargetRecordReader,
@@ -38,12 +42,12 @@ def get_target_profile_reader() -> TargetProfileReader:
     )
 
 
-def get_target_record_reader() -> TargetRecordReader:
-    """Fail safely until typed target persistence is integrated."""
-    raise HTTPException(
-        status_code=503,
-        detail="Target record repository is unavailable",
-    )
+
+def get_target_record_reader(
+    session: Session = Depends(get_db),
+) -> TargetRecordReader:
+    """Use a request-scoped session for authorized SQL pagination."""
+    return ScientificResultReader(session)
 
 
 @router.get(
@@ -137,24 +141,17 @@ def list_ingestion_target_records(
     principal: Principal = Depends(get_target_profile_principal),
     reader: TargetRecordReader = Depends(get_target_record_reader),
 ) -> TargetRecordListResponse:
-    records = reader.list_job_target_records(
-        principal.sub,
-        job_id,
-    )
-
-    if records is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Ingestion job not found",
+    try:
+        page = reader.get_page(
+            principal,
+            job_id,
+            limit=limit,
+            offset=offset,
         )
+    except ScientificTargetIntegrityError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Typed results are unavailable for this job",
+        ) from exc
 
-    total = len(records)
-    page = records[offset : offset + limit]
-
-    return TargetRecordListResponse(
-        job_id=job_id,
-        total=total,
-        limit=limit,
-        offset=offset,
-        records=page,
-    )
+    return TargetRecordListResponse.model_validate(page)
