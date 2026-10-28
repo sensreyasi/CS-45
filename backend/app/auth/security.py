@@ -1,4 +1,4 @@
-# FastAPI intentionally uses dependency calls in parameter defaults.
+﻿# FastAPI intentionally uses dependency calls in parameter defaults.
 # ruff: noqa: B008
 
 import base64
@@ -328,10 +328,13 @@ def get_current_principal(
         ).strip()
     )
 
+
     if jwt_secret_configured:
         return _jwt_principal(token)
 
     return _legacy_principal(token)
+
+
 
 
 def get_current_user(

@@ -1420,3 +1420,47 @@ class SkippedSourceRecord(TypedSourceRowMixin, Base):
             name="ck_skipped_source_batch",
         ),
     )
+
+
+class UserAccount(Base):
+    """Local user account with securely hashed credentials."""
+
+    __tablename__ = "user_accounts"
+
+    id = Column(Integer, primary_key=True)
+
+    username = Column(
+        String(255),
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+
+    password_hash = Column(
+        String(255),
+        nullable=False,
+    )
+
+    role = Column(
+        String(16),
+        nullable=False,
+    )
+
+    is_active = Column(
+        Boolean,
+        nullable=False,
+        server_default="true",
+    )
+
+    created_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "role IN ('ADMIN', 'VIEWER')",
+            name="ck_user_accounts_role",
+        ),
+    )

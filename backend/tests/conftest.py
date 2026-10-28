@@ -12,6 +12,10 @@ def configure_test_auth_tokens():
     Provide deterministic test authentication
     without using private .env values.
     """
+    previous_jwt_secret = os.environ.pop(
+        "AUTH_JWT_SECRET",
+        None
+    )
 
     previous_admin_token = os.environ.get(
         "AUTH_ADMIN_TOKEN"
@@ -50,3 +54,6 @@ def configure_test_auth_tokens():
         os.environ[
             "AUTH_VIEWER_TOKEN"
         ] = previous_viewer_token
+
+    if previous_jwt_secret is not None:
+        os.environ["AUTH_JWT_SECRET"] = previous_jwt_secret
