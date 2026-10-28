@@ -258,3 +258,75 @@ def test_runtime_role_cannot_drop_schema_objects():
     assert_runtime_ddl_denied(
         "DROP TABLE public.datasets"
     )
+
+
+WEEK10_TARGET_TABLES = [
+    "target_profiles",
+    "target_profile_versions",
+    "skipped_source_records",
+    "target_cluster_trait",
+    "target_cluster_variant_trait",
+    "target_gene_identifier_mapping",
+    "target_gene_summary",
+    "target_huge_common",
+    "target_huge_rare",
+]
+
+
+WEEK10_TARGET_SEQUENCES = [
+    "skipped_source_records_id_seq",
+    "target_cluster_trait_id_seq",
+    "target_cluster_variant_trait_id_seq",
+    "target_gene_identifier_mapping_id_seq",
+    "target_gene_summary_id_seq",
+    "target_huge_common_id_seq",
+    "target_huge_rare_id_seq",
+]
+
+
+def test_runtime_role_can_access_week10_target_tables():
+    connection = runtime_connection()
+
+    try:
+        with connection.cursor() as cursor:
+            for table_name in WEEK10_TARGET_TABLES:
+                cursor.execute(
+                    """
+                    SELECT has_table_privilege(
+                        current_user,
+                        %s,
+                        'SELECT,INSERT,UPDATE,DELETE'
+                    )
+                    """,
+                    (table_name,),
+                )
+
+                assert cursor.fetchone() == (True,), (
+                    f"Runtime role lacks required access to {table_name}"
+                )
+    finally:
+        connection.close()
+
+
+def test_runtime_role_can_use_week10_target_sequences():
+    connection = runtime_connection()
+
+    try:
+        with connection.cursor() as cursor:
+            for sequence_name in WEEK10_TARGET_SEQUENCES:
+                cursor.execute(
+                    """
+                    SELECT has_sequence_privilege(
+                        current_user,
+                        %s,
+                        'USAGE,SELECT,UPDATE'
+                    )
+                    """,
+                    (sequence_name,),
+                )
+
+                assert cursor.fetchone() == (True,), (
+                    f"Runtime role lacks required access to {sequence_name}"
+                )
+    finally:
+        connection.close()
