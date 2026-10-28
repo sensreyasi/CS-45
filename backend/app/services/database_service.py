@@ -411,6 +411,7 @@ def complete_job(
     accepted_output_location: str | None = None,
     rejected_output_location: str | None = None,
     status: str = "completed",
+    skipped_count: int = 0,
 ) -> IngestionJob:
     """
     Mark an ingestion job as completed and store its
@@ -434,17 +435,18 @@ def complete_job(
         total_records,
         accepted_count,
         rejected_count,
+        skipped_count,
     ) < 0:
         raise ValueError(
             "Record counts cannot be negative"
         )
 
     if (
-        accepted_count + rejected_count
+        accepted_count + rejected_count + skipped_count
         != total_records
     ):
         raise ValueError(
-            "Accepted and rejected counts must "
+            "Accepted, rejected and skipped counts must "
             "equal total_records"
         )
 
@@ -492,6 +494,7 @@ def complete_job(
     ingestion_job.rejected_records = (
         rejected_count
     )
+    ingestion_job.skipped_records = skipped_count
     ingestion_job.completed_at = datetime.now(
         timezone.utc
     )
