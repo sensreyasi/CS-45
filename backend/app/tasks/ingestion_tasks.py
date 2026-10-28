@@ -54,12 +54,15 @@ from app.services.schema_configuration_repository import (
 from app.services.schema_configuration_validator import (
     schema_configuration_to_validation_config,
 )
+from app.services.scientific_csv_processor import process_raw_results_csv
+from app.services.scientific_result_export import write_typed_accepted_results
 from app.services.secure_intake_service import (
     StorageBackend,
 )
 from app.services.storage_service import (
     LocalStorageService,
 )
+from app.services.target_profile_repository import TargetProfileRepository
 
 logger = logging.getLogger(__name__)
 
@@ -403,42 +406,49 @@ def _write_persisted_results(
     job_id: str,
     accepted_output: BinaryIO,
     rejected_output: BinaryIO,
+    target_profile_version_id: str | None = None,
 ) -> None:
     offset = 0
 
-    while True:
-        rows = database_session.scalars(
-            select(AcceptedRecord)
-            .where(
-                AcceptedRecord.job_id == job_id
-            )
-            .order_by(
-                AcceptedRecord.row_number.asc()
-            )
-            .offset(offset)
-            .limit(BATCH_SIZE)
-        ).all()
-
-        if not rows:
-            break
-
-        accepted_records = [
-            {
-                "record_index": row.row_number,
-                "source_line": row.source_line,
-                "record_data": row.record_data,
-            }
-            for row in rows
-        ]
-
-        append_result_batch(
-            accepted_output=accepted_output,
-            rejected_output=rejected_output,
-            accepted_records=accepted_records,
-            rejected_records=[],
+    if target_profile_version_id is not None:
+        write_typed_accepted_results(
+            database_session, job_id, accepted_output, rejected_output,
+            batch_size=BATCH_SIZE,
         )
+    else:
+        while True:
+            rows = database_session.scalars(
+                select(AcceptedRecord)
+                .where(
+                    AcceptedRecord.job_id == job_id
+                )
+                .order_by(
+                    AcceptedRecord.row_number.asc()
+                )
+                .offset(offset)
+                .limit(BATCH_SIZE)
+            ).all()
 
-        offset += len(rows)
+            if not rows:
+                break
+
+            accepted_records = [
+                {
+                    "record_index": row.row_number,
+                    "source_line": row.source_line,
+                    "record_data": row.record_data,
+                }
+                for row in rows
+            ]
+
+            append_result_batch(
+                accepted_output=accepted_output,
+                rejected_output=rejected_output,
+                accepted_records=accepted_records,
+                rejected_records=[],
+            )
+
+            offset += len(rows)
 
     offset = 0
 
@@ -645,36 +655,55 @@ def _run_ingestion_job(
             },
         )
 
-        validation_config = (
-            _resolve_job_validation_config(
-                database_session=database_session,
-                job=job,
+        if getattr(job, "target_profile_version_id", None) is not None:
+            version = TargetProfileRepository(
+                database_session
+            ).get_job_version(job_id)
+            if (
+                version.target_kind != "cluster_variant_trait"
+                or source_format != "csv"
+            ):
+                raise ValueError("Unsupported typed ingestion profile")
+            context = version.extraction_config
+            process_raw_results_csv(
+                database_session,
+                job_id=job_id,
+                source_path=source_path,
+                gene_symbol=context.get("gene_symbol"),
+                chromosome=context.get("chromosome"),
+                batch_size=BATCH_SIZE,
             )
-        )
-
-        validator = build_validator(
-            validation_config
-        )
-
-        process_file(
-            file_location=source_path,
-            source_format=source_format,
-            job_id=job_id,
-            validation_config=(
-                validation_config.model_dump(
-                    mode="json"
+        else:
+            validation_config = (
+                _resolve_job_validation_config(
+                    database_session=database_session,
+                    job=job,
                 )
-            ),
-            validator=validator,
-            batch_writer=(
-                _create_batch_writer(
-                    database_session
-                )
-            ),
-            checkpoint_callback=None,
-            batch_size=BATCH_SIZE,
-            start_batch=start_batch,
-        )
+            )
+
+            validator = build_validator(
+                validation_config
+            )
+
+            process_file(
+                file_location=source_path,
+                source_format=source_format,
+                job_id=job_id,
+                validation_config=(
+                    validation_config.model_dump(
+                        mode="json"
+                    )
+                ),
+                validator=validator,
+                batch_writer=(
+                    _create_batch_writer(
+                        database_session
+                    )
+                ),
+                checkpoint_callback=None,
+                batch_size=BATCH_SIZE,
+                start_batch=start_batch,
+            )
 
         job = get_ingestion_job(
             database_session=database_session,
@@ -703,6 +732,11 @@ def _run_ingestion_job(
             job_id=job_id,
             accepted_output=accepted_output,
             rejected_output=rejected_output,
+            **(
+                {"target_profile_version_id": job.target_profile_version_id}
+                if getattr(job, "target_profile_version_id", None) is not None
+                else {}
+            ),
         )
 
         result_locations = store_result_streams(
@@ -752,6 +786,11 @@ def _run_ingestion_job(
                 rejected_location
             ),
             status=final_status,
+            **(
+                {"skipped_count": job.skipped_records}
+                if getattr(job, "target_profile_version_id", None) is not None
+                else {}
+            ),
         )
 
         emit_ingestion_audit_event(
