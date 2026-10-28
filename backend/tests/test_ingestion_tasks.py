@@ -629,3 +629,76 @@ def test_detect_uppercase_json_zst_source_format():
         )
         == "json_zst"
     )
+
+
+def test_prepare_json_zst_processing_source(
+    tmp_path,
+):
+    import zstandard
+
+    from app.tasks.ingestion_tasks import (
+        _prepare_processing_source,
+    )
+
+    expected = (
+        b'[{"sample_id":"ANK-001","value":42}]'
+    )
+
+    compressed_source = (
+        tmp_path / "client.json.zst"
+    )
+
+    compressed_source.write_bytes(
+        zstandard.ZstdCompressor().compress(
+            expected
+        )
+    )
+
+    with _prepare_processing_source(
+        compressed_source,
+        "json_zst",
+    ) as (
+        processing_path,
+        processing_format,
+    ):
+        temporary_path = processing_path
+
+        assert processing_format == "json"
+        assert processing_path.exists()
+        assert (
+            processing_path.read_bytes()
+            == expected
+        )
+
+    assert temporary_path.exists() is False
+
+    # The downloaded compressed source belongs to
+    # the worker and must not be deleted here.
+    assert compressed_source.exists()
+
+
+def test_prepare_regular_processing_source(
+    tmp_path,
+):
+    from app.tasks.ingestion_tasks import (
+        _prepare_processing_source,
+    )
+
+    source = tmp_path / "client.json"
+
+    source.write_text(
+        '[{"value":1}]',
+        encoding="utf-8",
+    )
+
+    with _prepare_processing_source(
+        source,
+        "json",
+    ) as (
+        processing_path,
+        processing_format,
+    ):
+        assert processing_path == source
+        assert processing_format == "json"
+
+    assert source.exists()
