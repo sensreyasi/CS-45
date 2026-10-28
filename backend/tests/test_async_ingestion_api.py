@@ -44,9 +44,10 @@ def test_get_ingestion_status_uses_real_progress_counts():
         job_id=TEST_JOB_ID,
         status="processing",
         total_records=100,
-        processed_records=40,
+        processed_records=45,
         accepted_records=30,
         rejected_records=10,
+        skipped_records=5,
         error_count=12,
     )
 
@@ -65,9 +66,10 @@ def test_get_ingestion_status_uses_real_progress_counts():
         "job_id": TEST_JOB_ID,
         "status": "processing",
         "total_records": 100,
-        "processed_records": 40,
+        "processed_records": 45,
         "accepted_records": 30,
         "rejected_records": 10,
+        "skipped_records": 5,
         "error_count": 12,
     }
 

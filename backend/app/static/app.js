@@ -26,6 +26,7 @@ const logoutButton = document.querySelector("#logout-button");
 
 const form = document.querySelector("#upload-form");
 const accessTokenInput = document.querySelector("#api-access-token");
+const sourceSchemaSelect = document.querySelector("#source-schema-select");
 const targetProfileSelect = document.querySelector("#target-profile-select");
 const targetProfileVersionSelect = document.querySelector("#target-profile-version-select");
 const profileSelectionNote = document.querySelector("#profile-selection-note");
@@ -48,6 +49,7 @@ const metricTotal = document.querySelector("#metric-total");
 const metricProcessed = document.querySelector("#metric-processed");
 const metricAccepted = document.querySelector("#metric-accepted");
 const metricRejected = document.querySelector("#metric-rejected");
+const metricSkipped = document.querySelector("#metric-skipped");
 const metricErrors = document.querySelector("#metric-errors");
 const resultFilename = document.querySelector("#result-filename");
 const resultJobId = document.querySelector("#result-job-id");
@@ -151,9 +153,15 @@ function startSession(payload, username) {
   authenticatedWorkflow.hidden = false;
 
   void loadTargetProfiles();
+  void loadSourceSchemas();
 }
 
 function endSession(message = "") {
+  sourceSchemaSelect.replaceChildren(
+    new Option("Log in to load source schemas", "")
+  );
+  sourceSchemaSelect.disabled = true;
+
   sessionStorage.removeItem(SESSION_TOKEN_KEY);
   sessionStorage.removeItem(SESSION_EXPIRY_KEY);
   sessionStorage.removeItem(SESSION_USER_KEY);
@@ -190,6 +198,7 @@ function restoreSession() {
   authenticatedWorkflow.hidden = false;
 
   void loadTargetProfiles();
+  void loadSourceSchemas();
 }
 
 function formatFileSize(bytes) {
@@ -304,6 +313,63 @@ function setUploading(isUploading) {
   uploadButtonLabel.textContent = isUploading ? "Queuing…" : "Queue ingestion";
 }
 
+
+async function loadSourceSchemas() {
+  const sessionToken = sessionStorage.getItem(SESSION_TOKEN_KEY);
+  sourceSchemaSelect.replaceChildren(
+    new Option("Loading source schemas…", "")
+  );
+  sourceSchemaSelect.disabled = true;
+
+  try {
+    const response = await authorizedFetch("/api/v1/schema-configurations");
+    const payload = await readResponse(response);
+    if (!response.ok) {
+      throw new Error(getErrorMessage(payload, response.status));
+    }
+    if (!payload || !Array.isArray(payload.configurations)) {
+      throw new Error("The API returned an invalid source schema list.");
+    }
+    if (
+      !hasActiveSession()
+      || sessionStorage.getItem(SESSION_TOKEN_KEY) !== sessionToken
+    ) {
+      return;
+    }
+
+    const configurations = payload.configurations.filter(
+      (configuration) => configuration.is_active && configuration.active_version_id
+    );
+
+    sourceSchemaSelect.replaceChildren(
+      new Option("Choose an approved source schema", "")
+    );
+    for (const configuration of configurations) {
+      sourceSchemaSelect.add(
+        new Option(
+          `${configuration.name} — active version`,
+          configuration.active_version_id
+        )
+      );
+    }
+    sourceSchemaSelect.disabled = configurations.length === 0;
+    if (configurations.length === 0) {
+      sourceSchemaSelect.replaceChildren(
+        new Option("No active source schemas available", "")
+      );
+      showMessage("No active source schema is available for this account.");
+    }
+  } catch (error) {
+    if (sessionStorage.getItem(SESSION_TOKEN_KEY) !== sessionToken) {
+      return;
+    }
+    sourceSchemaSelect.replaceChildren(
+      new Option("Source schemas could not be loaded", "")
+    );
+    showMessage(error.message || "Unable to load source schemas.");
+  }
+}
+
 async function loadTargetProfiles() {
   targetProfileSelect.innerHTML = '<option value="">Choose a target profile</option>';
   targetProfileVersionSelect.innerHTML = '<option value="">Choose a profile version</option>';
@@ -404,6 +470,7 @@ function resetMetrics() {
   metricProcessed.textContent = "0";
   metricAccepted.textContent = "0";
   metricRejected.textContent = "0";
+  metricSkipped.textContent = "0";
   metricErrors.textContent = "0";
 }
 
@@ -663,6 +730,7 @@ function updateMetrics(payload) {
   metricProcessed.textContent = String(payload.processed_records ?? 0);
   metricAccepted.textContent = String(payload.accepted_records ?? 0);
   metricRejected.textContent = String(payload.rejected_records ?? 0);
+  metricSkipped.textContent = String(payload.skipped_records ?? 0);
   metricErrors.textContent = String(payload.error_count ?? 0);
 }
 
@@ -911,6 +979,11 @@ form.addEventListener("submit", async (event) => {
     return;
   }
 
+  if (!sourceSchemaSelect.value) {
+    showMessage("Select an approved source schema before uploading.");
+    return;
+  }
+
   hideMessage();
   resultPanel.hidden = true;
   resetRejectionPanel();
@@ -918,6 +991,10 @@ form.addEventListener("submit", async (event) => {
   setUploading(true);
 
   const requestBody = new FormData();
+  requestBody.append(
+    "schema_configuration_version_id",
+    sourceSchemaSelect.value
+  );
   requestBody.append("file", selectedFile, selectedFile.name);
   requestBody.append(
     "target_profile_version_id",

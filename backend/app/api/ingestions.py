@@ -141,6 +141,7 @@ def get_ingestion_status(
         rejected_records=(
             job.rejected_records or 0
         ),
+        skipped_records=getattr(job, "skipped_records", 0) or 0,
         error_count=job.error_count or 0,
     )
 

@@ -78,6 +78,14 @@
             <span class="compatibility-note" hidden>The token is not saved.</span>
 
             <div class="profile-selection">
+              <label for="source-schema-select">Source schema version</label>
+              <select id="source-schema-select" required disabled>
+                <option value="">Loading source schemas…</option>
+              </select>
+              <small>
+                Select the approved source schema matching your data file.
+              </small>
+
               <label for="target-profile-select">Target profile</label>
               <select id="target-profile-select" required>
                 <option value="">Choose a target profile</option>
@@ -164,6 +172,7 @@
           <article class="metric-card"><span>Processed</span><strong id="metric-processed">0</strong></article>
           <article class="metric-card accepted"><span>Accepted</span><strong id="metric-accepted">0</strong></article>
           <article class="metric-card rejected"><span>Rejected</span><strong id="metric-rejected">0</strong></article>
+          <article class="metric-card"><span>Skip</span><strong id="metric-skipped">0</strong></article>
           <article class="metric-card rejected"><span>Validation errors</span><strong id="metric-errors">0</strong></article>
         </div>
 
