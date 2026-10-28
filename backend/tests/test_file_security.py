@@ -186,7 +186,15 @@ def test_reject_empty_file():
     assert "UPLOAD-004" in str(exc.value)
 
 
-def test_reject_large_file():
+def test_reject_large_file(monkeypatch):
+    monkeypatch.setattr(
+        "app.services.file_security.MAX_FILE_SIZE",
+        10 * 1024 * 1024,
+    )
+    monkeypatch.setattr(
+        "app.services.file_security.MAX_FILE_SIZE_MB",
+        10,
+    )
     content = (
         b"a"
         * (10 * 1024 * 1024 + 1)
@@ -384,3 +392,14 @@ async def test_malformed_ndjson_reaches_reader_layer():
 
     assert result["valid"] is True
     assert result["source_format"] == "ndjson"
+
+@pytest.mark.parametrize("limit", [1024, 2048])
+def test_configured_size_boundary(monkeypatch, limit):
+    from app.services import file_security
+
+    monkeypatch.setattr(file_security, "MAX_FILE_SIZE", limit)
+
+    file_security.validate_file_size(b"x" * limit)
+
+    with pytest.raises(FileSecurityError):
+        file_security.validate_file_size(b"x" * (limit + 1))

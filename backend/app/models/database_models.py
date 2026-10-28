@@ -1464,3 +1464,44 @@ class UserAccount(Base):
             name="ck_user_accounts_role",
         ),
     )
+
+class GwasSummaryRecord(TypedSourceRowMixin, Base):
+    """One source GWAS summary-statistics observation."""
+
+    __tablename__ = "target_gwas_summary"
+
+    chromosome = Column(Text, nullable=False)
+    position = Column(BigInteger, nullable=False)
+    reference_allele = Column(Text, nullable=False)
+    alternate_allele = Column(Text, nullable=False)
+    variant_id = Column(Text, nullable=False)
+    phenotype = Column(Text, nullable=False)
+    beta = Column(Numeric(), nullable=True)
+    sample_size = Column(Numeric(), nullable=True)
+    sample_size_source = Column(Text, nullable=True)
+    pvalue = Column(Numeric(), nullable=True)
+    std_err = Column(Numeric(), nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "job_id",
+            "source_record_number",
+            name="uq_target_gwas_summary_job_record",
+        ),
+        CheckConstraint(
+            "source_record_number >= 1",
+            name="ck_target_gwas_summary_record",
+        ),
+        CheckConstraint(
+            "source_line IS NULL OR source_line >= 1",
+            name="ck_target_gwas_summary_line",
+        ),
+        CheckConstraint(
+            "batch_number >= 1",
+            name="ck_target_gwas_summary_batch",
+        ),
+        CheckConstraint(
+            "position >= 1",
+            name="ck_target_gwas_summary_position",
+        ),
+    )

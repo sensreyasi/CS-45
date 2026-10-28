@@ -58,6 +58,7 @@ from app.services.schema_configuration_validator import (
 from app.services.scientific_csv_processor import process_raw_results_csv
 from app.services.scientific_ndjson_processor import process_scientific_ndjson
 from app.services.scientific_result_export import write_typed_accepted_results
+from app.services.scientific_tsv_processor import process_scientific_tsv
 from app.services.secure_intake_service import (
     StorageBackend,
 )
@@ -674,6 +675,16 @@ def _run_ingestion_job(
                     source_path=source_path,
                     gene_symbol=context.get("gene_symbol"),
                     chromosome=context.get("chromosome"),
+                    batch_size=BATCH_SIZE,
+                )
+            elif (
+                version.target_kind == "gwas_summary"
+                and source_format == "tsv"
+            ):
+                process_scientific_tsv(
+                    database_session,
+                    job_id=job_id,
+                    source_path=source_path,
                     batch_size=BATCH_SIZE,
                 )
             elif (

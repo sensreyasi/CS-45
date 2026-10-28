@@ -1,6 +1,6 @@
 "use strict";
 
-const MAX_FILE_SIZE = 10 * 1024 * 1024;
+let MAX_FILE_SIZE = 10 * 1024 * 1024;
 const REJECTION_PAGE_SIZE = 20;
 const TYPED_RESULT_PAGE_SIZE = 20;
 const SESSION_TOKEN_KEY = "cs45_access_token";
@@ -292,7 +292,7 @@ function selectFile(file) {
   }
 
   if (file.size > MAX_FILE_SIZE) {
-    showMessage("The selected file is larger than the 10 MiB limit.");
+    showMessage(`The selected file exceeds the ${formatFileSize(MAX_FILE_SIZE)} upload limit.`);
     return;
   }
 
@@ -1078,3 +1078,28 @@ resetButton.addEventListener("click", () => {
 
 void checkApiHealth();
 restoreSession();
+
+async function loadUploadLimits() {
+  try {
+    const response = await fetch("/api/files/upload-limits", {
+      cache: "no-store",
+      headers: { Accept: "application/json" },
+    });
+    if (!response.ok) {
+      throw new Error("Upload limit request failed");
+    }
+    const payload = await response.json();
+    const limit = payload.max_file_size_bytes;
+    if (!Number.isSafeInteger(limit) || limit <= 0) {
+      throw new Error("Invalid upload size limit");
+    }
+    MAX_FILE_SIZE = limit;
+    document.querySelector("#upload-size-limit").textContent =
+      `Maximum ${formatFileSize(limit)}`;
+  } catch {
+    // Retain the conservative 10 MiB fallback if configuration cannot load.
+    showMessage("Upload limits could not be loaded. Refresh before uploading a large file.");
+  }
+}
+
+void loadUploadLimits();

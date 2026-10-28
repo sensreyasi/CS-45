@@ -12,6 +12,7 @@ from app.models.database_models import (
     ClusterVariantTraitRecord,
     GeneIdentifierMappingRecord,
     GeneSummaryRecord,
+    GwasSummaryRecord,
     HugeCommonRecord,
     HugeRareRecord,
     IngestionJob,
@@ -32,6 +33,7 @@ TARGET_MODELS = {
     "huge_common": HugeCommonRecord,
     "gene_identifier_mapping": GeneIdentifierMappingRecord,
     "huge_rare": HugeRareRecord,
+    "gwas_summary": GwasSummaryRecord,
 }
 
 LINEAGE_COLUMNS = {

@@ -38,6 +38,7 @@ from app.services.dataset_permission_service import (
     SqlAlchemyDatasetScopeReader,
 )
 from app.services.file_security import (
+    MAX_FILE_SIZE,
     FileSecurityError,
     validate_uploaded_file,
 )
@@ -269,6 +270,13 @@ async def upload_file(
                         status_code=422,
                         detail="Target profile requires valid gene and chromosome context",
                     )
+        elif version.target_kind == "gwas_summary":
+            expected_format = "TSV"
+            if version.source_format.upper() != "TSV" or extension != ".tsv":
+                raise HTTPException(
+                    status_code=422,
+                    detail="This target profile requires a TSV file",
+                )
         elif version.target_kind in HUGE_FIELD_MAPS:
             expected_format = "NDJSON"
             if (
@@ -496,3 +504,9 @@ async def upload_file(
         status="queued",
         message="Ingestion queued",
     )
+
+
+@router.get("/upload-limits", summary="Get configured upload size limit")
+def get_upload_limits() -> dict[str, int]:
+    """Expose the same byte limit enforced during upload validation."""
+    return {"max_file_size_bytes": MAX_FILE_SIZE}
