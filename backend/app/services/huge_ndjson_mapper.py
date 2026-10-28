@@ -45,7 +45,13 @@ RARE_FIELDS = {
     "bf_rare": ("bf_rare", "decimal", True),
 }
 
+NEAREST_GENE_FIELDS = {
+    "varId": ("variant_id", "text", True),
+    "nearestGene": ("ensembl_gene_id", "text", True),
+}
+
 HUGE_FIELD_MAPS = {
+    "nearest_genes": NEAREST_GENE_FIELDS,
     "huge_common": COMMON_FIELDS,
     "gene_identifier_mapping": GENE_IDENTIFIER_FIELDS,
     "huge_rare": RARE_FIELDS,

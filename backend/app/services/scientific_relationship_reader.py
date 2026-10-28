@@ -13,6 +13,7 @@ from app.models.database_models import (
     ClusterVariantTraitRecord,
     GeneAnnotationRecord,
     GeneSummaryRecord,
+    NearestGeneRecord,
 )
 from app.services.dataset_permission_service import SqlAlchemyDatasetScopeReader
 from app.services.scientific_target_repository import LINEAGE_COLUMNS
@@ -290,6 +291,112 @@ class ScientificRelationshipReader:
             "target_kind": "gene_annotations",
             "ensembl_id": ensembl_id,
             "resolution_method": resolution_method,
+            "total": int(total or 0),
+            "limit": limit,
+            "offset": offset,
+            "records": records,
+        }
+
+
+    def get_nearest_gene_page(
+        self, principal, *, collection_id, analysis_run_id,
+        ensembl_id=None, variant_identifier=None, limit=20, offset=0,
+    ):
+        """Read supplied associations after checking source-job permissions."""
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise ValueError("limit must be between 1 and 200")
+        if type(offset) is not int or offset < 0:
+            raise ValueError("offset must be non-negative")
+        for name, value in (
+            ("ensembl_id", ensembl_id),
+            ("variant_identifier", variant_identifier),
+        ):
+            if value is not None and (
+                not isinstance(value, str) or not value.strip()
+            ):
+                raise ValueError(f"{name} must be non-empty text")
+
+        collection_id = str(UUID(str(collection_id)))
+        analysis_run_id = str(UUID(str(analysis_run_id)))
+        allowed_jobs = self._authorized_jobs(
+            principal, collection_id, analysis_run_id
+        )
+
+        source = NearestGeneRecord
+        link = models.ScientificNearestGeneLink
+        gene = models.ScientificGene
+        variant = models.ScientificVariant
+        statement = (
+            select(
+                source,
+                gene.id.label("gene_id"),
+                gene.accession.label("ensembl_gene"),
+                variant.id.label("variant_id"),
+                variant.identifier.label("variant_identifier"),
+                variant.namespace.label("variant_namespace"),
+            )
+            .select_from(link)
+            .join(source, source.id == link.source_record_id)
+            .join(gene, gene.id == link.gene_id)
+            .join(variant, variant.id == link.variant_id)
+            .where(
+                link.collection_id == collection_id,
+                link.analysis_run_id == analysis_run_id,
+                source.job_id.in_(allowed_jobs),
+            )
+        )
+        if ensembl_id is not None:
+            statement = statement.where(
+                gene.namespace == "ensembl_gene",
+                gene.accession == ensembl_id,
+            )
+        if variant_identifier is not None:
+            statement = statement.where(
+                variant.identifier == variant_identifier
+            )
+
+        total = self.session.scalar(
+            select(func.count()).select_from(statement.subquery())
+        )
+        rows = self.session.execute(
+            statement
+            .order_by(source.job_id, source.source_record_number, source.id)
+            .limit(limit)
+            .offset(offset)
+        ).all()
+
+        records = []
+        for result in rows:
+            row = result[0]
+            identities = {
+                name: result._mapping[name]
+                for name in (
+                    "gene_id", "ensembl_gene", "variant_id",
+                    "variant_identifier", "variant_namespace",
+                )
+            }
+            records.append({
+                "source_record_id": row.id,
+                "job_id": row.job_id,
+                "source_record_number": row.source_record_number,
+                "source_line": row.source_line,
+                "schema_configuration_version_id": (
+                    row.schema_configuration_version_id
+                ),
+                "target_profile_version_id": row.target_profile_version_id,
+                "identities": identities,
+                "values": {
+                    "variant_id": row.variant_id,
+                    "ensembl_gene_id": row.ensembl_gene_id,
+                },
+            })
+
+        return {
+            "collection_id": collection_id,
+            "analysis_run_id": analysis_run_id,
+            "target_kind": "nearest_genes",
+            "ensembl_id": ensembl_id,
+            "variant_identifier": variant_identifier,
             "total": int(total or 0),
             "limit": limit,
             "offset": offset,

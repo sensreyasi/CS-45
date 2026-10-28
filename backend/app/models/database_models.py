@@ -1564,3 +1564,39 @@ class GeneAnnotationRecord(TypedSourceRowMixin, Base):
             name="ck_gene_annotations_length",
         ),
     )
+
+
+class NearestGeneRecord(TypedSourceRowMixin, Base):
+    """One supplied nearest-gene association with source lineage."""
+
+    __tablename__ = "target_nearest_genes"
+
+    variant_id = Column(Text, nullable=False)
+    ensembl_gene_id = Column(Text, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "job_id", "source_record_number",
+            name="uq_nearest_genes_job_record",
+        ),
+        CheckConstraint(
+            "source_record_number >= 1",
+            name="ck_nearest_genes_record",
+        ),
+        CheckConstraint(
+            "source_line IS NULL OR source_line >= 1",
+            name="ck_nearest_genes_line",
+        ),
+        CheckConstraint(
+            "batch_number >= 1",
+            name="ck_nearest_genes_batch",
+        ),
+        CheckConstraint(
+            "char_length(trim(variant_id)) > 0",
+            name="ck_nearest_genes_variant",
+        ),
+        CheckConstraint(
+            "char_length(trim(ensembl_gene_id)) > 0",
+            name="ck_nearest_genes_gene",
+        ),
+    )

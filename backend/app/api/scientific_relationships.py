@@ -16,6 +16,7 @@ from app.schemas.scientific_relationship import (
     ResultsKind,
     ScientificAnnotationPage,
     ScientificGeneOverview,
+    ScientificNearestGenePage,
     ScientificObservationPage,
 )
 from app.services.scientific_relationship_reader import (
@@ -134,6 +135,37 @@ def get_gene_annotations(
         analysis_run_id=analysis_run_id,
         ensembl_id=ensembl_id,
         resolution_method=resolution_method,
+        limit=limit,
+        offset=offset,
+    )
+
+@router.get(
+    "/collections/{collection_id}/analyses/{analysis_run_id}/nearest-genes",
+    response_model=ScientificNearestGenePage,
+    summary="Read supplied nearest-gene associations",
+)
+def get_nearest_genes(
+    collection_id: UUID,
+    analysis_run_id: UUID,
+    ensembl_id: str | None = Query(
+        default=None, min_length=1, max_length=255, pattern=r"^\S+$"
+    ),
+    variant_identifier: str | None = Query(
+        default=None, min_length=1, max_length=1024, pattern=r"^\S+$"
+    ),
+    limit: int = Query(default=20, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    principal: Principal = Depends(get_current_principal),
+    reader: ScientificRelationshipReader = Depends(
+        get_scientific_relationship_reader
+    ),
+):
+    return reader.get_nearest_gene_page(
+        principal,
+        collection_id=collection_id,
+        analysis_run_id=analysis_run_id,
+        ensembl_id=ensembl_id,
+        variant_identifier=variant_identifier,
         limit=limit,
         offset=offset,
     )

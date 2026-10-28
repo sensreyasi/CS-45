@@ -718,8 +718,7 @@ class ScientificGeneAnnotationLink(ScientificIdentityMixin, Base):
     __table_args__ = (
         ForeignKeyConstraint(
             ["collection_id", "analysis_run_id"],
-            ["scientific_analysis_runs.collection_id",
-             "scientific_analysis_runs.id"],
+            ["scientific_analysis_runs.collection_id", "scientific_analysis_runs.id"],
             ondelete="RESTRICT",
             name="fk_sci_gene_annotation_run",
         ),
@@ -730,7 +729,9 @@ class ScientificGeneAnnotationLink(ScientificIdentityMixin, Base):
             name="fk_sci_gene_annotation_gene",
         ),
         UniqueConstraint(
-            "collection_id", "analysis_run_id", "source_record_id",
+            "collection_id",
+            "analysis_run_id",
+            "source_record_id",
             name="uq_sci_gene_annotation_source",
         ),
         CheckConstraint(
@@ -741,6 +742,64 @@ class ScientificGeneAnnotationLink(ScientificIdentityMixin, Base):
         Index("ix_sci_gene_annotation_source", "source_record_id"),
         Index(
             "ix_sci_gene_annotation_gene",
-            "collection_id", "analysis_run_id", "gene_id",
+            "collection_id",
+            "analysis_run_id",
+            "gene_id",
+        ),
+    )
+
+
+class ScientificNearestGeneLink(ScientificIdentityMixin, Base):
+    """A supplied nearest-gene association backed by a typed observation."""
+
+    __tablename__ = "scientific_nearest_gene_links"
+
+    collection_id = Column(UUID(as_uuid=False), nullable=False)
+    analysis_run_id = Column(UUID(as_uuid=False), nullable=False)
+    source_record_id = Column(
+        BigInteger,
+        ForeignKey("target_nearest_genes.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    variant_id = Column(UUID(as_uuid=False), nullable=False)
+    gene_id = Column(UUID(as_uuid=False), nullable=False)
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["collection_id", "analysis_run_id"],
+            ["scientific_analysis_runs.collection_id", "scientific_analysis_runs.id"],
+            ondelete="RESTRICT",
+            name="fk_sci_nearest_gene_run",
+        ),
+        ForeignKeyConstraint(
+            ["collection_id", "variant_id"],
+            ["scientific_variants.collection_id", "scientific_variants.id"],
+            ondelete="RESTRICT",
+            name="fk_sci_nearest_gene_variant",
+        ),
+        ForeignKeyConstraint(
+            ["collection_id", "gene_id"],
+            ["scientific_genes.collection_id", "scientific_genes.id"],
+            ondelete="RESTRICT",
+            name="fk_sci_nearest_gene_gene",
+        ),
+        UniqueConstraint(
+            "collection_id",
+            "analysis_run_id",
+            "source_record_id",
+            name="uq_sci_nearest_gene_source",
+        ),
+        Index("ix_sci_nearest_gene_source", "source_record_id"),
+        Index(
+            "ix_sci_nearest_gene_variant",
+            "collection_id",
+            "analysis_run_id",
+            "variant_id",
+        ),
+        Index(
+            "ix_sci_nearest_gene_gene",
+            "collection_id",
+            "analysis_run_id",
+            "gene_id",
         ),
     )

@@ -17,6 +17,7 @@ from app.models.database_models import (
     HugeCommonRecord,
     HugeRareRecord,
     IngestionJob,
+    NearestGeneRecord,
     TargetProfileVersionModel,
 )
 from app.services.rejection_service import (
@@ -28,6 +29,7 @@ from app.services.typed_batch_writer_contract import (
 )
 
 TARGET_MODELS = {
+    "nearest_genes": NearestGeneRecord,
     "gene_annotations": GeneAnnotationRecord,
     "gene_summary": GeneSummaryRecord,
     "cluster_trait": ClusterTraitRecord,

@@ -639,3 +639,162 @@ def test_annotation_with_wrong_target_lineage_is_rejected(context):
         ScientificRelationshipIntegrityError, match="lineage"
     ):
         annotation_link(context, source)
+
+
+def make_nearest_gene_source(context, *, register_job=True, **overrides):
+    from app.models import database_models as db
+
+    placeholder = make_results_source(
+        context, "gene_summary", register_job=False
+    )
+    session = context.session
+    job = session.get(db.IngestionJob, placeholder.job_id)
+    schema = session.get(
+        db.SchemaConfigurationVersion, job.schema_configuration_version_id
+    )
+    version = session.get(
+        db.TargetProfileVersionModel, job.target_profile_version_id
+    )
+    session.delete(placeholder)
+    session.flush()
+
+    schema.format = "NDJSON"
+    schema.delimiter = None
+    schema.has_header = False
+    version.target_kind = "nearest_genes"
+    version.source_format = "NDJSON"
+    job.file_asset.source_format = "ndjson"
+    job.file_asset.parser_version = "ndjson-v1"
+
+    values = {
+        "variant_id": "1:1247494:A:G",
+        "ensembl_gene_id": "ENSG00000131584",
+    }
+    values.update(overrides)
+    source = db.NearestGeneRecord(
+        job_id=job.job_id,
+        schema_configuration_version_id=schema.id,
+        target_profile_version_id=version.id,
+        source_record_number=1,
+        source_line=1,
+        batch_number=1,
+        **values,
+    )
+    session.add(source)
+    session.flush()
+
+    if register_job:
+        context.service.register_job(
+            collection_id=context.collection.id,
+            analysis_run_id=context.run.id,
+            job_id=job.job_id,
+        )
+    return source
+
+
+def nearest_gene_link(context, source):
+    return context.service.link_nearest_gene(
+        collection_id=context.collection.id,
+        analysis_run_id=context.run.id,
+        source_record_id=source.id,
+    )
+
+
+def test_nearest_gene_reuses_supplied_ensembl_identity(context):
+    from app.models import scientific_relationship_models as models
+
+    evidence = gene_evidence(context)
+    source = make_nearest_gene_source(context)
+    result = nearest_gene_link(context, source)
+
+    assert result.gene_id == evidence.gene_id
+    variant = context.session.get(models.ScientificVariant, result.variant_id)
+    assert variant.identifier == source.variant_id
+    assert variant.namespace == f"nearest_gene_run:{context.run.id}:varId"
+
+
+def test_nearest_gene_link_is_idempotent_without_commits(context):
+    source = make_nearest_gene_source(context)
+    with patch.object(
+        context.session, "commit",
+        side_effect=AssertionError("Service must not commit"),
+    ):
+        first = nearest_gene_link(context, source)
+        second = nearest_gene_link(context, source)
+    assert first.id == second.id
+
+
+def test_nearest_gene_requires_explicit_job_membership(context):
+    source = make_nearest_gene_source(context, register_job=False)
+    with pytest.raises(
+        ScientificRelationshipIntegrityError, match="explicitly registered"
+    ):
+        nearest_gene_link(context, source)
+
+
+def test_nearest_gene_rejects_wrong_target_lineage(context):
+    source = make_nearest_gene_source(context)
+    version = context.session.get(
+        TargetProfileVersionModel, source.target_profile_version_id
+    )
+    version.target_kind = "huge_common"
+    context.session.flush()
+    with pytest.raises(
+        ScientificRelationshipIntegrityError, match="lineage"
+    ):
+        nearest_gene_link(context, source)
+
+
+def test_nearest_gene_preserves_multiple_supplied_associations(context):
+    first = nearest_gene_link(context, make_nearest_gene_source(context))
+    second = nearest_gene_link(
+        context,
+        make_nearest_gene_source(
+            context, ensembl_gene_id="ENSG00000230928"
+        ),
+    )
+    assert first.variant_id == second.variant_id
+    assert first.gene_id != second.gene_id
+    assert first.source_record_id != second.source_record_id
+
+
+def test_nearest_gene_does_not_merge_results_snp_identity(context):
+    evidence = gene_evidence(context)
+    raw = make_results_source(context, "cluster_variant_trait")
+    raw_link = results_link(
+        context, raw, "cluster_variant_trait", evidence
+    )
+    nearest = nearest_gene_link(
+        context, make_nearest_gene_source(context, variant_id=raw.snp)
+    )
+    assert nearest.gene_id == evidence.gene_id
+    assert nearest.variant_id != raw_link.variant_id
+
+
+def test_viewer_cannot_link_nearest_gene(context):
+    source = make_nearest_gene_source(context)
+    service = ScientificRelationshipService(
+        context.session, Principal(sub=context.actor, role="VIEWER")
+    )
+    with pytest.raises(HTTPException) as error:
+        service.link_nearest_gene(
+            collection_id=context.collection.id,
+            analysis_run_id=context.run.id,
+            source_record_id=source.id,
+        )
+    assert error.value.status_code == 403
+
+
+def test_other_administrator_cannot_link_nearest_gene(context):
+    source = make_nearest_gene_source(context)
+    service = ScientificRelationshipService(
+        context.session,
+        Principal(sub=f"other-{uuid4().hex}", role="ADMIN"),
+    )
+    with pytest.raises(HTTPException) as error:
+        service.link_nearest_gene(
+            collection_id=context.collection.id,
+            analysis_run_id=context.run.id,
+            source_record_id=source.id,
+        )
+    assert error.value.status_code == 404

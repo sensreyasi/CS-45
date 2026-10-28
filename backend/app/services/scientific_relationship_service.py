@@ -18,6 +18,7 @@ from app.models.database_models import (
     GeneIdentifierMappingRecord,
     GeneSummaryRecord,
     IngestionJob,
+    NearestGeneRecord,
     TargetProfileVersionModel,
 )
 from app.services.dataset_permission_service import SqlAlchemyDatasetScopeReader
@@ -465,6 +466,70 @@ class ScientificRelationshipService:
             analysis_run_id=run.id,
             source_record_id=row.id,
             **values,
+        )
+        self.session.add(link)
+        self.session.flush()
+        return link
+
+
+    def link_nearest_gene(
+        self, *, collection_id, analysis_run_id, source_record_id,
+    ):
+        """Stage a supplied nearest-gene association without inferred biology."""
+        run = self._owned_run(collection_id, analysis_run_id)
+        if type(source_record_id) is not int or source_record_id < 1:
+            raise ValueError("source_record_id must be positive")
+
+        row = self.session.get(NearestGeneRecord, source_record_id)
+        if row is None:
+            raise HTTPException(
+                status_code=404, detail="Source observation not found"
+            )
+        self._source_member(run, row, "nearest_genes")
+
+        gene = self._get_or_create(
+            models.ScientificGene,
+            collection_id=run.collection_id,
+            namespace="ensembl_gene",
+            accession=_nonblank(row.ensembl_gene_id, "ensembl_gene_id"),
+        )
+        self._get_or_create(
+            models.ScientificGeneIdentifier,
+            collection_id=run.collection_id,
+            gene_id=gene.id,
+            namespace="ensembl_gene",
+            identifier=row.ensembl_gene_id,
+        )
+        variant = self._get_or_create(
+            models.ScientificVariant,
+            collection_id=run.collection_id,
+            namespace=f"nearest_gene_run:{run.id}:varId",
+            identifier=_nonblank(row.variant_id, "variant_id"),
+        )
+
+        existing = self.session.scalar(
+            select(models.ScientificNearestGeneLink).filter_by(
+                collection_id=run.collection_id,
+                analysis_run_id=run.id,
+                source_record_id=row.id,
+            )
+        )
+        if existing is not None:
+            if (
+                existing.gene_id != gene.id
+                or existing.variant_id != variant.id
+            ):
+                raise ScientificRelationshipIntegrityError(
+                    "Existing nearest-gene link has different scientific identities"
+                )
+            return existing
+
+        link = models.ScientificNearestGeneLink(
+            collection_id=run.collection_id,
+            analysis_run_id=run.id,
+            source_record_id=row.id,
+            variant_id=variant.id,
+            gene_id=gene.id,
         )
         self.session.add(link)
         self.session.flush()
