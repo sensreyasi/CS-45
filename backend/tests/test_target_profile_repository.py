@@ -566,3 +566,312 @@ def test_typed_rows_rollback_when_rejection_fails(profile_data):
             GeneIdentifierMappingRecord.job_id == job.job_id
         )
     ) is None
+
+
+def test_skipped_record_staging_and_replay(profile_data):
+    from sqlalchemy import func, select
+
+    from app.models.database_models import SkippedSourceRecord
+    from app.services.skipped_record_service import (
+        SkippedBatchRecord,
+        stage_skipped_records,
+    )
+
+    session = profile_data[0]
+    job, schema, version = make_scientific_job(profile_data)
+
+    records = [
+        SkippedBatchRecord(
+            source_record_number=2,
+            source_line=3,
+            reason_code="MISSING_GWAS_FIELDS",
+            message="All four required GWAS source fields are missing",
+        )
+    ]
+    arguments = {
+        "job_id": job.job_id,
+        "batch_number": 1,
+        "schema_configuration_version_id": schema.id,
+        "target_profile_version_id": version.id,
+        "records": records,
+    }
+
+    assert stage_skipped_records(session, **arguments) == 1
+    assert stage_skipped_records(session, **arguments) == 1
+
+    count = session.scalar(
+        select(func.count())
+        .select_from(SkippedSourceRecord)
+        .where(SkippedSourceRecord.job_id == job.job_id)
+    )
+    assert count == 1
+
+    # Staging alone must not advance progress.
+    session.refresh(job)
+    assert job.skipped_records == 0
+    assert job.processed_records == 0
+
+
+def test_conflicting_skip_replay_is_rejected(profile_data):
+    from app.services.scientific_target_repository import (
+        ScientificTargetIntegrityError,
+    )
+    from app.services.skipped_record_service import (
+        SkippedBatchRecord,
+        stage_skipped_records,
+    )
+
+    session = profile_data[0]
+    job, schema, version = make_scientific_job(profile_data)
+
+    arguments = {
+        "job_id": job.job_id,
+        "batch_number": 1,
+        "schema_configuration_version_id": schema.id,
+        "target_profile_version_id": version.id,
+    }
+
+    stage_skipped_records(
+        session,
+        **arguments,
+        records=[
+            SkippedBatchRecord(2, 3, "MISSING_GWAS_FIELDS", "Missing fields")
+        ],
+    )
+
+    with pytest.raises(ScientificTargetIntegrityError):
+        stage_skipped_records(
+            session,
+            **arguments,
+            records=[
+                SkippedBatchRecord(2, 3, "OTHER_REASON", "Different reason")
+            ],
+        )
+
+
+def scientific_batch_arguments(job, schema, version):
+    from app.services.skipped_record_service import SkippedBatchRecord
+    from app.services.typed_batch_writer_contract import (
+        RejectedBatchRecord,
+        TypedBatchRecord,
+    )
+
+    return {
+        "job_id": job.job_id,
+        "batch_number": 1,
+        "schema_configuration_version_id": schema.id,
+        "target_profile_version_id": version.id,
+        "last_record_index": 3,
+        "last_source_line": 4,
+        "accepted_records": [
+            TypedBatchRecord(
+                source_record_number=1,
+                source_line=2,
+                values={
+                    "chromosome": "1",
+                    "start_position": 100,
+                    "end_position": 200,
+                    "gene_symbol": "TEST",
+                    "ensembl_id": "TEST-ID",
+                },
+            )
+        ],
+        "rejected_records": [
+            RejectedBatchRecord(
+                source_record_number=2,
+                source_line=3,
+                record_data={"symbol": ""},
+                errors=[
+                    {
+                        "reason_code": "REQUIRED_FIELD",
+                        "field_path": "symbol",
+                        "message": "Gene symbol is required",
+                    }
+                ],
+            )
+        ],
+        "skipped_records": [
+            SkippedBatchRecord(
+                source_record_number=3,
+                source_line=4,
+                reason_code="MISSING_GWAS_FIELDS",
+                message="All four required GWAS fields are missing",
+            )
+        ],
+    }
+
+
+def test_scientific_batch_updates_checkpoint(profile_data):
+    from app.services.scientific_batch_service import (
+        stage_scientific_batch,
+    )
+
+    session = profile_data[0]
+    job, schema, version = make_scientific_job(profile_data)
+
+    checkpoint = stage_scientific_batch(
+        session,
+        **scientific_batch_arguments(job, schema, version),
+    )
+    session.refresh(job)
+
+    assert job.processed_records == 3
+    assert job.accepted_records == 1
+    assert job.rejected_records == 1
+    assert job.skipped_records == 1
+    assert job.error_count == 1
+    assert job.current_batch == 1
+
+    assert checkpoint.last_record_index == 3
+    assert checkpoint.last_source_line == 4
+    assert checkpoint.processed_records == 3
+    assert checkpoint.accepted_records == 1
+    assert checkpoint.rejected_records == 1
+    assert checkpoint.skipped_records == 1
+    assert checkpoint.error_count == 1
+
+
+def test_scientific_batch_failure_rolls_back_everything(
+    profile_data,
+    monkeypatch,
+):
+    from sqlalchemy import func, select
+
+    from app.models.database_models import (
+        GeneIdentifierMappingRecord,
+        JobCheckpoint,
+        RejectedRecord,
+        SkippedSourceRecord,
+        ValidationError,
+    )
+    from app.services import scientific_batch_service
+
+    session = profile_data[0]
+    job, schema, version = make_scientific_job(profile_data)
+
+    def fail_skip_staging(*args, **kwargs):
+        raise RuntimeError("Injected skip staging failure")
+
+    monkeypatch.setattr(
+        scientific_batch_service,
+        "stage_skipped_records",
+        fail_skip_staging,
+    )
+
+    with pytest.raises(RuntimeError, match="Injected skip"):
+        scientific_batch_service.stage_scientific_batch(
+            session,
+            **scientific_batch_arguments(job, schema, version),
+        )
+
+    session.refresh(job)
+
+    assert job.processed_records == 0
+    assert job.accepted_records == 0
+    assert job.rejected_records == 0
+    assert job.skipped_records == 0
+    assert job.error_count == 0
+    assert job.current_batch == 0
+
+    for model in (
+        GeneIdentifierMappingRecord,
+        RejectedRecord,
+        ValidationError,
+        SkippedSourceRecord,
+        JobCheckpoint,
+    ):
+        count = session.scalar(
+            select(func.count())
+            .select_from(model)
+            .where(model.job_id == job.job_id)
+        )
+        assert count == 0, model.__tablename__
+
+
+def test_checkpointed_batch_cannot_advance_twice(profile_data):
+    from app.services.scientific_batch_service import (
+        ScientificBatchAlreadyCommittedError,
+        stage_scientific_batch,
+    )
+
+    session = profile_data[0]
+    job, schema, version = make_scientific_job(profile_data)
+    arguments = scientific_batch_arguments(job, schema, version)
+
+    stage_scientific_batch(session, **arguments)
+
+    with pytest.raises(ScientificBatchAlreadyCommittedError):
+        stage_scientific_batch(session, **arguments)
+
+    session.refresh(job)
+    assert job.processed_records == 3
+    assert job.current_batch == 1
+
+
+def test_batch_classifications_must_be_disjoint(profile_data):
+    from dataclasses import replace
+
+    from app.services.scientific_batch_service import (
+        stage_scientific_batch,
+    )
+
+    session = profile_data[0]
+    job, schema, version = make_scientific_job(profile_data)
+    arguments = scientific_batch_arguments(job, schema, version)
+
+    arguments["skipped_records"] = [
+        replace(
+            arguments["skipped_records"][0],
+            source_record_number=1,
+        )
+    ]
+
+    with pytest.raises(ValueError, match="disjoint"):
+        stage_scientific_batch(session, **arguments)
+
+    session.refresh(job)
+    assert job.processed_records == 0
+
+
+def test_second_batch_uses_cumulative_counts(profile_data):
+    from dataclasses import replace
+
+    from app.services.scientific_batch_service import (
+        stage_scientific_batch,
+    )
+
+    session = profile_data[0]
+    job, schema, version = make_scientific_job(profile_data)
+    first = scientific_batch_arguments(job, schema, version)
+
+    stage_scientific_batch(session, **first)
+
+    second = {
+        **first,
+        "batch_number": 2,
+        "last_record_index": 4,
+        "last_source_line": 5,
+        "accepted_records": [
+            replace(
+                first["accepted_records"][0],
+                source_record_number=4,
+                source_line=5,
+            )
+        ],
+        "rejected_records": [],
+        "skipped_records": [],
+    }
+
+    checkpoint = stage_scientific_batch(session, **second)
+    session.refresh(job)
+
+    assert job.processed_records == 4
+    assert job.accepted_records == 2
+    assert job.rejected_records == 1
+    assert job.skipped_records == 1
+    assert job.error_count == 1
+    assert job.current_batch == 2
+
+    assert checkpoint.processed_records == 4
+    assert checkpoint.accepted_records == 2
+    assert checkpoint.last_record_index == 4

@@ -489,6 +489,12 @@ class SchemaField(Base):
 class IngestionJob(Base):
     __tablename__ = "ingestion_jobs"
 
+    skipped_records = Column(
+        Integer,
+        nullable=False,
+        server_default="0",
+    )
+
     target_profile_version_id = Column(
         UUID(as_uuid=False),
         ForeignKey(
@@ -579,6 +585,10 @@ class IngestionJob(Base):
     error_message = Column(Text, nullable=True)
 
     __table_args__ = (
+        CheckConstraint(
+            "skipped_records >= 0",
+            name="ck_ingestion_jobs_skipped_records",
+        ),
         CheckConstraint(
             (
                 "status IN ("
@@ -777,6 +787,12 @@ class RejectedRecord(Base):
 class JobCheckpoint(Base):
     __tablename__ = "job_checkpoints"
 
+    skipped_records = Column(
+        Integer,
+        nullable=False,
+        server_default="0",
+    )
+
     id = Column(Integer, primary_key=True)
     job_id = Column(
         UUID(as_uuid=False),
@@ -820,6 +836,10 @@ class JobCheckpoint(Base):
     )
 
     __table_args__ = (
+        CheckConstraint(
+            "skipped_records >= 0",
+            name="ck_job_checkpoints_skipped_records",
+        ),
         UniqueConstraint(
             "job_id",
             "batch_number",
