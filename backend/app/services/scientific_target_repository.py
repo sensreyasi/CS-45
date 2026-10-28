@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.models.database_models import (
     ClusterTraitRecord,
     ClusterVariantTraitRecord,
+    GeneAnnotationRecord,
     GeneIdentifierMappingRecord,
     GeneSummaryRecord,
     GwasSummaryRecord,
@@ -27,6 +28,7 @@ from app.services.typed_batch_writer_contract import (
 )
 
 TARGET_MODELS = {
+    "gene_annotations": GeneAnnotationRecord,
     "gene_summary": GeneSummaryRecord,
     "cluster_trait": ClusterTraitRecord,
     "cluster_variant_trait": ClusterVariantTraitRecord,

@@ -42,6 +42,7 @@ from app.services.file_security import (
     FileSecurityError,
     validate_uploaded_file,
 )
+from app.services.gene_annotation_processor import MAX_ANNOTATION_DOCUMENT_BYTES
 from app.services.huge_ndjson_mapper import HUGE_FIELD_MAPS
 from app.services.s3_storage_service import (
     S3StorageService,
@@ -270,6 +271,13 @@ async def upload_file(
                         status_code=422,
                         detail="Target profile requires valid gene and chromosome context",
                     )
+        elif version.target_kind == "gene_annotations":
+            expected_format = "JSON"
+            if version.source_format.upper() != "JSON" or extension != ".json":
+                raise HTTPException(
+                    status_code=422,
+                    detail="This target profile requires a gene annotation JSON document",
+                )
         elif version.target_kind == "gwas_summary":
             expected_format = "TSV"
             if version.source_format.upper() != "TSV" or extension != ".tsv":
@@ -359,6 +367,16 @@ async def upload_file(
             status_code=status_code,
             detail=detail,
         ) from error
+
+    if (
+        target_profile_version_id is not None
+        and version.target_kind == "gene_annotations"
+        and upload_metadata["size_bytes"] > MAX_ANNOTATION_DOCUMENT_BYTES
+    ):
+        raise HTTPException(
+            status_code=413,
+            detail="Gene annotation documents must not exceed 32 MiB",
+        )
 
     try:
         storage_metadata = (

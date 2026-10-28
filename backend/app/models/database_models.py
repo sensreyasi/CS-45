@@ -12,7 +12,7 @@ from sqlalchemy import (
     UniqueConstraint,
     func,
 )
-from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import relationship
 
 from app.database.connection import Base
@@ -1503,5 +1503,64 @@ class GwasSummaryRecord(TypedSourceRowMixin, Base):
         CheckConstraint(
             "position >= 1",
             name="ck_target_gwas_summary_position",
+        ),
+    )
+
+
+class GeneAnnotationRecord(TypedSourceRowMixin, Base):
+    """One supplied gene annotation, including source extraction failures."""
+
+    __tablename__ = "target_gene_annotations"
+
+    source_gene_key = Column(Text, nullable=False)
+    gene_symbol = Column(Text, nullable=False)
+    source_base_url = Column(Text, nullable=False)
+    extracted_at_unix = Column(BigInteger, nullable=False)
+    function_summary = Column(Text, nullable=True)
+    uniprot_accession = Column(Text, nullable=True)
+    source_error = Column(Text, nullable=True)
+
+    alternative_names = Column(ARRAY(Text()), nullable=True)
+    gene_sources = Column(ARRAY(Text()), nullable=True)
+    coding_sequence = Column(Text, nullable=True)
+    length_bp = Column(BigInteger, nullable=True)
+    source_assembly = Column(Text, nullable=True)
+    ensembl_gene_id = Column(Text, nullable=True)
+    hgnc_id = Column(Text, nullable=True)
+    entrezgene = Column(Text, nullable=True)
+    raw_info_text = Column(Text, nullable=True)
+
+    # Preserve the distinction between absent fields and explicit null values.
+    record_fields_present = Column(ARRAY(Text()), nullable=False)
+    info_fields_present = Column(ARRAY(Text()), nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "job_id", "source_record_number",
+            name="uq_gene_annotations_job_record",
+        ),
+        UniqueConstraint(
+            "job_id", "source_gene_key",
+            name="uq_gene_annotations_job_key",
+        ),
+        CheckConstraint(
+            "source_record_number >= 1",
+            name="ck_gene_annotations_record",
+        ),
+        CheckConstraint(
+            "source_line IS NULL OR source_line >= 1",
+            name="ck_gene_annotations_line",
+        ),
+        CheckConstraint(
+            "batch_number >= 1",
+            name="ck_gene_annotations_batch",
+        ),
+        CheckConstraint(
+            "extracted_at_unix >= 0",
+            name="ck_gene_annotations_extracted",
+        ),
+        CheckConstraint(
+            "length_bp IS NULL OR length_bp >= 0",
+            name="ck_gene_annotations_length",
         ),
     )

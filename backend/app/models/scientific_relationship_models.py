@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from sqlalchemy import (
     BigInteger,
+    CheckConstraint,
     Column,
     DateTime,
     ForeignKey,
@@ -694,5 +695,52 @@ class ScientificGwasLink(ScientificIdentityMixin, Base):
             "collection_id",
             "analysis_run_id",
             "phenotype_id",
+        ),
+    )
+
+
+class ScientificGeneAnnotationLink(ScientificIdentityMixin, Base):
+    """Retain annotation evidence even when gene identity is unresolved."""
+
+    __tablename__ = "scientific_gene_annotation_links"
+
+    collection_id = Column(UUID(as_uuid=False), nullable=False)
+    analysis_run_id = Column(UUID(as_uuid=False), nullable=False)
+    source_record_id = Column(
+        BigInteger,
+        ForeignKey("target_gene_annotations.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    gene_id = Column(UUID(as_uuid=False), nullable=True)
+    resolution_method = Column(Text, nullable=False)
+    resolution_note = Column(Text, nullable=True)
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["collection_id", "analysis_run_id"],
+            ["scientific_analysis_runs.collection_id",
+             "scientific_analysis_runs.id"],
+            ondelete="RESTRICT",
+            name="fk_sci_gene_annotation_run",
+        ),
+        ForeignKeyConstraint(
+            ["collection_id", "gene_id"],
+            ["scientific_genes.collection_id", "scientific_genes.id"],
+            ondelete="RESTRICT",
+            name="fk_sci_gene_annotation_gene",
+        ),
+        UniqueConstraint(
+            "collection_id", "analysis_run_id", "source_record_id",
+            name="uq_sci_gene_annotation_source",
+        ),
+        CheckConstraint(
+            "(resolution_method = 'source_ensembl' AND gene_id IS NOT NULL) "
+            "OR (resolution_method = 'unresolved' AND gene_id IS NULL)",
+            name="ck_sci_gene_annotation_resolution",
+        ),
+        Index("ix_sci_gene_annotation_source", "source_record_id"),
+        Index(
+            "ix_sci_gene_annotation_gene",
+            "collection_id", "analysis_run_id", "gene_id",
         ),
     )

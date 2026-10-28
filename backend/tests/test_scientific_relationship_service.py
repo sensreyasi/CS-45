@@ -478,3 +478,164 @@ def test_gene_evidence_from_another_run_is_rejected(context):
         ScientificRelationshipIntegrityError, match="selected analysis"
     ):
         results_link(context, source, "gene_summary", evidence)
+
+def make_annotation_source(context, *, register_job=True, **overrides):
+    from app.models import database_models as db
+
+    # Reuse the fixture's metadata factory, then replace its placeholder
+    # observation with a JSON annotation before exercising the service.
+    placeholder = make_results_source(
+        context, "gene_summary", register_job=False
+    )
+    session = context.session
+    job = session.get(db.IngestionJob, placeholder.job_id)
+    schema = session.get(
+        db.SchemaConfigurationVersion, job.schema_configuration_version_id
+    )
+    version = session.get(
+        db.TargetProfileVersionModel, job.target_profile_version_id
+    )
+    session.delete(placeholder)
+    session.flush()
+
+    schema.format = "JSON"
+    schema.delimiter = None
+    schema.has_header = False
+    version.target_kind = "gene_annotations"
+    version.source_format = "JSON"
+    job.file_asset.original_filename = "annotations.json"
+    job.file_asset.stored_filename = f"test-{uuid4().hex}.json"
+    job.file_asset.source_format = "json"
+    job.file_asset.parser_version = "json-v1"
+
+    values = {
+        "source_gene_key": "ACAP3",
+        "gene_symbol": "ACAP3",
+        "source_base_url": "https://example.org/gene",
+        "extracted_at_unix": 1767878500,
+        "function_summary": "Supplied annotation",
+        "ensembl_gene_id": "ENSG00000131584",
+        "coding_sequence": "1:1227756-1244989",
+        "length_bp": 17234,
+        "source_assembly": "GRCh37",
+        "alternative_names": ["CENTB5"],
+        "gene_sources": ["Ensembl"],
+        "record_fields_present": [
+            "gene", "function_summary", "info", "extracted_at_unix",
+        ],
+        "info_fields_present": [
+            "ensembl_gene_id", "coding_sequence", "length_bp",
+            "assembly", "alternative_names", "gene_sources",
+        ],
+    }
+    values.update(overrides)
+    source = db.GeneAnnotationRecord(
+        job_id=job.job_id,
+        schema_configuration_version_id=schema.id,
+        target_profile_version_id=version.id,
+        source_record_number=1,
+        source_line=None,
+        batch_number=1,
+        **values,
+    )
+    session.add(source)
+    session.flush()
+
+    if register_job:
+        context.service.register_job(
+            collection_id=context.collection.id,
+            analysis_run_id=context.run.id,
+            job_id=job.job_id,
+        )
+    return source
+
+
+def annotation_link(context, source):
+    return context.service.link_gene_annotation(
+        collection_id=context.collection.id,
+        analysis_run_id=context.run.id,
+        source_record_id=source.id,
+    )
+
+
+def test_annotation_reuses_supplied_ensembl_identity(context):
+    evidence = gene_evidence(context)
+    source = make_annotation_source(context)
+
+    result = annotation_link(context, source)
+
+    assert result.gene_id == evidence.gene_id
+    assert result.resolution_method == "source_ensembl"
+    assert source.coding_sequence == "1:1227756-1244989"
+    assert context.source.start_position == 1227770
+
+
+@pytest.mark.parametrize("accession", [None, "", "   "])
+def test_annotation_without_ensembl_never_guesses_from_symbol(
+    context, accession,
+):
+    gene_evidence(context)
+    source = make_annotation_source(context, ensembl_gene_id=accession)
+
+    result = annotation_link(context, source)
+
+    assert result.gene_id is None
+    assert result.resolution_method == "unresolved"
+    assert result.resolution_note
+    assert source.ensembl_gene_id == accession
+
+
+def test_annotation_source_error_is_preserved_and_unresolved(context):
+    source = make_annotation_source(
+        context,
+        source_gene_key="AAED1",
+        gene_symbol="AAED1",
+        ensembl_gene_id=None,
+        function_summary=None,
+        source_error="No MyGene.info hit found for symbol",
+    )
+
+    result = annotation_link(context, source)
+
+    assert result.gene_id is None
+    assert result.resolution_method == "unresolved"
+    assert source.source_error == "No MyGene.info hit found for symbol"
+
+
+def test_annotation_linking_is_idempotent_without_commits(context):
+    source = make_annotation_source(context)
+
+    with patch.object(
+        context.session, "commit",
+        side_effect=AssertionError("Service must not commit"),
+    ):
+        first = annotation_link(context, source)
+        second = annotation_link(context, source)
+
+    assert first.id == second.id
+    assert first.gene_id == second.gene_id
+
+
+def test_annotation_requires_explicit_job_membership(context):
+    source = make_annotation_source(context, register_job=False)
+
+    with pytest.raises(
+        ScientificRelationshipIntegrityError, match="explicitly registered"
+    ):
+        annotation_link(context, source)
+
+
+def test_annotation_with_wrong_target_lineage_is_rejected(context):
+    from app.models.database_models import TargetProfileVersionModel
+
+    source = make_annotation_source(context)
+    version = context.session.get(
+        TargetProfileVersionModel, source.target_profile_version_id
+    )
+    version.target_kind = "huge_common"
+    context.session.flush()
+
+    with pytest.raises(
+        ScientificRelationshipIntegrityError, match="lineage"
+    ):
+        annotation_link(context, source)

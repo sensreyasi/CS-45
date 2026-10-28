@@ -11,6 +11,7 @@ from app.models import scientific_relationship_models as models
 from app.models.database_models import (
     ClusterTraitRecord,
     ClusterVariantTraitRecord,
+    GeneAnnotationRecord,
     GeneSummaryRecord,
 )
 from app.services.dataset_permission_service import SqlAlchemyDatasetScopeReader
@@ -183,6 +184,112 @@ class ScientificRelationshipReader:
             "analysis_run_id": analysis_run_id,
             "ensembl_id": ensembl_id,
             "target_kind": target_kind,
+            "total": int(total or 0),
+            "limit": limit,
+            "offset": offset,
+            "records": records,
+        }
+
+    def get_annotation_page(
+        self,
+        principal,
+        *,
+        collection_id,
+        analysis_run_id,
+        ensembl_id=None,
+        resolution_method=None,
+        limit=20,
+        offset=0,
+    ):
+        """Read authorized annotation evidence, including unresolved entries."""
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise ValueError("limit must be between 1 and 200")
+        if type(offset) is not int or offset < 0:
+            raise ValueError("offset must be non-negative")
+        if resolution_method not in (None, "source_ensembl", "unresolved"):
+            raise ValueError("Unsupported resolution method")
+        if ensembl_id is not None and (
+            not isinstance(ensembl_id, str) or not ensembl_id.strip()
+        ):
+            raise ValueError("ensembl_id must be non-empty text")
+
+        collection_id = str(UUID(str(collection_id)))
+        analysis_run_id = str(UUID(str(analysis_run_id)))
+        allowed_jobs = self._authorized_jobs(
+            principal, collection_id, analysis_run_id
+        )
+
+        source = GeneAnnotationRecord
+        link = models.ScientificGeneAnnotationLink
+        gene = models.ScientificGene
+        statement = (
+            select(
+                source,
+                link.resolution_method,
+                link.resolution_note,
+                gene.id.label("gene_id"),
+                gene.accession.label("ensembl_gene"),
+            )
+            .select_from(link)
+            .join(source, source.id == link.source_record_id)
+            .outerjoin(gene, gene.id == link.gene_id)
+            .where(
+                link.collection_id == collection_id,
+                link.analysis_run_id == analysis_run_id,
+                source.job_id.in_(allowed_jobs),
+            )
+        )
+        if resolution_method is not None:
+            statement = statement.where(
+                link.resolution_method == resolution_method
+            )
+        if ensembl_id is not None:
+            statement = statement.where(
+                gene.namespace == "ensembl_gene",
+                gene.accession == ensembl_id,
+            )
+
+        total = self.session.scalar(
+            select(func.count()).select_from(statement.subquery())
+        )
+        rows = self.session.execute(
+            statement
+            .order_by(source.job_id, source.source_record_number, source.id)
+            .limit(limit)
+            .offset(offset)
+        ).all()
+
+        records = []
+        for result in rows:
+            row = result[0]
+            records.append({
+                "source_record_id": row.id,
+                "job_id": row.job_id,
+                "source_record_number": row.source_record_number,
+                "source_line": row.source_line,
+                "schema_configuration_version_id": (
+                    row.schema_configuration_version_id
+                ),
+                "target_profile_version_id": row.target_profile_version_id,
+                "identities": {
+                    "gene_id": result._mapping["gene_id"],
+                    "ensembl_gene": result._mapping["ensembl_gene"],
+                },
+                "resolution_method": result._mapping["resolution_method"],
+                "resolution_note": result._mapping["resolution_note"],
+                "values": {
+                    column.name: getattr(row, column.name)
+                    for column in source.__table__.columns
+                    if column.name not in LINEAGE_COLUMNS
+                },
+            })
+
+        return {
+            "collection_id": collection_id,
+            "analysis_run_id": analysis_run_id,
+            "target_kind": "gene_annotations",
+            "ensembl_id": ensembl_id,
+            "resolution_method": resolution_method,
             "total": int(total or 0),
             "limit": limit,
             "offset": offset,

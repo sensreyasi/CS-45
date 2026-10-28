@@ -3,6 +3,7 @@
 
 """Authenticated scientific joins over explicitly linked observations."""
 
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Path, Query
@@ -13,6 +14,7 @@ from app.auth.security import get_current_principal
 from app.database.connection import get_db
 from app.schemas.scientific_relationship import (
     ResultsKind,
+    ScientificAnnotationPage,
     ScientificGeneOverview,
     ScientificObservationPage,
 )
@@ -103,3 +105,35 @@ def get_gene_overview(
         "ensembl_id": ensembl_id,
         "sections": sections,
     }
+
+
+@router.get(
+    "/collections/{collection_id}/analyses/{analysis_run_id}/annotations",
+    response_model=ScientificAnnotationPage,
+    summary="Read gene annotation evidence and unresolved observations",
+)
+def get_gene_annotations(
+    collection_id: UUID,
+    analysis_run_id: UUID,
+    ensembl_id: str | None = Query(
+        default=None, min_length=1, max_length=255, pattern=r"^\S+$"
+    ),
+    resolution_method: Literal["source_ensembl", "unresolved"] | None = Query(
+        default=None
+    ),
+    limit: int = Query(default=20, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    principal: Principal = Depends(get_current_principal),
+    reader: ScientificRelationshipReader = Depends(
+        get_scientific_relationship_reader
+    ),
+):
+    return reader.get_annotation_page(
+        principal,
+        collection_id=collection_id,
+        analysis_run_id=analysis_run_id,
+        ensembl_id=ensembl_id,
+        resolution_method=resolution_method,
+        limit=limit,
+        offset=offset,
+    )

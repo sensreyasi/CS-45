@@ -37,3 +37,22 @@ class ScientificGeneOverview(BaseModel):
     analysis_run_id: UUID
     ensembl_id: str
     sections: dict[ResultsKind, ScientificObservationPage]
+
+
+class ScientificAnnotationObservation(ScientificObservation):
+    identities: dict[str, str | None]
+    values: dict[str, str | int | float | bool | list[str] | None]
+    resolution_method: Literal["source_ensembl", "unresolved"]
+    resolution_note: str | None
+
+
+class ScientificAnnotationPage(BaseModel):
+    collection_id: UUID
+    analysis_run_id: UUID
+    target_kind: Literal["gene_annotations"]
+    ensembl_id: str | None
+    resolution_method: Literal["source_ensembl", "unresolved"] | None
+    total: int = Field(ge=0)
+    limit: int = Field(ge=1, le=200)
+    offset: int = Field(ge=0)
+    records: list[ScientificAnnotationObservation]

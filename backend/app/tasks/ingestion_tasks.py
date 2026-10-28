@@ -30,6 +30,7 @@ from app.services.database_service import (
     get_ingestion_job,
 )
 from app.services.file_processor import process_file
+from app.services.gene_annotation_processor import process_gene_annotations
 from app.services.huge_ndjson_mapper import HUGE_FIELD_MAPS
 from app.services.job_recovery_lock import try_job_lock
 from app.services.record_validator import (
@@ -675,6 +676,16 @@ def _run_ingestion_job(
                     source_path=source_path,
                     gene_symbol=context.get("gene_symbol"),
                     chromosome=context.get("chromosome"),
+                    batch_size=BATCH_SIZE,
+                )
+            elif (
+                version.target_kind == "gene_annotations"
+                and source_format == "json"
+            ):
+                process_gene_annotations(
+                    database_session,
+                    job_id=job_id,
+                    source_path=source_path,
                     batch_size=BATCH_SIZE,
                 )
             elif (

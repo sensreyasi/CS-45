@@ -14,6 +14,7 @@ from pydantic import (
 
 TargetDataType = Literal[
     "string",
+    "string_array",
     "integer",
     "big_integer",
     "decimal",
@@ -25,6 +26,7 @@ TargetDataType = Literal[
 
 TypedTargetValue = (
     str
+    | list[str]
     | int
     | float
     | bool

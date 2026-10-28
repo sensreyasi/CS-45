@@ -14,6 +14,7 @@ from app.models import scientific_relationship_models as models
 from app.models.database_models import (
     ClusterTraitRecord,
     ClusterVariantTraitRecord,
+    GeneAnnotationRecord,
     GeneIdentifierMappingRecord,
     GeneSummaryRecord,
     IngestionJob,
@@ -383,6 +384,83 @@ class ScientificRelationshipService:
             return existing
 
         link = link_model(
+            collection_id=run.collection_id,
+            analysis_run_id=run.id,
+            source_record_id=row.id,
+            **values,
+        )
+        self.session.add(link)
+        self.session.flush()
+        return link
+
+    def link_gene_annotation(
+        self, *, collection_id, analysis_run_id, source_record_id,
+    ):
+        """Resolve supplied Ensembl identity; never infer identity from symbols."""
+        run = self._owned_run(collection_id, analysis_run_id)
+        if type(source_record_id) is not int or source_record_id < 1:
+            raise ValueError("source_record_id must be positive")
+
+        row = self.session.get(GeneAnnotationRecord, source_record_id)
+        if row is None:
+            raise HTTPException(
+                status_code=404, detail="Source observation not found"
+            )
+        self._source_member(run, row, "gene_annotations")
+
+        accession = row.ensembl_gene_id
+        gene = None
+        if accession is not None and accession.strip():
+            gene = self._get_or_create(
+                models.ScientificGene,
+                collection_id=run.collection_id,
+                namespace="ensembl_gene",
+                accession=accession,
+            )
+            self._get_or_create(
+                models.ScientificGeneIdentifier,
+                collection_id=run.collection_id,
+                gene_id=gene.id,
+                namespace="ensembl_gene",
+                identifier=accession,
+            )
+            self._get_or_create(
+                models.ScientificGeneIdentifier,
+                collection_id=run.collection_id,
+                gene_id=gene.id,
+                namespace="client_gene_symbol",
+                identifier=_nonblank(row.gene_symbol, "gene_symbol"),
+            )
+
+        values = {
+            "gene_id": gene.id if gene is not None else None,
+            "resolution_method": (
+                "source_ensembl" if gene is not None else "unresolved"
+            ),
+            "resolution_note": (
+                None if gene is not None
+                else "Source annotation does not supply a non-empty Ensembl gene ID"
+            ),
+        }
+
+        existing = self.session.scalar(
+            select(models.ScientificGeneAnnotationLink).filter_by(
+                collection_id=run.collection_id,
+                analysis_run_id=run.id,
+                source_record_id=row.id,
+            )
+        )
+        if existing is not None:
+            if any(
+                getattr(existing, name) != value
+                for name, value in values.items()
+            ):
+                raise ScientificRelationshipIntegrityError(
+                    "Existing annotation link has different resolution evidence"
+                )
+            return existing
+
+        link = models.ScientificGeneAnnotationLink(
             collection_id=run.collection_id,
             analysis_run_id=run.id,
             source_record_id=row.id,
