@@ -663,26 +663,19 @@ def test_unintegrated_upload_selection_fails_safely():
     }
 
 
-def test_unintegrated_repository_fails_safely():
-    app = FastAPI()
-    app.include_router(router)
-    app.dependency_overrides[
-        get_target_profile_principal
-    ] = lambda: Principal(
-        sub="week10-admin",
-        role="ADMIN",
+def test_profile_dependency_uses_verified_principal_and_session():
+    from app.services.target_profile_api_reader import TargetProfileApiReader
+
+    principal = Principal(sub="week11-admin", role="ADMIN")
+    session = object()
+    reader = get_target_profile_reader(
+        session=session,
+        principal=principal,
     )
 
-    response = TestClient(app).get(
-        "/api/v1/target-profiles"
-    )
-
-    assert response.status_code == 503
-    assert response.json() == {
-        "detail": (
-            "Target profile repository is unavailable"
-        )
-    }
+    assert isinstance(reader, TargetProfileApiReader)
+    assert reader.session is session
+    assert reader.principal is principal
 
 
 def test_target_records_forward_verified_principal_and_pagination():

@@ -19,6 +19,7 @@ from app.schemas.target_profile import (
 )
 from app.services.scientific_result_reader import ScientificResultReader
 from app.services.scientific_target_repository import ScientificTargetIntegrityError
+from app.services.target_profile_api_reader import TargetProfileApiReader
 from app.services.target_profile_contract import (
     TargetProfileReader,
     TargetRecordReader,
@@ -34,12 +35,12 @@ def get_target_profile_principal(
     return principal
 
 
-def get_target_profile_reader() -> TargetProfileReader:
-    """Fail safely until the target-profile repository adapter is integrated."""
-    raise HTTPException(
-        status_code=503,
-        detail="Target profile repository is unavailable",
-    )
+def get_target_profile_reader(
+    session: Session = Depends(get_db),
+    principal: Principal = Depends(get_target_profile_principal),
+) -> TargetProfileReader:
+    """Read profiles using the verified request principal."""
+    return TargetProfileApiReader(session, principal)
 
 
 

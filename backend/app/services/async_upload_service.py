@@ -148,6 +148,7 @@ def create_and_queue_ingestion(
     ) = None,
     subject: str | None = None,
     scope_reader: DatasetScopeReader | None = None,
+    target_profile_version_id: UUID | str | None = None,
 ) -> QueueIngestionResult:
     filename = Path(
         original_filename.replace("\\", "/")
@@ -192,6 +193,11 @@ def create_and_queue_ingestion(
                 scope_reader=scope_reader,
                 schema_configuration_version_id=(
                     schema_configuration_version_id
+                ),
+                **(
+                    {"target_profile_version_id": target_profile_version_id}
+                    if target_profile_version_id is not None
+                    else {}
                 ),
             )
         )
@@ -350,6 +356,11 @@ def create_and_queue_ingestion(
             schema_configuration_version_id=(
                 schema_configuration_version_id
             ),
+            **(
+                {"target_profile_version_id": target_profile_version_id}
+                if target_profile_version_id is not None
+                else {}
+            ),
         )
 
     except Exception:
@@ -455,6 +466,7 @@ async def create_and_queue_ingestion_scoped(
         UUID | str | None
     ) = None,
     storage_service: StorageBackend | None = None,
+    target_profile_version_id: UUID | str | None = None,
 ) -> QueueIngestionResult:
     filename = Path(
         original_filename.replace("\\", "/")
@@ -507,6 +519,11 @@ async def create_and_queue_ingestion_scoped(
             storage_service=storage_service,
             subject=subject,
             scope_reader=scope_reader,
+            **(
+                {"target_profile_version_id": target_profile_version_id}
+                if target_profile_version_id is not None
+                else {}
+            ),
         )
 
     finally:

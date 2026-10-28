@@ -172,6 +172,7 @@ def _find_duplicate_job(
     checksum_sha256: str,
     statuses: tuple[str, ...],
     schema_configuration_version_id: UUID | str | None = None,
+    target_profile_version_id: UUID | str | None = None,
 ) -> IngestionJob | None:
     if not _selected_configuration_is_active(
         database_session=database_session,
@@ -201,7 +202,20 @@ def _find_duplicate_job(
         )
     ).all()
 
+    selected_target_id = (
+        str(UUID(str(target_profile_version_id)))
+        if target_profile_version_id is not None
+        else None
+    )
+
     for job in candidate_jobs:
+        if not configuration_versions_are_compatible(
+            selected_version_id=selected_target_id,
+            existing_version_id=getattr(
+                job, "target_profile_version_id", None
+            ),
+        ):
+            continue
         existing_version_id = getattr(
             job,
             "schema_configuration_version_id",
@@ -229,6 +243,7 @@ def find_completed_duplicate_in_owner_scope(
     schema_configuration_version_id: (
         UUID | str | None
     ) = None,
+    target_profile_version_id: UUID | str | None = None,
 ) -> ScopedDuplicateResult:
     """
     Find a completed duplicate only inside the
@@ -252,6 +267,7 @@ def find_completed_duplicate_in_owner_scope(
         database_session=database_session,
         dataset=dataset,
         checksum_sha256=checksum_sha256,
+        target_profile_version_id=target_profile_version_id,
         statuses=COMPLETED_JOB_STATUSES,
         schema_configuration_version_id=(
             schema_configuration_version_id
@@ -274,6 +290,7 @@ def find_reusable_duplicate_in_owner_scope(
     schema_configuration_version_id: (
         UUID | str | None
     ) = None,
+    target_profile_version_id: UUID | str | None = None,
 ) -> ScopedDuplicateResult:
     """
     Find a reusable in-flight or completed job only
@@ -300,6 +317,7 @@ def find_reusable_duplicate_in_owner_scope(
         database_session=database_session,
         dataset=dataset,
         checksum_sha256=checksum_sha256,
+        target_profile_version_id=target_profile_version_id,
         statuses=REUSABLE_JOB_STATUSES,
         schema_configuration_version_id=(
             schema_configuration_version_id
