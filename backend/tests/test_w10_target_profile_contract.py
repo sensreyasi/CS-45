@@ -610,56 +610,21 @@ def test_upload_target_profile_inactive_returns_409():
     }
 
 
-def test_active_selection_waits_for_job_persistence():
-    response = _post_target_profile_upload(
-        FakeTargetProfileReader()
-    )
+def test_typed_upload_requires_schema_selection():
+    response = _post_target_profile_upload(FakeTargetProfileReader())
 
-    assert response.status_code == 503
+    assert response.status_code == 422
     assert response.json() == {
-        "detail": (
-            "Target profile job persistence is unavailable"
-        )
+        "detail": "Typed ingestion requires a schema configuration version"
     }
 
 
-def test_unintegrated_upload_selection_fails_safely():
-    production_app.dependency_overrides[
-        get_current_principal
-    ] = lambda: Principal(
-        sub="week10-admin",
-        role="ADMIN",
-    )
-
-    try:
-        response = TestClient(
-            production_app
-        ).post(
-            "/api/files/upload",
-            data={
-                "target_profile_version_id": str(
-                    VERSION_ID
-                )
-            },
-            files={
-                "file": (
-                    "week10.csv",
-                    b"sample_id\nS-001\n",
-                    "text/csv",
-                )
-            },
-        )
-    finally:
-        production_app.dependency_overrides.pop(
-            get_current_principal,
-            None,
-        )
+def test_missing_upload_reader_fails_safely():
+    response = _post_target_profile_upload(None)
 
     assert response.status_code == 503
     assert response.json() == {
-        "detail": (
-            "Target profile persistence is unavailable"
-        )
+        "detail": "Target profile persistence is unavailable"
     }
 
 

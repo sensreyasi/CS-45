@@ -20,7 +20,7 @@ from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from app.auth.authorization_contract import Principal
-from app.auth.security import require_principal_role
+from app.auth.security import get_current_principal, require_principal_role
 from app.database.connection import get_db
 from app.schemas.async_ingestion import (
     QueuedIngestionResponse,
@@ -56,11 +56,13 @@ from app.services.storage_service import (
     LocalStorageService,
     StorageError,
 )
+from app.services.target_profile_api_reader import TargetProfileApiReader
 from app.services.target_profile_contract import (
     TargetProfileInactiveError,
     TargetProfileNotFoundError,
     TargetProfileReader,
 )
+from app.services.target_profile_repository import TargetProfileRepository
 
 logger = logging.getLogger(__name__)
 
@@ -70,9 +72,12 @@ router = APIRouter(
 )
 
 
-def get_target_profile_upload_reader() -> TargetProfileReader | None:
-    """Return the Week 10 target-profile selector when integrated."""
-    return None
+def get_target_profile_upload_reader(
+    session: Session = Depends(get_db),
+    principal: Principal = Depends(get_current_principal),
+) -> TargetProfileReader:
+    """Resolve upload selections using the verified principal."""
+    return TargetProfileApiReader(session, principal)
 
 
 def get_storage_service() -> StorageBackend:
@@ -221,12 +226,42 @@ async def upload_file(
                 detail="Target profile is inactive",
             ) from error
 
-        raise HTTPException(
-            status_code=503,
-            detail=(
-                "Target profile job persistence is unavailable"
-            ),
-        )
+        if schema_configuration_version_id is None:
+            raise HTTPException(
+                status_code=422,
+                detail="Typed ingestion requires a schema configuration version",
+            )
+
+        version = TargetProfileRepository(
+            database_session
+        ).get_version(target_profile_version_id)
+        if version is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Target profile not found",
+            )
+
+        context = version.extraction_config
+        gene = context.get("gene_symbol")
+        chromosome = context.get("chromosome")
+        if (
+            version.target_kind != "cluster_variant_trait"
+            or version.source_format.upper() != "CSV"
+            or Path(file.filename or "").suffix.lower() != ".csv"
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="This target profile is not supported by the typed worker",
+            )
+        if (
+            not isinstance(gene, str)
+            or not gene.strip()
+            or (chromosome is not None and not isinstance(chromosome, str))
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="Target profile requires valid gene and chromosome context",
+            )
 
     if (
         validation_config is not None
@@ -352,6 +387,11 @@ async def upload_file(
             storage_service=storage_service,
             subject=principal.sub,
             scope_reader=scope_reader,
+            **(
+                {"target_profile_version_id": target_profile_version_id}
+                if target_profile_version_id is not None
+                else {}
+            ),
         )
 
     except UploadLockUnavailableError as error:
@@ -370,6 +410,18 @@ async def upload_file(
         raise HTTPException(
             status_code=503,
             detail="Upload storage is unavailable",
+        ) from error
+
+    except TargetProfileInactiveError as error:
+        raise HTTPException(
+            status_code=409,
+            detail="Target profile is inactive",
+        ) from error
+
+    except TargetProfileNotFoundError as error:
+        raise HTTPException(
+            status_code=404,
+            detail="Target profile not found",
         ) from error
 
     except SchemaConfigurationInactiveError as error:
