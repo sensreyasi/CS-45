@@ -30,6 +30,7 @@ from app.services.database_service import (
     get_ingestion_job,
 )
 from app.services.file_processor import process_file
+from app.services.huge_ndjson_mapper import HUGE_FIELD_MAPS
 from app.services.job_recovery_lock import try_job_lock
 from app.services.record_validator import (
     build_validator,
@@ -55,6 +56,7 @@ from app.services.schema_configuration_validator import (
     schema_configuration_to_validation_config,
 )
 from app.services.scientific_csv_processor import process_raw_results_csv
+from app.services.scientific_ndjson_processor import process_scientific_ndjson
 from app.services.scientific_result_export import write_typed_accepted_results
 from app.services.secure_intake_service import (
     StorageBackend,
@@ -660,21 +662,32 @@ def _run_ingestion_job(
                 database_session
             ).get_job_version(job_id)
             if (
-                version.target_kind not in {
+                version.target_kind in {
                     "cluster_variant_trait", "gene_summary", "cluster_trait"
                 }
-                or source_format != "csv"
+                and source_format == "csv"
             ):
+                context = version.extraction_config
+                process_raw_results_csv(
+                    database_session,
+                    job_id=job_id,
+                    source_path=source_path,
+                    gene_symbol=context.get("gene_symbol"),
+                    chromosome=context.get("chromosome"),
+                    batch_size=BATCH_SIZE,
+                )
+            elif (
+                version.target_kind in HUGE_FIELD_MAPS
+                and source_format in {"json", "ndjson"}
+            ):
+                process_scientific_ndjson(
+                    database_session,
+                    job_id=job_id,
+                    source_path=source_path,
+                    batch_size=BATCH_SIZE,
+                )
+            else:
                 raise ValueError("Unsupported typed ingestion profile")
-            context = version.extraction_config
-            process_raw_results_csv(
-                database_session,
-                job_id=job_id,
-                source_path=source_path,
-                gene_symbol=context.get("gene_symbol"),
-                chromosome=context.get("chromosome"),
-                batch_size=BATCH_SIZE,
-            )
         else:
             validation_config = (
                 _resolve_job_validation_config(

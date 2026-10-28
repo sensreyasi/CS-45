@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 from app.auth.authorization_contract import Principal
 from app.auth.security import get_current_principal, require_principal_role
 from app.database.connection import get_db
+from app.models.database_models import SchemaConfigurationVersion
 from app.schemas.async_ingestion import (
     QueuedIngestionResponse,
 )
@@ -40,6 +41,7 @@ from app.services.file_security import (
     FileSecurityError,
     validate_uploaded_file,
 )
+from app.services.huge_ndjson_mapper import HUGE_FIELD_MAPS
 from app.services.s3_storage_service import (
     S3StorageService,
 )
@@ -241,28 +243,61 @@ async def upload_file(
                 detail="Target profile not found",
             )
 
-        context = version.extraction_config
-        gene = context.get("gene_symbol")
-        chromosome = context.get("chromosome")
-        if (
-            version.target_kind not in {
-                "cluster_variant_trait", "gene_summary", "cluster_trait"
-            }
-            or version.source_format.upper() != "CSV"
-            or Path(file.filename or "").suffix.lower() != ".csv"
-        ):
+        extension = Path(file.filename or "").suffix.lower()
+        if version.target_kind in {
+            "cluster_variant_trait", "gene_summary", "cluster_trait"
+        }:
+            expected_format = "CSV"
+            if version.source_format.upper() != "CSV" or extension != ".csv":
+                raise HTTPException(
+                    status_code=422,
+                    detail="This target profile requires a CSV file",
+                )
+            if version.target_kind == "cluster_variant_trait":
+                context = version.extraction_config
+                gene = context.get("gene_symbol")
+                chromosome = context.get("chromosome")
+                if (
+                    not isinstance(gene, str)
+                    or not gene.strip()
+                    or (
+                        chromosome is not None
+                        and not isinstance(chromosome, str)
+                    )
+                ):
+                    raise HTTPException(
+                        status_code=422,
+                        detail="Target profile requires valid gene and chromosome context",
+                    )
+        elif version.target_kind in HUGE_FIELD_MAPS:
+            expected_format = "NDJSON"
+            if (
+                version.source_format.upper() != "NDJSON"
+                or extension not in {".json", ".ndjson"}
+            ):
+                raise HTTPException(
+                    status_code=422,
+                    detail="This target profile requires one JSON object per line",
+                )
+        else:
             raise HTTPException(
                 status_code=422,
                 detail="This target profile is not supported by the typed worker",
             )
-        if version.target_kind == "cluster_variant_trait" and (
-            not isinstance(gene, str)
-            or not gene.strip()
-            or (chromosome is not None and not isinstance(chromosome, str))
-        ):
+
+        source_schema = database_session.get(
+            SchemaConfigurationVersion,
+            str(schema_configuration_version_id),
+        )
+        if source_schema is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Schema configuration not found",
+            )
+        if source_schema.format.upper() != expected_format:
             raise HTTPException(
                 status_code=422,
-                detail="Target profile requires valid gene and chromosome context",
+                detail="Source schema format does not match the target profile",
             )
 
     if (
