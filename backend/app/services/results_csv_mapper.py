@@ -159,3 +159,117 @@ def map_raw_result(
         source_line=source_line,
         values=values,
     )
+
+GENE_SUMMARY_NUMERIC_FIELDS = {
+    "mean_bg": "mean_bg",
+    "cov_cluster": "cov_cluster",
+    "beta_g": "beta_g",
+    "StdErr": "std_err",
+    "scaled_bg": "scaled_bg",
+    "Log_pvalue": "log_pvalue",
+    "Zscore": "zscore",
+    "WES_BETA": "wes_beta",
+    "WES_SE": "wes_se",
+    "WES_zscore": "wes_zscore",
+    "cpu_time": "cpu_time",
+}
+
+CLUSTER_TRAIT_NUMERIC_FIELDS = {
+    "Log_pvalue": "log_pvalue",
+    "beta_g": "beta_g",
+    "scaled_bg": "scaled_bg",
+    "mean_cluster": "mean_cluster",
+    "cov_cluster": "cov_cluster",
+    "Zscore": "zscore",
+    "StdErr": "std_err",
+}
+
+
+def _map_summary_result(
+    row: Mapping[str, str],
+    *,
+    numeric_fields: Mapping[str, str],
+    source_record_number: int,
+    source_line: int | None,
+) -> TypedBatchRecord | RejectedBatchRecord:
+    """Preserve supplied statistics without scientific recalculation."""
+    required_headers = {"genes", "cluster", "Trait", *numeric_fields}
+    if set(row) != required_headers:
+        raise ValueError("Summary CSV headers do not match the selected profile")
+    if any(not isinstance(value, str) for value in row.values()):
+        raise ValueError("CSV fields must be original strings")
+
+    values = {}
+    errors = []
+    for source, target in (
+        ("genes", "gene_symbol"),
+        ("cluster", "cluster_label"),
+        ("Trait", "phenotype"),
+    ):
+        value = row[source]
+        if _missing(value):
+            errors.append({
+                "reason_code": "REQUIRED_FIELD",
+                "field_path": source,
+                "message": f"Required field is missing: {source}",
+            })
+        else:
+            values[target] = value
+
+    for source, target in numeric_fields.items():
+        value = row[source]
+        if _missing(value):
+            values[target] = None
+            continue
+        try:
+            values[target] = _decimal(value)
+        except ValueError:
+            errors.append({
+                "reason_code": "INVALID_DECIMAL",
+                "field_path": source,
+                "message": f"Invalid finite decimal: {source}",
+            })
+
+    if errors:
+        return RejectedBatchRecord(
+            source_record_number=source_record_number,
+            source_line=source_line,
+            record_data=dict(row),
+            errors=errors,
+        )
+
+    return TypedBatchRecord(
+        source_record_number=source_record_number,
+        source_line=source_line,
+        values=values,
+    )
+
+
+def map_gene_summary(
+    row: Mapping[str, str],
+    *,
+    source_record_number: int,
+    source_line: int | None,
+) -> TypedBatchRecord | RejectedBatchRecord:
+    """Map GENE.csv to the gene-summary target."""
+    return _map_summary_result(
+        row,
+        numeric_fields=GENE_SUMMARY_NUMERIC_FIELDS,
+        source_record_number=source_record_number,
+        source_line=source_line,
+    )
+
+
+def map_cluster_trait(
+    row: Mapping[str, str],
+    *,
+    source_record_number: int,
+    source_line: int | None,
+) -> TypedBatchRecord | RejectedBatchRecord:
+    """Map Gene_N_snps CSV to the cluster-trait target."""
+    return _map_summary_result(
+        row,
+        numeric_fields=CLUSTER_TRAIT_NUMERIC_FIELDS,
+        source_record_number=source_record_number,
+        source_line=source_line,
+    )

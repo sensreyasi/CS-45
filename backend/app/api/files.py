@@ -245,7 +245,9 @@ async def upload_file(
         gene = context.get("gene_symbol")
         chromosome = context.get("chromosome")
         if (
-            version.target_kind != "cluster_variant_trait"
+            version.target_kind not in {
+                "cluster_variant_trait", "gene_summary", "cluster_trait"
+            }
             or version.source_format.upper() != "CSV"
             or Path(file.filename or "").suffix.lower() != ".csv"
         ):
@@ -253,7 +255,7 @@ async def upload_file(
                 status_code=422,
                 detail="This target profile is not supported by the typed worker",
             )
-        if (
+        if version.target_kind == "cluster_variant_trait" and (
             not isinstance(gene, str)
             or not gene.strip()
             or (chromosome is not None and not isinstance(chromosome, str))

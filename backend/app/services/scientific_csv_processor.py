@@ -7,7 +7,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.database_models import IngestionJob, JobCheckpoint
-from app.services.results_csv_mapper import REQUIRED_HEADERS, map_raw_result
+from app.services.results_csv_mapper import (
+    CLUSTER_TRAIT_NUMERIC_FIELDS,
+    GENE_SUMMARY_NUMERIC_FIELDS,
+    REQUIRED_HEADERS,
+    map_cluster_trait,
+    map_gene_summary,
+    map_raw_result,
+)
 from app.services.scientific_batch_service import stage_scientific_batch
 from app.services.skipped_record_service import SkippedBatchRecord
 from app.services.target_profile_repository import TargetProfileRepository
@@ -33,8 +40,6 @@ def process_raw_results_csv(
     """
     if type(batch_size) is not int or not 1 <= batch_size <= 10000:
         raise ValueError("batch_size must be between 1 and 10000")
-    if not isinstance(gene_symbol, str) or not gene_symbol.strip():
-        raise ValueError("Explicit gene context is required")
     if chromosome is not None and not isinstance(chromosome, str):
         raise ValueError("Chromosome context must be text or None")
 
@@ -48,10 +53,28 @@ def process_raw_results_csv(
 
     version = TargetProfileRepository(session).get_job_version(job_id)
     if (
-        version.target_kind != "cluster_variant_trait"
+        version.target_kind not in {
+            "cluster_variant_trait", "gene_summary", "cluster_trait"
+        }
         or version.source_format.upper() != "CSV"
     ):
         raise ValueError("Unsupported target profile for raw Results CSV")
+
+    if version.target_kind == "cluster_variant_trait":
+        if not isinstance(gene_symbol, str) or not gene_symbol.strip():
+            raise ValueError("Explicit gene context is required")
+        expected_headers = REQUIRED_HEADERS
+        summary_mapper = None
+    elif version.target_kind == "gene_summary":
+        expected_headers = {
+            "genes", "cluster", "Trait", *GENE_SUMMARY_NUMERIC_FIELDS
+        }
+        summary_mapper = map_gene_summary
+    else:
+        expected_headers = {
+            "genes", "cluster", "Trait", *CLUSTER_TRAIT_NUMERIC_FIELDS
+        }
+        summary_mapper = map_cluster_trait
 
     schema_id = job.schema_configuration_version_id
     profile_id = version.id
@@ -105,7 +128,8 @@ def process_raw_results_csv(
         if (
             headers is None
             or len(headers) != len(set(headers))
-            or not REQUIRED_HEADERS.issubset(headers)
+            or not expected_headers.issubset(headers)
+            or (summary_mapper is not None and set(headers) != expected_headers)
         ):
             raise ValueError("Missing or duplicate raw Results CSV headers")
 
@@ -118,13 +142,20 @@ def process_raw_results_csv(
             if last_index <= resume_index:
                 continue
 
-            result = map_raw_result(
-                row,
-                gene_symbol=gene_symbol,
-                chromosome=chromosome,
-                source_record_number=last_index,
-                source_line=last_line,
-            )
+            if summary_mapper is None:
+                result = map_raw_result(
+                    row,
+                    gene_symbol=gene_symbol,
+                    chromosome=chromosome,
+                    source_record_number=last_index,
+                    source_line=last_line,
+                )
+            else:
+                result = summary_mapper(
+                    row,
+                    source_record_number=last_index,
+                    source_line=last_line,
+                )
             if isinstance(result, TypedBatchRecord):
                 accepted.append(result)
             elif isinstance(result, RejectedBatchRecord):

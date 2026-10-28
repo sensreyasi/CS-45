@@ -660,7 +660,9 @@ def _run_ingestion_job(
                 database_session
             ).get_job_version(job_id)
             if (
-                version.target_kind != "cluster_variant_trait"
+                version.target_kind not in {
+                    "cluster_variant_trait", "gene_summary", "cluster_trait"
+                }
                 or source_format != "csv"
             ):
                 raise ValueError("Unsupported typed ingestion profile")
