@@ -82,6 +82,24 @@ jobs:
         run: |
           python backend/scripts/configure_runtime_db_role.py
 
+      - name: Run Week 10 typed persistence gate
+        working-directory: backend
+        run: |
+          python -m pytest -q \
+            tests/test_w10_typed_batch_writer_contract.py \
+            tests/test_w10_typed_batch_writer_service.py \
+            tests/test_w10_typed_batch_transaction_service.py
+
+      - name: Verify restricted runtime database role
+        working-directory: backend
+        run: |
+          python -m pytest -q tests/test_runtime_db_role.py
+
+      - name: Verify target profile PostgreSQL repository
+        working-directory: backend
+        run: |
+          python -m pytest -q tests/test_target_profile_repository.py
+
       - name: Validate Week 9 TSV CI fixtures
         working-directory: backend
         run: |
