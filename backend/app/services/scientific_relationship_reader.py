@@ -5,6 +5,7 @@ from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
+from sqlalchemy.orm import aliased
 
 from app.auth.resource_policy import DatabaseAuthorizationPolicy
 from app.models import scientific_relationship_models as models
@@ -14,6 +15,7 @@ from app.models.database_models import (
     ClusterVariantTraitRecord,
     GeneAnnotationRecord,
     GeneSummaryRecord,
+    LdscGeneticCorrelationRecord,
     NearestGeneRecord,
     WesGeneRecord,
     WesMaskRecord,
@@ -644,6 +646,110 @@ class ScientificRelationshipReader:
             "collection_id": collection_id,
             "analysis_run_id": analysis_run_id,
             "target_kind": "burden_binning",
+            **filters,
+            "total": int(total or 0),
+            "limit": limit,
+            "offset": offset,
+            "records": records,
+        }
+
+
+    def get_ldsc_correlation_page(
+        self, principal, *, collection_id, analysis_run_id,
+        phenotype=None, other_phenotype=None, ancestry=None, project=None,
+        limit=20, offset=0,
+    ):
+        """Read ordered phenotype-pair evidence after source authorization."""
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise ValueError("limit must be between 1 and 200")
+        if type(offset) is not int or offset < 0:
+            raise ValueError("offset must be non-negative")
+
+        filters = {
+            "phenotype": phenotype,
+            "other_phenotype": other_phenotype,
+            "ancestry": ancestry,
+            "project": project,
+        }
+        for name, value in filters.items():
+            if value is not None and (
+                not isinstance(value, str) or not value.strip()
+            ):
+                raise ValueError(f"{name} must be non-empty text")
+
+        collection_id = str(UUID(str(collection_id)))
+        analysis_run_id = str(UUID(str(analysis_run_id)))
+        allowed_jobs = self._authorized_jobs(
+            principal, collection_id, analysis_run_id
+        )
+
+        source = LdscGeneticCorrelationRecord
+        link = models.ScientificLdscCorrelationLink
+        first = aliased(models.ScientificPhenotype)
+        other = aliased(models.ScientificPhenotype)
+        statement = (
+            select(
+                source,
+                first.id.label("phenotype_id"),
+                first.identifier.label("phenotype_identifier"),
+                other.id.label("other_phenotype_id"),
+                other.identifier.label("other_phenotype_identifier"),
+            )
+            .select_from(link)
+            .join(source, source.id == link.source_record_id)
+            .join(first, first.id == link.phenotype_id)
+            .join(other, other.id == link.other_phenotype_id)
+            .where(
+                link.collection_id == collection_id,
+                link.analysis_run_id == analysis_run_id,
+                source.job_id.in_(allowed_jobs),
+            )
+        )
+        for name, value in filters.items():
+            if value is not None:
+                statement = statement.where(getattr(source, name) == value)
+
+        total = self.session.scalar(
+            select(func.count()).select_from(statement.subquery())
+        )
+        rows = self.session.execute(
+            statement.order_by(
+                source.job_id, source.source_record_number, source.id
+            ).limit(limit).offset(offset)
+        ).all()
+
+        records = []
+        for result in rows:
+            row = result[0]
+            values = {}
+            for column in source.__table__.columns:
+                if column.name in LINEAGE_COLUMNS:
+                    continue
+                value = getattr(row, column.name)
+                values[column.name] = (
+                    str(value) if isinstance(value, Decimal) else value
+                )
+            records.append({
+                "source_record_id": row.id,
+                "job_id": row.job_id,
+                "source_record_number": row.source_record_number,
+                "source_line": row.source_line,
+                "schema_configuration_version_id": row.schema_configuration_version_id,
+                "target_profile_version_id": row.target_profile_version_id,
+                "identities": {
+                    name: result._mapping[name]
+                    for name in (
+                        "phenotype_id", "phenotype_identifier",
+                        "other_phenotype_id", "other_phenotype_identifier",
+                    )
+                },
+                "values": values,
+            })
+
+        return {
+            "collection_id": collection_id,
+            "analysis_run_id": analysis_run_id,
+            "target_kind": "ldsc_genetic_correlation",
             **filters,
             "total": int(total or 0),
             "limit": limit,

@@ -50,7 +50,18 @@ NEAREST_GENE_FIELDS = {
     "nearestGene": ("ensembl_gene_id", "text", True),
 }
 
+LDSC_GENETIC_CORRELATION_FIELDS = {
+    "phenotype": ("phenotype", "text", True),
+    "other_phenotype": ("other_phenotype", "text", True),
+    "ancestry": ("ancestry", "text", True),
+    "project": ("project", "text", True),
+    "rg": ("rg", "decimal", True),
+    "stdErr": ("std_err", "decimal", True),
+    "pValue": ("pvalue", "decimal", True),
+}
+
 HUGE_FIELD_MAPS = {
+    "ldsc_genetic_correlation": LDSC_GENETIC_CORRELATION_FIELDS,
     "nearest_genes": NEAREST_GENE_FIELDS,
     "huge_common": COMMON_FIELDS,
     "gene_identifier_mapping": GENE_IDENTIFIER_FIELDS,

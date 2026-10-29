@@ -17,6 +17,7 @@ from app.schemas.scientific_relationship import (
     ScientificAnnotationPage,
     ScientificBurdenPage,
     ScientificGeneOverview,
+    ScientificLdscCorrelationPage,
     ScientificNearestGenePage,
     ScientificObservationPage,
     ScientificWesPage,
@@ -243,6 +244,45 @@ def get_burden_observations(
         variant_identifier=variant_identifier,
         transcript_id=transcript_id,
         burden_bin_id=burden_bin_id,
+        limit=limit,
+        offset=offset,
+    )
+
+@router.get(
+    "/collections/{collection_id}/analyses/{analysis_run_id}/ldsc-correlations",
+    response_model=ScientificLdscCorrelationPage,
+    summary="Read LDSC phenotype-pair correlation evidence",
+)
+def get_ldsc_correlations(
+    collection_id: UUID,
+    analysis_run_id: UUID,
+    phenotype: str | None = Query(
+        default=None, min_length=1, max_length=255, pattern=r"^\S+$"
+    ),
+    other_phenotype: str | None = Query(
+        default=None, min_length=1, max_length=255, pattern=r"^\S+$"
+    ),
+    ancestry: str | None = Query(
+        default=None, min_length=1, max_length=255, pattern=r"^\S+$"
+    ),
+    project: str | None = Query(
+        default=None, min_length=1, max_length=255, pattern=r"^\S+$"
+    ),
+    limit: int = Query(default=20, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    principal: Principal = Depends(get_current_principal),
+    reader: ScientificRelationshipReader = Depends(
+        get_scientific_relationship_reader
+    ),
+):
+    return reader.get_ldsc_correlation_page(
+        principal,
+        collection_id=collection_id,
+        analysis_run_id=analysis_run_id,
+        phenotype=phenotype,
+        other_phenotype=other_phenotype,
+        ancestry=ancestry,
+        project=project,
         limit=limit,
         offset=offset,
     )

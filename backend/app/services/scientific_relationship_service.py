@@ -19,6 +19,7 @@ from app.models.database_models import (
     GeneIdentifierMappingRecord,
     GeneSummaryRecord,
     IngestionJob,
+    LdscGeneticCorrelationRecord,
     NearestGeneRecord,
     TargetProfileVersionModel,
     WesGeneRecord,
@@ -708,6 +709,64 @@ class ScientificRelationshipService:
             source_record_id=row.id,
             gene_id=gene.id,
             variant_id=variant.id,
+        )
+        self.session.add(link)
+        self.session.flush()
+        return link
+
+
+    def link_ldsc_correlation(
+        self, *, collection_id, analysis_run_id, source_record_id,
+    ):
+        """Stage ordered phenotype-pair evidence from an authorized source."""
+        run = self._owned_run(collection_id, analysis_run_id)
+        if type(source_record_id) is not int or source_record_id < 1:
+            raise ValueError("source_record_id must be positive")
+
+        row = self.session.get(LdscGeneticCorrelationRecord, source_record_id)
+        if row is None:
+            raise HTTPException(
+                status_code=404, detail="Source observation not found"
+            )
+        self._source_member(run, row, "ldsc_genetic_correlation")
+
+        identities = {}
+        for source_field, target_field in (
+            ("phenotype", "phenotype_id"),
+            ("other_phenotype", "other_phenotype_id"),
+        ):
+            label = _nonblank(getattr(row, source_field), source_field)
+            phenotype = self._get_or_create(
+                models.ScientificPhenotype,
+                collection_id=run.collection_id,
+                namespace="client_results_label",
+                identifier=label,
+                display_name=label,
+            )
+            identities[target_field] = phenotype.id
+
+        existing = self.session.scalar(
+            select(models.ScientificLdscCorrelationLink).filter_by(
+                collection_id=run.collection_id,
+                analysis_run_id=run.id,
+                source_record_id=row.id,
+            )
+        )
+        if existing is not None:
+            if any(
+                getattr(existing, name) != value
+                for name, value in identities.items()
+            ):
+                raise ScientificRelationshipIntegrityError(
+                    "Existing LDSC link has different phenotype identities"
+                )
+            return existing
+
+        link = models.ScientificLdscCorrelationLink(
+            collection_id=run.collection_id,
+            analysis_run_id=run.id,
+            source_record_id=row.id,
+            **identities,
         )
         self.session.add(link)
         self.session.flush()

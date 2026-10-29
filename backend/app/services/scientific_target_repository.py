@@ -18,6 +18,7 @@ from app.models.database_models import (
     HugeCommonRecord,
     HugeRareRecord,
     IngestionJob,
+    LdscGeneticCorrelationRecord,
     NearestGeneRecord,
     TargetProfileVersionModel,
     WesGeneRecord,
@@ -31,6 +32,7 @@ from app.services.typed_batch_writer_contract import (
 )
 
 TARGET_MODELS = {
+    "ldsc_genetic_correlation": LdscGeneticCorrelationRecord,
     "burden_binning": BurdenBinningRecord,
     "wes": WesGeneRecord,
     "nearest_genes": NearestGeneRecord,

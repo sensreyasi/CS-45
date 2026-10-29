@@ -1244,3 +1244,168 @@ def test_viewer_cannot_link_burden_observations(context):
             source_record_id=source.id,
         )
     assert error.value.status_code == 403
+
+
+def make_ldsc_relationship_source(context, *, register_job=True, **overrides):
+    from decimal import Decimal
+
+    from app.models import database_models as db
+
+    placeholder = make_results_source(
+        context, "gene_summary", register_job=False
+    )
+    session = context.session
+    job = session.get(db.IngestionJob, placeholder.job_id)
+    schema = session.get(
+        db.SchemaConfigurationVersion, job.schema_configuration_version_id
+    )
+    version = session.get(
+        db.TargetProfileVersionModel, job.target_profile_version_id
+    )
+    session.delete(placeholder)
+    session.flush()
+
+    schema.format = "NDJSON"
+    schema.delimiter = None
+    schema.has_header = False
+    version.target_kind = "ldsc_genetic_correlation"
+    version.source_format = "NDJSON"
+    job.file_asset.source_format = "ndjson"
+    job.file_asset.parser_version = "ndjson-v1"
+
+    values = {
+        "phenotype": "2hrI",
+        "other_phenotype": "2hrFFA",
+        "ancestry": "EU",
+        "project": "portal",
+        "rg": Decimal("0.2646"),
+        "std_err": Decimal("0.556"),
+        "pvalue": Decimal("0.6341"),
+    }
+    values.update(overrides)
+    source = db.LdscGeneticCorrelationRecord(
+        job_id=job.job_id,
+        schema_configuration_version_id=schema.id,
+        target_profile_version_id=version.id,
+        source_record_number=1,
+        source_line=1,
+        batch_number=1,
+        **values,
+    )
+    session.add(source)
+    session.flush()
+    if register_job:
+        context.service.register_job(
+            collection_id=context.collection.id,
+            analysis_run_id=context.run.id,
+            job_id=job.job_id,
+        )
+    return source
+
+
+def ldsc_link(context, source):
+    return context.service.link_ldsc_correlation(
+        collection_id=context.collection.id,
+        analysis_run_id=context.run.id,
+        source_record_id=source.id,
+    )
+
+
+def test_ldsc_link_preserves_phenotype_roles(context):
+    from app.models import scientific_relationship_models as models
+
+    source = make_ldsc_relationship_source(context)
+    result = ldsc_link(context, source)
+    first = context.session.get(models.ScientificPhenotype, result.phenotype_id)
+    second = context.session.get(
+        models.ScientificPhenotype, result.other_phenotype_id
+    )
+    assert first.identifier == "2hrI"
+    assert second.identifier == "2hrFFA"
+    assert first.namespace == second.namespace == "client_results_label"
+
+
+def test_ldsc_reversed_pair_keeps_reversed_roles(context):
+    first = ldsc_link(context, make_ldsc_relationship_source(context))
+    second = ldsc_link(
+        context,
+        make_ldsc_relationship_source(
+            context, phenotype="2hrFFA", other_phenotype="2hrI"
+        ),
+    )
+    assert first.phenotype_id == second.other_phenotype_id
+    assert first.other_phenotype_id == second.phenotype_id
+    assert first.source_record_id != second.source_record_id
+
+
+def test_ldsc_ancestry_observations_remain_separate(context):
+    first_source = make_ldsc_relationship_source(context, ancestry="EU")
+    second_source = make_ldsc_relationship_source(context, ancestry="Mixed")
+    first = ldsc_link(context, first_source)
+    second = ldsc_link(context, second_source)
+    assert first.phenotype_id == second.phenotype_id
+    assert first.other_phenotype_id == second.other_phenotype_id
+    assert first.source_record_id != second.source_record_id
+    assert first_source.ancestry == "EU"
+    assert second_source.ancestry == "Mixed"
+
+
+def test_ldsc_link_is_idempotent_without_commits(context):
+    source = make_ldsc_relationship_source(context)
+    with patch.object(
+        context.session, "commit",
+        side_effect=AssertionError("Service must not commit"),
+    ):
+        first = ldsc_link(context, source)
+        second = ldsc_link(context, source)
+    assert first.id == second.id
+
+
+def test_ldsc_requires_explicit_job_membership(context):
+    source = make_ldsc_relationship_source(context, register_job=False)
+    with pytest.raises(
+        ScientificRelationshipIntegrityError, match="explicitly registered"
+    ):
+        ldsc_link(context, source)
+
+
+def test_ldsc_rejects_wrong_target_lineage(context):
+    source = make_ldsc_relationship_source(context)
+    version = context.session.get(
+        TargetProfileVersionModel, source.target_profile_version_id
+    )
+    version.target_kind = "huge_common"
+    context.session.flush()
+    with pytest.raises(
+        ScientificRelationshipIntegrityError, match="lineage"
+    ):
+        ldsc_link(context, source)
+
+
+def test_viewer_cannot_link_ldsc(context):
+    source = make_ldsc_relationship_source(context)
+    service = ScientificRelationshipService(
+        context.session, Principal(sub=context.actor, role="VIEWER")
+    )
+    with pytest.raises(HTTPException) as error:
+        service.link_ldsc_correlation(
+            collection_id=context.collection.id,
+            analysis_run_id=context.run.id,
+            source_record_id=source.id,
+        )
+    assert error.value.status_code == 403
+
+
+def test_other_administrator_cannot_link_ldsc(context):
+    source = make_ldsc_relationship_source(context)
+    service = ScientificRelationshipService(
+        context.session,
+        Principal(sub=f"other-{uuid4().hex}", role="ADMIN"),
+    )
+    with pytest.raises(HTTPException) as error:
+        service.link_ldsc_correlation(
+            collection_id=context.collection.id,
+            analysis_run_id=context.run.id,
+            source_record_id=source.id,
+        )
+    assert error.value.status_code == 404

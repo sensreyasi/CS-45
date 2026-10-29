@@ -105,3 +105,16 @@ class ScientificBurdenPage(BaseModel):
     limit: int = Field(ge=1, le=200)
     offset: int = Field(ge=0)
     records: list[ScientificBurdenObservation]
+
+class ScientificLdscCorrelationPage(BaseModel):
+    collection_id: UUID
+    analysis_run_id: UUID
+    target_kind: Literal["ldsc_genetic_correlation"]
+    phenotype: str | None
+    other_phenotype: str | None
+    ancestry: str | None
+    project: str | None
+    total: int = Field(ge=0)
+    limit: int = Field(ge=1, le=200)
+    offset: int = Field(ge=0)
+    records: list[ScientificObservation]

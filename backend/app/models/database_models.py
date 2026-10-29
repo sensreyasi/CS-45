@@ -1741,3 +1741,50 @@ class BurdenBinningRecord(TypedSourceRowMixin, Base):
             "batch_number >= 1", name="ck_burden_binning_batch",
         ),
     )
+
+
+class LdscGeneticCorrelationRecord(TypedSourceRowMixin, Base):
+    """One supplied directional phenotype-pair correlation observation."""
+
+    __tablename__ = "target_ldsc_genetic_correlation"
+
+    phenotype = Column(Text, nullable=False)
+    other_phenotype = Column(Text, nullable=False)
+    ancestry = Column(Text, nullable=False)
+    project = Column(Text, nullable=False)
+    rg = Column(Numeric(), nullable=False)
+    std_err = Column(Numeric(), nullable=False)
+    pvalue = Column(Numeric(), nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "job_id", "source_record_number",
+            name="uq_ldsc_gc_job_record",
+        ),
+        CheckConstraint(
+            "source_record_number >= 1", name="ck_ldsc_gc_record",
+        ),
+        CheckConstraint(
+            "source_line IS NULL OR source_line >= 1",
+            name="ck_ldsc_gc_line",
+        ),
+        CheckConstraint(
+            "batch_number >= 1", name="ck_ldsc_gc_batch",
+        ),
+        CheckConstraint(
+            "char_length(trim(phenotype)) > 0",
+            name="ck_ldsc_gc_phenotype",
+        ),
+        CheckConstraint(
+            "char_length(trim(other_phenotype)) > 0",
+            name="ck_ldsc_gc_other_phenotype",
+        ),
+        CheckConstraint(
+            "char_length(trim(ancestry)) > 0",
+            name="ck_ldsc_gc_ancestry",
+        ),
+        CheckConstraint(
+            "char_length(trim(project)) > 0",
+            name="ck_ldsc_gc_project",
+        ),
+    )
