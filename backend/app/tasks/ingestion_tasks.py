@@ -33,6 +33,7 @@ from app.services.file_processor import process_file
 from app.services.gene_annotation_processor import process_gene_annotations
 from app.services.huge_ndjson_mapper import HUGE_FIELD_MAPS
 from app.services.job_recovery_lock import try_job_lock
+from app.services.meta_analysis_mapper import META_KINDS
 from app.services.record_validator import (
     build_validator,
 )
@@ -710,7 +711,7 @@ def _run_ingestion_job(
                     batch_size=BATCH_SIZE,
                 )
             elif (
-                version.target_kind in {*HUGE_FIELD_MAPS, "burden_binning"}
+                version.target_kind in {*HUGE_FIELD_MAPS, *META_KINDS, "burden_binning"}
                 and source_format in {"json", "ndjson"}
             ):
                 process_scientific_ndjson(

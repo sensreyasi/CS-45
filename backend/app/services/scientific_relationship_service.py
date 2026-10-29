@@ -4,6 +4,7 @@ Callers must supply the verified request principal and own the transaction.
 Analysis membership is explicit; matching filenames never establish it.
 """
 
+import json
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -21,6 +22,8 @@ from app.models.database_models import (
     IngestionJob,
     LdscGeneticCorrelationRecord,
     LdscPartitionedHeritabilityRecord,
+    MetaAnalysisClumpedRecord,
+    MetaAnalysisSpecificRecord,
     NearestGeneRecord,
     TargetProfileVersionModel,
     WesGeneRecord,
@@ -818,6 +821,96 @@ class ScientificRelationshipService:
             collection_id=run.collection_id,
             analysis_run_id=run.id,
             source_record_id=row.id,
+            phenotype_id=phenotype.id,
+        )
+        self.session.add(link)
+        self.session.flush()
+        return link
+
+
+    def link_meta_analysis_observation(
+        self, *, collection_id, analysis_run_id, target_kind,
+        source_record_id,
+    ):
+        """Stage authorized meta-analysis variant-phenotype evidence."""
+        run = self._owned_run(collection_id, analysis_run_id)
+        destinations = {
+            "meta_analysis_specific": (
+                MetaAnalysisSpecificRecord,
+                models.ScientificMetaSpecificLink,
+            ),
+            "meta_analysis_clumped": (
+                MetaAnalysisClumpedRecord,
+                models.ScientificMetaClumpedLink,
+            ),
+        }
+        if not isinstance(target_kind, str) or target_kind not in destinations:
+            raise ValueError("Unsupported meta-analysis target kind")
+        if type(source_record_id) is not int or source_record_id < 1:
+            raise ValueError("source_record_id must be positive")
+
+        source_model, link_model = destinations[target_kind]
+        row = self.session.get(source_model, source_record_id)
+        if row is None:
+            raise HTTPException(
+                status_code=404, detail="Source observation not found"
+            )
+        self._source_member(run, row, target_kind)
+
+        variant_identifier = _nonblank(row.variant_id, "variant_id")
+        phenotype_label = _nonblank(row.phenotype, "phenotype")
+        ancestry = _nonblank(row.ancestry, "ancestry")
+        meta_context = _nonblank(row.meta_type_context, "meta_type_context")
+        if (
+            target_kind == "meta_analysis_clumped"
+            and row.meta_type != meta_context
+        ):
+            raise ScientificRelationshipIntegrityError(
+                "Clumped meta type conflicts with its explicit context"
+            )
+
+        # JSON encoding keeps context boundaries unambiguous.
+        namespace = "meta_analysis:" + json.dumps(
+            [run.id, target_kind, ancestry, meta_context],
+            separators=(",", ":"),
+            ensure_ascii=True,
+        )
+        variant = self._get_or_create(
+            models.ScientificVariant,
+            collection_id=run.collection_id,
+            namespace=namespace,
+            identifier=variant_identifier,
+        )
+        phenotype = self._get_or_create(
+            models.ScientificPhenotype,
+            collection_id=run.collection_id,
+            namespace="client_results_label",
+            identifier=phenotype_label,
+            display_name=phenotype_label,
+        )
+
+        existing = self.session.scalar(
+            select(link_model).filter_by(
+                collection_id=run.collection_id,
+                analysis_run_id=run.id,
+                source_record_id=row.id,
+            )
+        )
+        if existing is not None:
+            if (
+                existing.variant_id != variant.id
+                or existing.phenotype_id != phenotype.id
+            ):
+                raise ScientificRelationshipIntegrityError(
+                    "Existing meta-analysis link has different identities"
+                )
+            return existing
+
+        link = link_model(
+            collection_id=run.collection_id,
+            analysis_run_id=run.id,
+            source_record_id=row.id,
+            variant_id=variant.id,
             phenotype_id=phenotype.id,
         )
         self.session.add(link)

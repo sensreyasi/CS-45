@@ -1556,3 +1556,241 @@ def test_viewer_cannot_link_heritability(context):
             source_record_id=source.id,
         )
     assert error.value.status_code == 403
+
+
+def make_meta_relationship_source(
+    context, kind, *, register_job=True, **overrides,
+):
+    from decimal import Decimal
+
+    from app.models import database_models as db
+
+    placeholder = make_results_source(
+        context, "gene_summary", register_job=False
+    )
+    session = context.session
+    job = session.get(db.IngestionJob, placeholder.job_id)
+    schema = session.get(
+        db.SchemaConfigurationVersion, job.schema_configuration_version_id
+    )
+    version = session.get(
+        db.TargetProfileVersionModel, job.target_profile_version_id
+    )
+    session.delete(placeholder)
+    session.flush()
+
+    schema.format = "NDJSON"
+    schema.delimiter = None
+    schema.has_header = False
+    version.target_kind = kind
+    version.source_format = "NDJSON"
+    job.file_asset.source_format = "ndjson"
+    job.file_asset.parser_version = "ndjson-v1"
+
+    values = {
+        "variant_id": "10:114752503:T:C",
+        "chromosome": "10",
+        "position": 114752503,
+        "reference_allele": "T",
+        "alternate_allele": "C",
+        "phenotype": "2hrG",
+        "ancestry": "EU",
+        "meta_type_context": "bottom-line",
+        "beta": Decimal("0.13"),
+        "std_err": Decimal("0.025"),
+        "pvalue": Decimal("2.755E-7"),
+        "sample_size": Decimal("15234.0"),
+        "sample_size_source": "15234.0",
+    }
+    if kind == "meta_analysis_clumped":
+        values.update({
+            "clump_label": 3,
+            "clump_start": 114752503,
+            "clump_end": 114808903,
+            "freq_type": "common",
+            "in_meta_types": "bottom-line;min_p;largest",
+            "meta_type": "bottom-line",
+            "param_type": "analysis",
+            "lead_snp": False,
+            "alignment": Decimal("-1.0"),
+        })
+    values.update(overrides)
+    version.extraction_config = {
+        "ancestry": values["ancestry"],
+        "meta_type_context": values["meta_type_context"],
+    }
+    model = {
+        "meta_analysis_specific": db.MetaAnalysisSpecificRecord,
+        "meta_analysis_clumped": db.MetaAnalysisClumpedRecord,
+    }[kind]
+    source = model(
+        job_id=job.job_id,
+        schema_configuration_version_id=schema.id,
+        target_profile_version_id=version.id,
+        source_record_number=1,
+        source_line=1,
+        batch_number=1,
+        **values,
+    )
+    session.add(source)
+    session.flush()
+    if register_job:
+        context.service.register_job(
+            collection_id=context.collection.id,
+            analysis_run_id=context.run.id,
+            job_id=job.job_id,
+        )
+    return source
+
+
+def meta_link(context, source, kind, service=None):
+    return (service or context.service).link_meta_analysis_observation(
+        collection_id=context.collection.id,
+        analysis_run_id=context.run.id,
+        target_kind=kind,
+        source_record_id=source.id,
+    )
+
+
+@pytest.mark.parametrize(
+    "kind", ["meta_analysis_specific", "meta_analysis_clumped"]
+)
+def test_meta_link_preserves_identities_and_values(context, kind):
+    from decimal import Decimal
+
+    from app.models import scientific_relationship_models as models
+
+    source = make_meta_relationship_source(context, kind)
+    before = {
+        column.name: getattr(source, column.name)
+        for column in source.__table__.columns
+    }
+    result = meta_link(context, source, kind)
+    variant = context.session.get(models.ScientificVariant, result.variant_id)
+    phenotype = context.session.get(
+        models.ScientificPhenotype, result.phenotype_id
+    )
+    assert variant.identifier == source.variant_id
+    assert phenotype.identifier == "2hrG"
+    assert phenotype.namespace == "client_results_label"
+    assert result.source_record_id == source.id
+    context.session.refresh(source)
+    assert before == {
+        column.name: getattr(source, column.name)
+        for column in source.__table__.columns
+    }
+    assert source.sample_size_source == "15234.0"
+    assert source.pvalue == Decimal("2.755E-7")
+    if kind == "meta_analysis_clumped":
+        assert source.alignment == Decimal("-1.0")
+        assert source.lead_snp is False
+
+
+@pytest.mark.parametrize(
+    "kind", ["meta_analysis_specific", "meta_analysis_clumped"]
+)
+def test_meta_link_is_idempotent_without_commits(context, kind):
+    from app.models import scientific_relationship_models as models
+
+    source = make_meta_relationship_source(context, kind)
+    with patch.object(
+        context.session, "commit",
+        side_effect=AssertionError("Service must not commit"),
+    ):
+        first = meta_link(context, source, kind)
+        second = meta_link(context, source, kind)
+    assert first.id == second.id
+    model = {
+        "meta_analysis_specific": models.ScientificMetaSpecificLink,
+        "meta_analysis_clumped": models.ScientificMetaClumpedLink,
+    }[kind]
+    assert context.session.scalar(
+        select(func.count()).select_from(model).where(
+            model.analysis_run_id == context.run.id,
+            model.source_record_id == source.id,
+        )
+    ) == 1
+
+
+@pytest.mark.parametrize(
+    "kind", ["meta_analysis_specific", "meta_analysis_clumped"]
+)
+def test_meta_requires_explicit_job_membership(context, kind):
+    source = make_meta_relationship_source(context, kind, register_job=False)
+    with pytest.raises(
+        ScientificRelationshipIntegrityError, match="explicitly registered"
+    ):
+        meta_link(context, source, kind)
+
+
+@pytest.mark.parametrize(
+    "kind", ["meta_analysis_specific", "meta_analysis_clumped"]
+)
+@pytest.mark.parametrize("mismatch", ["target_kind", "schema_version"])
+def test_meta_rejects_wrong_lineage(context, kind, mismatch):
+    source = make_meta_relationship_source(context, kind)
+    if mismatch == "target_kind":
+        version = context.session.get(
+            TargetProfileVersionModel, source.target_profile_version_id
+        )
+        version.target_kind = "huge_common"
+    else:
+        source.schema_configuration_version_id = (
+            context.job.schema_configuration_version_id
+        )
+    context.session.flush()
+    with pytest.raises(ScientificRelationshipIntegrityError, match="lineage"):
+        meta_link(context, source, kind)
+
+
+@pytest.mark.parametrize(
+    "kind", ["meta_analysis_specific", "meta_analysis_clumped"]
+)
+@pytest.mark.parametrize(
+    ("role", "other_actor", "status"),
+    [("VIEWER", False, 403), ("ADMIN", True, 404)],
+)
+def test_meta_link_requires_collection_owner(
+    context, kind, role, other_actor, status,
+):
+    source = make_meta_relationship_source(context, kind)
+    actor = f"other-{uuid4().hex}" if other_actor else context.actor
+    service = ScientificRelationshipService(
+        context.session, Principal(sub=actor, role=role)
+    )
+    with pytest.raises(HTTPException) as error:
+        meta_link(context, source, kind, service)
+    assert error.value.status_code == status
+
+
+@pytest.mark.parametrize("dimension", ["family", "ancestry", "meta_context"])
+def test_meta_variant_contexts_remain_separate(context, dimension):
+    first_source = make_meta_relationship_source(
+        context, "meta_analysis_specific"
+    )
+    second_kind = (
+        "meta_analysis_clumped"
+        if dimension == "family" else "meta_analysis_specific"
+    )
+    overrides = {}
+    if dimension == "ancestry":
+        overrides["ancestry"] = "Mixed"
+    if dimension == "meta_context":
+        overrides["meta_type_context"] = "largest"
+    second_source = make_meta_relationship_source(
+        context, second_kind, **overrides
+    )
+    first = meta_link(context, first_source, "meta_analysis_specific")
+    second = meta_link(context, second_source, second_kind)
+    assert first.variant_id != second.variant_id
+    assert first.phenotype_id == second.phenotype_id
+
+
+def test_meta_clumped_rejects_conflicting_context(context):
+    source = make_meta_relationship_source(
+        context, "meta_analysis_clumped", meta_type="largest"
+    )
+    with pytest.raises(
+        ScientificRelationshipIntegrityError, match="explicit context"
+    ):
+        meta_link(context, source, "meta_analysis_clumped")

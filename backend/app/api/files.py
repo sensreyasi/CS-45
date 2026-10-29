@@ -44,6 +44,7 @@ from app.services.file_security import (
 )
 from app.services.gene_annotation_processor import MAX_ANNOTATION_DOCUMENT_BYTES
 from app.services.huge_ndjson_mapper import HUGE_FIELD_MAPS
+from app.services.meta_analysis_mapper import META_KINDS
 from app.services.s3_storage_service import (
     S3StorageService,
 )
@@ -285,7 +286,18 @@ async def upload_file(
                     status_code=422,
                     detail="This target profile requires a TSV file",
                 )
-        elif version.target_kind in {*HUGE_FIELD_MAPS, "burden_binning"} or version.target_kind == "wes":
+        elif version.target_kind in {*HUGE_FIELD_MAPS, *META_KINDS, "burden_binning"} or version.target_kind == "wes":
+            if version.target_kind in META_KINDS:
+                context = version.extraction_config
+                if not isinstance(context, dict) or any(
+                    not isinstance(context.get(field), str)
+                    or not context[field].strip()
+                    for field in ("ancestry", "meta_type_context")
+                ):
+                    raise HTTPException(
+                        status_code=422,
+                        detail="Meta-analysis profile requires explicit ancestry and meta-type context",
+                    )
             expected_format = "NDJSON"
             if (
                 version.source_format.upper() != "NDJSON"

@@ -19,6 +19,7 @@ from app.schemas.scientific_relationship import (
     ScientificGeneOverview,
     ScientificLdscCorrelationPage,
     ScientificLdscHeritabilityPage,
+    ScientificMetaAnalysisPage,
     ScientificNearestGenePage,
     ScientificObservationPage,
     ScientificWesPage,
@@ -329,6 +330,96 @@ def get_ldsc_heritability(
         biosample=biosample,
         ancestry=ancestry,
         biosample_missing=biosample_missing,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get(
+    "/collections/{collection_id}/analyses/{analysis_run_id}"
+    "/meta-analysis-specific",
+    response_model=ScientificMetaAnalysisPage,
+    summary="Read ancestry-specific meta-analysis evidence",
+)
+def get_meta_analysis_specific(
+    collection_id: UUID,
+    analysis_run_id: UUID,
+    variant_id: str | None = Query(
+        default=None, min_length=1, max_length=1024, pattern=r"^\S+$"
+    ),
+    phenotype: str | None = Query(
+        default=None, min_length=1, max_length=255, pattern=r".*\S.*"
+    ),
+    ancestry: str | None = Query(
+        default=None, min_length=1, max_length=255, pattern=r".*\S.*"
+    ),
+    meta_type_context: str | None = Query(
+        default=None, min_length=1, max_length=255, pattern=r".*\S.*"
+    ),
+    limit: int = Query(default=20, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    principal: Principal = Depends(get_current_principal),
+    reader: ScientificRelationshipReader = Depends(
+        get_scientific_relationship_reader
+    ),
+):
+    return reader.get_meta_analysis_page(
+        principal,
+        collection_id=collection_id,
+        analysis_run_id=analysis_run_id,
+        target_kind="meta_analysis_specific",
+        variant_id=variant_id,
+        phenotype=phenotype,
+        ancestry=ancestry,
+        meta_type_context=meta_type_context,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get(
+    "/collections/{collection_id}/analyses/{analysis_run_id}"
+    "/meta-analysis-clumped",
+    response_model=ScientificMetaAnalysisPage,
+    summary="Read ancestry-clumped meta-analysis evidence",
+)
+def get_meta_analysis_clumped(
+    collection_id: UUID,
+    analysis_run_id: UUID,
+    variant_id: str | None = Query(
+        default=None, min_length=1, max_length=1024, pattern=r"^\S+$"
+    ),
+    phenotype: str | None = Query(
+        default=None, min_length=1, max_length=255, pattern=r".*\S.*"
+    ),
+    ancestry: str | None = Query(
+        default=None, min_length=1, max_length=255, pattern=r".*\S.*"
+    ),
+    meta_type_context: str | None = Query(
+        default=None, min_length=1, max_length=255, pattern=r".*\S.*"
+    ),
+    lead_snp: bool | None = Query(default=None),
+    clump_label: int | None = Query(
+        default=None, ge=-(2**63), le=2**63 - 1
+    ),
+    limit: int = Query(default=20, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    principal: Principal = Depends(get_current_principal),
+    reader: ScientificRelationshipReader = Depends(
+        get_scientific_relationship_reader
+    ),
+):
+    return reader.get_meta_analysis_page(
+        principal,
+        collection_id=collection_id,
+        analysis_run_id=analysis_run_id,
+        target_kind="meta_analysis_clumped",
+        variant_id=variant_id,
+        phenotype=phenotype,
+        ancestry=ancestry,
+        meta_type_context=meta_type_context,
+        lead_snp=lead_snp,
+        clump_label=clump_label,
         limit=limit,
         offset=offset,
     )

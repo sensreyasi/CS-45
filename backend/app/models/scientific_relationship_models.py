@@ -1032,3 +1032,115 @@ class ScientificLdscHeritabilityLink(ScientificIdentityMixin, Base):
             "phenotype_id",
         ),
     )
+
+
+class ScientificMetaSpecificLink(ScientificIdentityMixin, Base):
+    """Variant-phenotype evidence backed by a meta-analysis observation."""
+
+    __tablename__ = "scientific_meta_specific_links"
+
+    collection_id = Column(UUID(as_uuid=False), nullable=False)
+    analysis_run_id = Column(UUID(as_uuid=False), nullable=False)
+    source_record_id = Column(
+        BigInteger,
+        ForeignKey("target_meta_analysis_specific.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    variant_id = Column(UUID(as_uuid=False), nullable=False)
+    phenotype_id = Column(UUID(as_uuid=False), nullable=False)
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["collection_id", "analysis_run_id"],
+            ["scientific_analysis_runs.collection_id", "scientific_analysis_runs.id"],
+            ondelete="RESTRICT",
+            name="fk_sci_meta_specific_run",
+        ),
+        ForeignKeyConstraint(
+            ["collection_id", "variant_id"],
+            ["scientific_variants.collection_id", "scientific_variants.id"],
+            ondelete="RESTRICT",
+            name="fk_sci_meta_specific_variant",
+        ),
+        ForeignKeyConstraint(
+            ["collection_id", "phenotype_id"],
+            ["scientific_phenotypes.collection_id", "scientific_phenotypes.id"],
+            ondelete="RESTRICT",
+            name="fk_sci_meta_specific_phenotype",
+        ),
+        UniqueConstraint(
+            "collection_id",
+            "analysis_run_id",
+            "source_record_id",
+            name="uq_sci_meta_specific_source",
+        ),
+        Index("ix_sci_meta_specific_source", "source_record_id"),
+        Index(
+            "ix_sci_meta_specific_variant",
+            "collection_id",
+            "analysis_run_id",
+            "variant_id",
+        ),
+        Index(
+            "ix_sci_meta_specific_phenotype",
+            "collection_id",
+            "analysis_run_id",
+            "phenotype_id",
+        ),
+    )
+
+
+class ScientificMetaClumpedLink(ScientificIdentityMixin, Base):
+    """Variant-phenotype evidence backed by a meta-analysis observation."""
+
+    __tablename__ = "scientific_meta_clumped_links"
+
+    collection_id = Column(UUID(as_uuid=False), nullable=False)
+    analysis_run_id = Column(UUID(as_uuid=False), nullable=False)
+    source_record_id = Column(
+        BigInteger,
+        ForeignKey("target_meta_analysis_clumped.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    variant_id = Column(UUID(as_uuid=False), nullable=False)
+    phenotype_id = Column(UUID(as_uuid=False), nullable=False)
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["collection_id", "analysis_run_id"],
+            ["scientific_analysis_runs.collection_id", "scientific_analysis_runs.id"],
+            ondelete="RESTRICT",
+            name="fk_sci_meta_clumped_run",
+        ),
+        ForeignKeyConstraint(
+            ["collection_id", "variant_id"],
+            ["scientific_variants.collection_id", "scientific_variants.id"],
+            ondelete="RESTRICT",
+            name="fk_sci_meta_clumped_variant",
+        ),
+        ForeignKeyConstraint(
+            ["collection_id", "phenotype_id"],
+            ["scientific_phenotypes.collection_id", "scientific_phenotypes.id"],
+            ondelete="RESTRICT",
+            name="fk_sci_meta_clumped_phenotype",
+        ),
+        UniqueConstraint(
+            "collection_id",
+            "analysis_run_id",
+            "source_record_id",
+            name="uq_sci_meta_clumped_source",
+        ),
+        Index("ix_sci_meta_clumped_source", "source_record_id"),
+        Index(
+            "ix_sci_meta_clumped_variant",
+            "collection_id",
+            "analysis_run_id",
+            "variant_id",
+        ),
+        Index(
+            "ix_sci_meta_clumped_phenotype",
+            "collection_id",
+            "analysis_run_id",
+            "phenotype_id",
+        ),
+    )

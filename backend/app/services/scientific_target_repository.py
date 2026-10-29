@@ -20,6 +20,8 @@ from app.models.database_models import (
     IngestionJob,
     LdscGeneticCorrelationRecord,
     LdscPartitionedHeritabilityRecord,
+    MetaAnalysisClumpedRecord,
+    MetaAnalysisSpecificRecord,
     NearestGeneRecord,
     TargetProfileVersionModel,
     WesGeneRecord,
@@ -33,6 +35,8 @@ from app.services.typed_batch_writer_contract import (
 )
 
 TARGET_MODELS = {
+    "meta_analysis_specific": MetaAnalysisSpecificRecord,
+    "meta_analysis_clumped": MetaAnalysisClumpedRecord,
     "ldsc_partitioned_heritability": LdscPartitionedHeritabilityRecord,
     "ldsc_genetic_correlation": LdscGeneticCorrelationRecord,
     "burden_binning": BurdenBinningRecord,

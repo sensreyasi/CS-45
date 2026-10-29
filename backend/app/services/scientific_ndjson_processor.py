@@ -1,7 +1,5 @@
 """Stream scientific NDJSON into typed SQL batches and checkpoints."""
 
-import json
-from decimal import Decimal
 from pathlib import Path
 
 from sqlalchemy import select
@@ -9,34 +7,16 @@ from sqlalchemy import select
 from app.models.database_models import IngestionJob, JobCheckpoint
 from app.services.burden_binning_mapper import map_burden_record
 from app.services.huge_ndjson_mapper import HUGE_FIELD_MAPS, map_huge_record
+from app.services.meta_analysis_mapper import META_KINDS, map_meta_analysis_line
 from app.services.scientific_batch_service import stage_scientific_batch
+from app.services.scientific_ndjson_decoder import (
+    decode_scientific_object,
+)
 from app.services.target_profile_repository import TargetProfileRepository
 from app.services.typed_batch_writer_contract import (
     RejectedBatchRecord,
     TypedBatchRecord,
 )
-
-
-def _unique_object(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("Duplicate JSON object key")
-        result[key] = value
-    return result
-
-
-def decode_scientific_object(line):
-    """Parse decimals exactly and reject ambiguous duplicate object keys."""
-    record = json.loads(
-        line,
-        parse_float=Decimal,
-        parse_constant=Decimal,
-        object_pairs_hook=_unique_object,
-    )
-    if not isinstance(record, dict):
-        raise TypeError("Expected one JSON object per line")
-    return record
 
 
 def process_scientific_ndjson(
@@ -60,7 +40,7 @@ def process_scientific_ndjson(
 
     version = TargetProfileRepository(session).get_job_version(job_id)
     if (
-        version.target_kind not in {*HUGE_FIELD_MAPS, "burden_binning"}
+        version.target_kind not in {*HUGE_FIELD_MAPS, *META_KINDS, "burden_binning"}
         or version.source_format.upper() != "NDJSON"
     ):
         raise ValueError("Unsupported scientific NDJSON profile")
@@ -68,6 +48,16 @@ def process_scientific_ndjson(
     schema_id = job.schema_configuration_version_id
     profile_id = version.id
     target_kind = version.target_kind
+
+    context = version.extraction_config
+    if target_kind in META_KINDS:
+        if not isinstance(context, dict):
+            raise ValueError("Meta-analysis profile requires explicit context")
+        for field in ("ancestry", "meta_type_context"):
+            value = context.get(field)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"Explicit {field} context is required")
+
 
     checkpoint = session.scalar(
         select(JobCheckpoint)
@@ -132,7 +122,16 @@ def process_scientific_ndjson(
                     }],
                 )
             else:
-                if target_kind == "burden_binning":
+                if target_kind in META_KINDS:
+                    result = map_meta_analysis_line(
+                        line,
+                        target_kind=target_kind,
+                        ancestry=context["ancestry"],
+                        meta_type_context=context["meta_type_context"],
+                        source_record_number=record_number,
+                        source_line=source_line,
+                    )
+                elif target_kind == "burden_binning":
                     result = map_burden_record(
                         record,
                         source_record_number=record_number,

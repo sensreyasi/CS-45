@@ -133,3 +133,19 @@ class ScientificLdscHeritabilityPage(BaseModel):
     limit: int = Field(ge=1, le=200)
     offset: int = Field(ge=0)
     records: list[ScientificObservation]
+
+
+class ScientificMetaAnalysisPage(BaseModel):
+    collection_id: UUID
+    analysis_run_id: UUID
+    target_kind: Literal["meta_analysis_specific", "meta_analysis_clumped"]
+    variant_id: str | None
+    phenotype: str | None
+    ancestry: str | None
+    meta_type_context: str | None
+    lead_snp: bool | None
+    clump_label: int | None
+    total: int = Field(ge=0)
+    limit: int = Field(ge=1, le=200)
+    offset: int = Field(ge=0)
+    records: list[ScientificObservation]

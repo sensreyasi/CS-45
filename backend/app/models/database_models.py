@@ -1844,3 +1844,87 @@ class LdscPartitionedHeritabilityRecord(TypedSourceRowMixin, Base):
             name="ck_ldsc_ph_ancestry",
         ),
     )
+
+
+class MetaAnalysisFieldsMixin:
+    """Shared supplied statistics and explicit ancestry context."""
+
+    variant_id = Column(Text, nullable=False)
+    chromosome = Column(Text, nullable=False)
+    position = Column(BigInteger, nullable=False)
+    reference_allele = Column(Text, nullable=False)
+    alternate_allele = Column(Text, nullable=False)
+    phenotype = Column(Text, nullable=False)
+    ancestry = Column(Text, nullable=False)
+    meta_type_context = Column(Text, nullable=False)
+    beta = Column(Numeric(), nullable=False)
+    std_err = Column(Numeric(), nullable=False)
+    pvalue = Column(Numeric(), nullable=False)
+    sample_size = Column(Numeric(), nullable=False)
+    sample_size_source = Column(Text, nullable=False)
+
+
+class MetaAnalysisSpecificRecord(
+    MetaAnalysisFieldsMixin, TypedSourceRowMixin, Base
+):
+    __tablename__ = "target_meta_analysis_specific"
+
+    __table_args__ = (
+        UniqueConstraint(
+            "job_id", "source_record_number",
+            name="uq_meta_specific_job_record",
+        ),
+        CheckConstraint(
+            "source_record_number >= 1", name="ck_meta_specific_record",
+        ),
+        CheckConstraint(
+            "source_line IS NULL OR source_line >= 1",
+            name="ck_meta_specific_line",
+        ),
+        CheckConstraint(
+            "batch_number >= 1", name="ck_meta_specific_batch",
+        ),
+        CheckConstraint(
+            "position >= 1", name="ck_meta_specific_position",
+        ),
+    )
+
+
+class MetaAnalysisClumpedRecord(
+    MetaAnalysisFieldsMixin, TypedSourceRowMixin, Base
+):
+    __tablename__ = "target_meta_analysis_clumped"
+
+    clump_label = Column(BigInteger, nullable=False)
+    clump_start = Column(BigInteger, nullable=False)
+    clump_end = Column(BigInteger, nullable=False)
+    freq_type = Column(Text, nullable=False)
+    in_meta_types = Column(Text, nullable=False)
+    meta_type = Column(Text, nullable=False)
+    param_type = Column(Text, nullable=False)
+    lead_snp = Column(Boolean, nullable=False)
+    alignment = Column(Numeric(), nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "job_id", "source_record_number",
+            name="uq_meta_clumped_job_record",
+        ),
+        CheckConstraint(
+            "source_record_number >= 1", name="ck_meta_clumped_record",
+        ),
+        CheckConstraint(
+            "source_line IS NULL OR source_line >= 1",
+            name="ck_meta_clumped_line",
+        ),
+        CheckConstraint(
+            "batch_number >= 1", name="ck_meta_clumped_batch",
+        ),
+        CheckConstraint(
+            "position >= 1", name="ck_meta_clumped_position",
+        ),
+        CheckConstraint(
+            "clump_start >= 1 AND clump_end >= clump_start",
+            name="ck_meta_clumped_bounds",
+        ),
+    )
