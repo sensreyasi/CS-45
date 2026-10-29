@@ -16,6 +16,7 @@ from app.models.database_models import (
     GeneAnnotationRecord,
     GeneSummaryRecord,
     LdscGeneticCorrelationRecord,
+    LdscPartitionedHeritabilityRecord,
     NearestGeneRecord,
     WesGeneRecord,
     WesMaskRecord,
@@ -751,6 +752,110 @@ class ScientificRelationshipReader:
             "analysis_run_id": analysis_run_id,
             "target_kind": "ldsc_genetic_correlation",
             **filters,
+            "total": int(total or 0),
+            "limit": limit,
+            "offset": offset,
+            "records": records,
+        }
+
+
+    def get_ldsc_heritability_page(
+        self, principal, *, collection_id, analysis_run_id,
+        phenotype=None, annotation=None, tissue=None, biosample=None,
+        ancestry=None, biosample_missing=None, limit=20, offset=0,
+    ):
+        """Read source-authorized heritability evidence and context."""
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise ValueError("limit must be between 1 and 200")
+        if type(offset) is not int or offset < 0:
+            raise ValueError("offset must be non-negative")
+        if biosample_missing is not None and type(biosample_missing) is not bool:
+            raise ValueError("biosample_missing must be boolean")
+
+        filters = {
+            "phenotype": phenotype,
+            "annotation": annotation,
+            "tissue": tissue,
+            "biosample": biosample,
+            "ancestry": ancestry,
+        }
+        for name, value in filters.items():
+            if value is not None and (
+                not isinstance(value, str) or not value.strip()
+            ):
+                raise ValueError(f"{name} must be non-empty text")
+
+        collection_id = str(UUID(str(collection_id)))
+        analysis_run_id = str(UUID(str(analysis_run_id)))
+        allowed_jobs = self._authorized_jobs(
+            principal, collection_id, analysis_run_id
+        )
+        source = LdscPartitionedHeritabilityRecord
+        link = models.ScientificLdscHeritabilityLink
+        identity = models.ScientificPhenotype
+        statement = (
+            select(
+                source,
+                identity.id.label("phenotype_id"),
+                identity.identifier.label("phenotype_identifier"),
+            )
+            .select_from(link)
+            .join(source, source.id == link.source_record_id)
+            .join(identity, identity.id == link.phenotype_id)
+            .where(
+                link.collection_id == collection_id,
+                link.analysis_run_id == analysis_run_id,
+                source.job_id.in_(allowed_jobs),
+            )
+        )
+        for name, value in filters.items():
+            if value is not None:
+                statement = statement.where(getattr(source, name) == value)
+        if biosample_missing is True:
+            statement = statement.where(source.biosample.is_(None))
+        elif biosample_missing is False:
+            statement = statement.where(source.biosample.is_not(None))
+
+        total = self.session.scalar(
+            select(func.count()).select_from(statement.subquery())
+        )
+        rows = self.session.execute(
+            statement.order_by(
+                source.job_id, source.source_record_number, source.id
+            ).limit(limit).offset(offset)
+        ).all()
+
+        records = []
+        for result in rows:
+            row = result[0]
+            values = {}
+            for column in source.__table__.columns:
+                if column.name in LINEAGE_COLUMNS:
+                    continue
+                value = getattr(row, column.name)
+                values[column.name] = (
+                    str(value) if isinstance(value, Decimal) else value
+                )
+            records.append({
+                "source_record_id": row.id,
+                "job_id": row.job_id,
+                "source_record_number": row.source_record_number,
+                "source_line": row.source_line,
+                "schema_configuration_version_id": row.schema_configuration_version_id,
+                "target_profile_version_id": row.target_profile_version_id,
+                "identities": {
+                    "phenotype_id": result._mapping["phenotype_id"],
+                    "phenotype_identifier": result._mapping["phenotype_identifier"],
+                },
+                "values": values,
+            })
+
+        return {
+            "collection_id": collection_id,
+            "analysis_run_id": analysis_run_id,
+            "target_kind": "ldsc_partitioned_heritability",
+            **filters,
+            "biosample_missing": biosample_missing,
             "total": int(total or 0),
             "limit": limit,
             "offset": offset,

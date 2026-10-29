@@ -986,3 +986,49 @@ class ScientificLdscCorrelationLink(ScientificIdentityMixin, Base):
             "other_phenotype_id",
         ),
     )
+
+
+class ScientificLdscHeritabilityLink(ScientificIdentityMixin, Base):
+    """Phenotype evidence backed by a supplied heritability observation."""
+
+    __tablename__ = "scientific_ldsc_heritability_links"
+
+    collection_id = Column(UUID(as_uuid=False), nullable=False)
+    analysis_run_id = Column(UUID(as_uuid=False), nullable=False)
+    source_record_id = Column(
+        BigInteger,
+        ForeignKey(
+            "target_ldsc_partitioned_heritability.id",
+            ondelete="RESTRICT",
+        ),
+        nullable=False,
+    )
+    phenotype_id = Column(UUID(as_uuid=False), nullable=False)
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["collection_id", "analysis_run_id"],
+            ["scientific_analysis_runs.collection_id", "scientific_analysis_runs.id"],
+            ondelete="RESTRICT",
+            name="fk_sci_ldsc_ph_run",
+        ),
+        ForeignKeyConstraint(
+            ["collection_id", "phenotype_id"],
+            ["scientific_phenotypes.collection_id", "scientific_phenotypes.id"],
+            ondelete="RESTRICT",
+            name="fk_sci_ldsc_ph_phenotype",
+        ),
+        UniqueConstraint(
+            "collection_id",
+            "analysis_run_id",
+            "source_record_id",
+            name="uq_sci_ldsc_ph_source",
+        ),
+        Index("ix_sci_ldsc_ph_source", "source_record_id"),
+        Index(
+            "ix_sci_ldsc_ph_phenotype",
+            "collection_id",
+            "analysis_run_id",
+            "phenotype_id",
+        ),
+    )

@@ -20,6 +20,7 @@ from app.models.database_models import (
     GeneSummaryRecord,
     IngestionJob,
     LdscGeneticCorrelationRecord,
+    LdscPartitionedHeritabilityRecord,
     NearestGeneRecord,
     TargetProfileVersionModel,
     WesGeneRecord,
@@ -767,6 +768,57 @@ class ScientificRelationshipService:
             analysis_run_id=run.id,
             source_record_id=row.id,
             **identities,
+        )
+        self.session.add(link)
+        self.session.flush()
+        return link
+
+
+    def link_ldsc_heritability(
+        self, *, collection_id, analysis_run_id, source_record_id,
+    ):
+        """Stage phenotype evidence from an authorized heritability source."""
+        run = self._owned_run(collection_id, analysis_run_id)
+        if type(source_record_id) is not int or source_record_id < 1:
+            raise ValueError("source_record_id must be positive")
+
+        row = self.session.get(
+            LdscPartitionedHeritabilityRecord, source_record_id
+        )
+        if row is None:
+            raise HTTPException(
+                status_code=404, detail="Source observation not found"
+            )
+        self._source_member(run, row, "ldsc_partitioned_heritability")
+
+        label = _nonblank(row.phenotype, "phenotype")
+        phenotype = self._get_or_create(
+            models.ScientificPhenotype,
+            collection_id=run.collection_id,
+            namespace="client_results_label",
+            identifier=label,
+            display_name=label,
+        )
+
+        existing = self.session.scalar(
+            select(models.ScientificLdscHeritabilityLink).filter_by(
+                collection_id=run.collection_id,
+                analysis_run_id=run.id,
+                source_record_id=row.id,
+            )
+        )
+        if existing is not None:
+            if existing.phenotype_id != phenotype.id:
+                raise ScientificRelationshipIntegrityError(
+                    "Existing heritability link has a different phenotype"
+                )
+            return existing
+
+        link = models.ScientificLdscHeritabilityLink(
+            collection_id=run.collection_id,
+            analysis_run_id=run.id,
+            source_record_id=row.id,
+            phenotype_id=phenotype.id,
         )
         self.session.add(link)
         self.session.flush()

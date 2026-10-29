@@ -118,3 +118,18 @@ class ScientificLdscCorrelationPage(BaseModel):
     limit: int = Field(ge=1, le=200)
     offset: int = Field(ge=0)
     records: list[ScientificObservation]
+
+class ScientificLdscHeritabilityPage(BaseModel):
+    collection_id: UUID
+    analysis_run_id: UUID
+    target_kind: Literal["ldsc_partitioned_heritability"]
+    phenotype: str | None
+    annotation: str | None
+    tissue: str | None
+    biosample: str | None
+    ancestry: str | None
+    biosample_missing: bool | None
+    total: int = Field(ge=0)
+    limit: int = Field(ge=1, le=200)
+    offset: int = Field(ge=0)
+    records: list[ScientificObservation]

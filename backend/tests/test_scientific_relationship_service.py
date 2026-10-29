@@ -1409,3 +1409,150 @@ def test_other_administrator_cannot_link_ldsc(context):
             source_record_id=source.id,
         )
     assert error.value.status_code == 404
+
+
+def make_heritability_relationship_source(
+    context, *, register_job=True, **overrides,
+):
+    from decimal import Decimal
+
+    from app.models import database_models as db
+
+    placeholder = make_results_source(
+        context, "gene_summary", register_job=False
+    )
+    session = context.session
+    job = session.get(db.IngestionJob, placeholder.job_id)
+    schema = session.get(
+        db.SchemaConfigurationVersion, job.schema_configuration_version_id
+    )
+    version = session.get(
+        db.TargetProfileVersionModel, job.target_profile_version_id
+    )
+    session.delete(placeholder)
+    session.flush()
+
+    schema.format = "NDJSON"
+    schema.delimiter = None
+    schema.has_header = False
+    version.target_kind = "ldsc_partitioned_heritability"
+    version.source_format = "NDJSON"
+    job.file_asset.source_format = "ndjson"
+    job.file_asset.parser_version = "ndjson-v1"
+
+    values = {
+        "phenotype": "2hrG",
+        "annotation": "accessible_chromatin",
+        "tissue": "adipose_tissue",
+        "biosample": None,
+        "ancestry": "EU",
+        "snps": Decimal("0.021470311595507805"),
+        "h2_beta": Decimal("0.004739604674110275"),
+        "h2_std_err": Decimal("0.10367808231240658"),
+        "enrichment_beta": Decimal("0.22075155514286687"),
+        "enrichment_std_err": Decimal("4.8289044083598185"),
+        "coefficient_beta": Decimal("-4.1227205735809977E-7"),
+        "coefficient_std_err": Decimal("2.2400351172857933E-7"),
+        "diff_beta": Decimal("-3.0852276446826045E-8"),
+        "diff_std_err": Decimal("1.9127917869614828E-7"),
+        "pvalue": Decimal("0.8720242831085296"),
+    }
+    values.update(overrides)
+    source = db.LdscPartitionedHeritabilityRecord(
+        job_id=job.job_id,
+        schema_configuration_version_id=schema.id,
+        target_profile_version_id=version.id,
+        source_record_number=1,
+        source_line=1,
+        batch_number=1,
+        **values,
+    )
+    session.add(source)
+    session.flush()
+    if register_job:
+        context.service.register_job(
+            collection_id=context.collection.id,
+            analysis_run_id=context.run.id,
+            job_id=job.job_id,
+        )
+    return source
+
+
+def heritability_link(context, source):
+    return context.service.link_ldsc_heritability(
+        collection_id=context.collection.id,
+        analysis_run_id=context.run.id,
+        source_record_id=source.id,
+    )
+
+
+def test_heritability_links_supplied_phenotype(context):
+    from app.models import scientific_relationship_models as models
+
+    source = make_heritability_relationship_source(context)
+    result = heritability_link(context, source)
+    phenotype = context.session.get(
+        models.ScientificPhenotype, result.phenotype_id
+    )
+    assert phenotype.identifier == source.phenotype
+    assert phenotype.namespace == "client_results_label"
+    assert source.biosample is None
+
+
+def test_heritability_link_is_idempotent_without_commits(context):
+    source = make_heritability_relationship_source(context)
+    with patch.object(
+        context.session, "commit",
+        side_effect=AssertionError("Service must not commit"),
+    ):
+        first = heritability_link(context, source)
+        second = heritability_link(context, source)
+    assert first.id == second.id
+
+
+def test_heritability_contexts_remain_separate_observations(context):
+    first_source = make_heritability_relationship_source(context)
+    second_source = make_heritability_relationship_source(
+        context, ancestry="Mixed", tissue="liver", biosample="liver",
+    )
+    first = heritability_link(context, first_source)
+    second = heritability_link(context, second_source)
+    assert first.phenotype_id == second.phenotype_id
+    assert first.source_record_id != second.source_record_id
+    assert first_source.biosample is None
+    assert second_source.biosample == "liver"
+
+
+def test_heritability_requires_explicit_job_membership(context):
+    source = make_heritability_relationship_source(context, register_job=False)
+    with pytest.raises(
+        ScientificRelationshipIntegrityError, match="explicitly registered"
+    ):
+        heritability_link(context, source)
+
+
+def test_heritability_rejects_wrong_target_lineage(context):
+    source = make_heritability_relationship_source(context)
+    version = context.session.get(
+        TargetProfileVersionModel, source.target_profile_version_id
+    )
+    version.target_kind = "huge_common"
+    context.session.flush()
+    with pytest.raises(
+        ScientificRelationshipIntegrityError, match="lineage"
+    ):
+        heritability_link(context, source)
+
+
+def test_viewer_cannot_link_heritability(context):
+    source = make_heritability_relationship_source(context)
+    service = ScientificRelationshipService(
+        context.session, Principal(sub=context.actor, role="VIEWER")
+    )
+    with pytest.raises(HTTPException) as error:
+        service.link_ldsc_heritability(
+            collection_id=context.collection.id,
+            analysis_run_id=context.run.id,
+            source_record_id=source.id,
+        )
+    assert error.value.status_code == 403

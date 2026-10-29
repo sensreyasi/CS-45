@@ -18,6 +18,7 @@ from app.schemas.scientific_relationship import (
     ScientificBurdenPage,
     ScientificGeneOverview,
     ScientificLdscCorrelationPage,
+    ScientificLdscHeritabilityPage,
     ScientificNearestGenePage,
     ScientificObservationPage,
     ScientificWesPage,
@@ -283,6 +284,51 @@ def get_ldsc_correlations(
         other_phenotype=other_phenotype,
         ancestry=ancestry,
         project=project,
+        limit=limit,
+        offset=offset,
+    )
+
+@router.get(
+    "/collections/{collection_id}/analyses/{analysis_run_id}/ldsc-heritability",
+    response_model=ScientificLdscHeritabilityPage,
+    summary="Read LDSC partitioned-heritability evidence",
+)
+def get_ldsc_heritability(
+    collection_id: UUID,
+    analysis_run_id: UUID,
+    phenotype: str | None = Query(
+        default=None, min_length=1, max_length=255, pattern=r".*\S.*"
+    ),
+    annotation: str | None = Query(
+        default=None, min_length=1, max_length=255, pattern=r".*\S.*"
+    ),
+    tissue: str | None = Query(
+        default=None, min_length=1, max_length=255, pattern=r".*\S.*"
+    ),
+    biosample: str | None = Query(
+        default=None, min_length=1, max_length=255, pattern=r".*\S.*"
+    ),
+    ancestry: str | None = Query(
+        default=None, min_length=1, max_length=255, pattern=r".*\S.*"
+    ),
+    biosample_missing: bool | None = Query(default=None),
+    limit: int = Query(default=20, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    principal: Principal = Depends(get_current_principal),
+    reader: ScientificRelationshipReader = Depends(
+        get_scientific_relationship_reader
+    ),
+):
+    return reader.get_ldsc_heritability_page(
+        principal,
+        collection_id=collection_id,
+        analysis_run_id=analysis_run_id,
+        phenotype=phenotype,
+        annotation=annotation,
+        tissue=tissue,
+        biosample=biosample,
+        ancestry=ancestry,
+        biosample_missing=biosample_missing,
         limit=limit,
         offset=offset,
     )

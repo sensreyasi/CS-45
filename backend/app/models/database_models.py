@@ -1788,3 +1788,59 @@ class LdscGeneticCorrelationRecord(TypedSourceRowMixin, Base):
             name="ck_ldsc_gc_project",
         ),
     )
+
+
+class LdscPartitionedHeritabilityRecord(TypedSourceRowMixin, Base):
+    """One supplied LDSC annotation-context heritability observation."""
+
+    __tablename__ = "target_ldsc_partitioned_heritability"
+
+    phenotype = Column(Text, nullable=False)
+    annotation = Column(Text, nullable=False)
+    tissue = Column(Text, nullable=False)
+    biosample = Column(Text, nullable=True)
+    ancestry = Column(Text, nullable=False)
+
+    snps = Column(Numeric(), nullable=False)
+    h2_beta = Column(Numeric(), nullable=False)
+    h2_std_err = Column(Numeric(), nullable=False)
+    enrichment_beta = Column(Numeric(), nullable=False)
+    enrichment_std_err = Column(Numeric(), nullable=False)
+    coefficient_beta = Column(Numeric(), nullable=False)
+    coefficient_std_err = Column(Numeric(), nullable=False)
+    diff_beta = Column(Numeric(), nullable=False)
+    diff_std_err = Column(Numeric(), nullable=False)
+    pvalue = Column(Numeric(), nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "job_id", "source_record_number",
+            name="uq_ldsc_ph_job_record",
+        ),
+        CheckConstraint(
+            "source_record_number >= 1", name="ck_ldsc_ph_record",
+        ),
+        CheckConstraint(
+            "source_line IS NULL OR source_line >= 1",
+            name="ck_ldsc_ph_line",
+        ),
+        CheckConstraint(
+            "batch_number >= 1", name="ck_ldsc_ph_batch",
+        ),
+        CheckConstraint(
+            "char_length(trim(phenotype)) > 0",
+            name="ck_ldsc_ph_phenotype",
+        ),
+        CheckConstraint(
+            "char_length(trim(annotation)) > 0",
+            name="ck_ldsc_ph_annotation",
+        ),
+        CheckConstraint(
+            "char_length(trim(tissue)) > 0",
+            name="ck_ldsc_ph_tissue",
+        ),
+        CheckConstraint(
+            "char_length(trim(ancestry)) > 0",
+            name="ck_ldsc_ph_ancestry",
+        ),
+    )

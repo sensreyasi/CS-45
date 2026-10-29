@@ -60,7 +60,26 @@ LDSC_GENETIC_CORRELATION_FIELDS = {
     "pValue": ("pvalue", "decimal", True),
 }
 
+LDSC_PARTITIONED_HERITABILITY_FIELDS = {
+    "phenotype": ("phenotype", "text", True),
+    "annotation": ("annotation", "text", True),
+    "tissue": ("tissue", "text", True),
+    "biosample": ("biosample", "text", False),
+    "ancestry": ("ancestry", "text", True),
+    "SNPs": ("snps", "decimal", True),
+    "h2_beta": ("h2_beta", "decimal", True),
+    "h2_stdErr": ("h2_std_err", "decimal", True),
+    "enrichment_beta": ("enrichment_beta", "decimal", True),
+    "enrichment_stdErr": ("enrichment_std_err", "decimal", True),
+    "coefficient_beta": ("coefficient_beta", "decimal", True),
+    "coefficient_stdErr": ("coefficient_std_err", "decimal", True),
+    "diff_beta": ("diff_beta", "decimal", True),
+    "diff_stdErr": ("diff_std_err", "decimal", True),
+    "pValue": ("pvalue", "decimal", True),
+}
+
 HUGE_FIELD_MAPS = {
+    "ldsc_partitioned_heritability": LDSC_PARTITIONED_HERITABILITY_FIELDS,
     "ldsc_genetic_correlation": LDSC_GENETIC_CORRELATION_FIELDS,
     "nearest_genes": NEAREST_GENE_FIELDS,
     "huge_common": COMMON_FIELDS,
