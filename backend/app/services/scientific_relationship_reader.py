@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 from app.auth.resource_policy import DatabaseAuthorizationPolicy
 from app.models import scientific_relationship_models as models
 from app.models.database_models import (
+    BurdenBinningRecord,
     ClusterTraitRecord,
     ClusterVariantTraitRecord,
     GeneAnnotationRecord,
@@ -532,6 +533,118 @@ class ScientificRelationshipReader:
             "ensembl_id": ensembl_id,
             "gene_symbol": gene_symbol,
             "resolution_method": resolution_method,
+            "total": int(total or 0),
+            "limit": limit,
+            "offset": offset,
+            "records": records,
+        }
+
+
+    def get_burden_page(
+        self, principal, *, collection_id, analysis_run_id,
+        ensembl_id=None, variant_identifier=None, transcript_id=None,
+        burden_bin_id=None, limit=20, offset=0,
+    ):
+        """Read source-authorized burden annotations with exact statistics."""
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise ValueError("limit must be between 1 and 200")
+        if type(offset) is not int or offset < 0:
+            raise ValueError("offset must be non-negative")
+
+        filters = {
+            "ensembl_id": ensembl_id,
+            "variant_identifier": variant_identifier,
+            "transcript_id": transcript_id,
+            "burden_bin_id": burden_bin_id,
+        }
+        for name, value in filters.items():
+            if value is not None and (
+                not isinstance(value, str) or not value.strip()
+            ):
+                raise ValueError(f"{name} must be non-empty text")
+
+        collection_id = str(UUID(str(collection_id)))
+        analysis_run_id = str(UUID(str(analysis_run_id)))
+        allowed_jobs = self._authorized_jobs(
+            principal, collection_id, analysis_run_id
+        )
+
+        source = BurdenBinningRecord
+        link = models.ScientificBurdenBinningLink
+        gene = models.ScientificGene
+        variant = models.ScientificVariant
+        statement = (
+            select(
+                source,
+                gene.id.label("gene_id"),
+                gene.accession.label("ensembl_gene"),
+                variant.id.label("variant_id"),
+                variant.identifier.label("variant_identifier"),
+                variant.namespace.label("variant_namespace"),
+            )
+            .select_from(link)
+            .join(source, source.id == link.source_record_id)
+            .join(gene, gene.id == link.gene_id)
+            .join(variant, variant.id == link.variant_id)
+            .where(
+                link.collection_id == collection_id,
+                link.analysis_run_id == analysis_run_id,
+                source.job_id.in_(allowed_jobs),
+            )
+        )
+        if ensembl_id is not None:
+            statement = statement.where(
+                gene.namespace == "ensembl_gene", gene.accession == ensembl_id
+            )
+        if variant_identifier is not None:
+            statement = statement.where(variant.identifier == variant_identifier)
+        if transcript_id is not None:
+            statement = statement.where(source.transcript_id == transcript_id)
+        if burden_bin_id is not None:
+            statement = statement.where(source.burden_bin_id == burden_bin_id)
+
+        total = self.session.scalar(
+            select(func.count()).select_from(statement.subquery())
+        )
+        rows = self.session.execute(
+            statement.order_by(
+                source.job_id, source.source_record_number, source.id
+            ).limit(limit).offset(offset)
+        ).all()
+
+        records = []
+        for result in rows:
+            row = result[0]
+            values = {}
+            for column in source.__table__.columns:
+                if column.name in LINEAGE_COLUMNS:
+                    continue
+                value = getattr(row, column.name)
+                values[column.name] = (
+                    str(value) if isinstance(value, Decimal) else value
+                )
+            records.append({
+                "source_record_id": row.id,
+                "job_id": row.job_id,
+                "source_record_number": row.source_record_number,
+                "source_line": row.source_line,
+                "schema_configuration_version_id": row.schema_configuration_version_id,
+                "target_profile_version_id": row.target_profile_version_id,
+                "identities": {
+                    name: result._mapping[name]
+                    for name in (
+                        "gene_id", "ensembl_gene", "variant_id",
+                        "variant_identifier", "variant_namespace",
+                    )
+                },
+                "values": values,
+            })
+
+        return {
+            "collection_id": collection_id,
+            "analysis_run_id": analysis_run_id,
+            "target_kind": "burden_binning",
+            **filters,
             "total": int(total or 0),
             "limit": limit,
             "offset": offset,

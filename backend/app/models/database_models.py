@@ -1686,3 +1686,58 @@ class WesMaskRecord(Base):
             "passing_variants >= 0", name="ck_wes_masks_passing_variants",
         ),
     )
+
+
+class BurdenBinningRecord(TypedSourceRowMixin, Base):
+    """One supplied variant-gene-transcript burden-bin annotation."""
+
+    __tablename__ = "target_burden_binning"
+
+    variant_id = Column(Text, nullable=False)
+    ensembl_gene_id = Column(Text, nullable=False)
+    gene_symbol = Column(Text, nullable=False)
+    transcript_id = Column(Text, nullable=False)
+    impact = Column(Text, nullable=False)
+    burden_bin_id = Column(Text, nullable=False)
+    datatype = Column(Text, nullable=False)
+    consequence_terms = Column(ARRAY(Text()), nullable=False)
+
+    polyphen2_hdiv_pred = Column(Text, nullable=True)
+    polyphen2_hvar_pred = Column(Text, nullable=True)
+    provean_pred = Column(Text, nullable=True)
+    sift_pred = Column(Text, nullable=True)
+    mutationtaster_pred = Column(Text, nullable=True)
+    lrt_pred = Column(Text, nullable=True)
+    metalr_pred = Column(Text, nullable=True)
+    fathmm_pred = Column(Text, nullable=True)
+    fathmm_mkl_coding_pred = Column(Text, nullable=True)
+    metasvm_pred = Column(Text, nullable=True)
+    protein_change = Column(Text, nullable=True)
+    lof = Column(Text, nullable=True)
+
+    eigen_pc_raw_coding_rankscore = Column(Numeric(), nullable=True)
+    dann_rankscore = Column(Numeric(), nullable=True)
+    vest4_rankscore = Column(Numeric(), nullable=True)
+    cadd_raw_rankscore = Column(Numeric(), nullable=True)
+    mcap_score = Column(Numeric(), nullable=True)
+    gnomad_genomes_popmax_af = Column(Numeric(), nullable=True)
+    maf = Column(Numeric(), nullable=True)
+
+    record_fields_present = Column(ARRAY(Text()), nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "job_id", "source_record_number",
+            name="uq_burden_binning_job_record",
+        ),
+        CheckConstraint(
+            "source_record_number >= 1", name="ck_burden_binning_record",
+        ),
+        CheckConstraint(
+            "source_line IS NULL OR source_line >= 1",
+            name="ck_burden_binning_line",
+        ),
+        CheckConstraint(
+            "batch_number >= 1", name="ck_burden_binning_batch",
+        ),
+    )

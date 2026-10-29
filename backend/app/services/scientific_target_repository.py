@@ -8,6 +8,7 @@ from sqlalchemy import Numeric, select
 from sqlalchemy.orm import Session
 
 from app.models.database_models import (
+    BurdenBinningRecord,
     ClusterTraitRecord,
     ClusterVariantTraitRecord,
     GeneAnnotationRecord,
@@ -30,6 +31,7 @@ from app.services.typed_batch_writer_contract import (
 )
 
 TARGET_MODELS = {
+    "burden_binning": BurdenBinningRecord,
     "wes": WesGeneRecord,
     "nearest_genes": NearestGeneRecord,
     "gene_annotations": GeneAnnotationRecord,

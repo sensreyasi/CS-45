@@ -874,3 +874,59 @@ class ScientificWesLink(ScientificIdentityMixin, Base):
         ),
         Index("ix_sci_wes_mapping", "gene_mapping_link_id"),
     )
+
+
+class ScientificBurdenBinningLink(ScientificIdentityMixin, Base):
+    """Gene-variant evidence backed by a supplied burden annotation."""
+
+    __tablename__ = "scientific_burden_binning_links"
+
+    collection_id = Column(UUID(as_uuid=False), nullable=False)
+    analysis_run_id = Column(UUID(as_uuid=False), nullable=False)
+    source_record_id = Column(
+        BigInteger,
+        ForeignKey("target_burden_binning.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    gene_id = Column(UUID(as_uuid=False), nullable=False)
+    variant_id = Column(UUID(as_uuid=False), nullable=False)
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["collection_id", "analysis_run_id"],
+            ["scientific_analysis_runs.collection_id", "scientific_analysis_runs.id"],
+            ondelete="RESTRICT",
+            name="fk_sci_burden_run",
+        ),
+        ForeignKeyConstraint(
+            ["collection_id", "gene_id"],
+            ["scientific_genes.collection_id", "scientific_genes.id"],
+            ondelete="RESTRICT",
+            name="fk_sci_burden_gene",
+        ),
+        ForeignKeyConstraint(
+            ["collection_id", "variant_id"],
+            ["scientific_variants.collection_id", "scientific_variants.id"],
+            ondelete="RESTRICT",
+            name="fk_sci_burden_variant",
+        ),
+        UniqueConstraint(
+            "collection_id",
+            "analysis_run_id",
+            "source_record_id",
+            name="uq_sci_burden_source",
+        ),
+        Index("ix_sci_burden_source", "source_record_id"),
+        Index(
+            "ix_sci_burden_gene",
+            "collection_id",
+            "analysis_run_id",
+            "gene_id",
+        ),
+        Index(
+            "ix_sci_burden_variant",
+            "collection_id",
+            "analysis_run_id",
+            "variant_id",
+        ),
+    )

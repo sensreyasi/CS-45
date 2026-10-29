@@ -88,3 +88,20 @@ class ScientificWesPage(BaseModel):
     limit: int = Field(ge=1, le=200)
     offset: int = Field(ge=0)
     records: list[ScientificWesObservation]
+
+class ScientificBurdenObservation(ScientificObservation):
+    values: dict[str, str | int | float | bool | list[str] | None]
+
+
+class ScientificBurdenPage(BaseModel):
+    collection_id: UUID
+    analysis_run_id: UUID
+    target_kind: Literal["burden_binning"]
+    ensembl_id: str | None
+    variant_identifier: str | None
+    transcript_id: str | None
+    burden_bin_id: str | None
+    total: int = Field(ge=0)
+    limit: int = Field(ge=1, le=200)
+    offset: int = Field(ge=0)
+    records: list[ScientificBurdenObservation]

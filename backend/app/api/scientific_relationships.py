@@ -15,6 +15,7 @@ from app.database.connection import get_db
 from app.schemas.scientific_relationship import (
     ResultsKind,
     ScientificAnnotationPage,
+    ScientificBurdenPage,
     ScientificGeneOverview,
     ScientificNearestGenePage,
     ScientificObservationPage,
@@ -203,6 +204,45 @@ def get_wes_observations(
         ensembl_id=ensembl_id,
         gene_symbol=gene_symbol,
         resolution_method=resolution_method,
+        limit=limit,
+        offset=offset,
+    )
+
+@router.get(
+    "/collections/{collection_id}/analyses/{analysis_run_id}/burden-binning",
+    response_model=ScientificBurdenPage,
+    summary="Read burden-bin annotation evidence",
+)
+def get_burden_observations(
+    collection_id: UUID,
+    analysis_run_id: UUID,
+    ensembl_id: str | None = Query(
+        default=None, min_length=1, max_length=255, pattern=r"^\S+$"
+    ),
+    variant_identifier: str | None = Query(
+        default=None, min_length=1, max_length=1024, pattern=r"^\S+$"
+    ),
+    transcript_id: str | None = Query(
+        default=None, min_length=1, max_length=255, pattern=r"^\S+$"
+    ),
+    burden_bin_id: str | None = Query(
+        default=None, min_length=1, max_length=255, pattern=r"^\S+$"
+    ),
+    limit: int = Query(default=20, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    principal: Principal = Depends(get_current_principal),
+    reader: ScientificRelationshipReader = Depends(
+        get_scientific_relationship_reader
+    ),
+):
+    return reader.get_burden_page(
+        principal,
+        collection_id=collection_id,
+        analysis_run_id=analysis_run_id,
+        ensembl_id=ensembl_id,
+        variant_identifier=variant_identifier,
+        transcript_id=transcript_id,
+        burden_bin_id=burden_bin_id,
         limit=limit,
         offset=offset,
     )

@@ -12,6 +12,7 @@ from sqlalchemy import select
 from app.auth.resource_policy import DatabaseAuthorizationPolicy
 from app.models import scientific_relationship_models as models
 from app.models.database_models import (
+    BurdenBinningRecord,
     ClusterTraitRecord,
     ClusterVariantTraitRecord,
     GeneAnnotationRecord,
@@ -635,6 +636,78 @@ class ScientificRelationshipService:
             analysis_run_id=run.id,
             source_record_id=row.id,
             **values,
+        )
+        self.session.add(link)
+        self.session.flush()
+        return link
+
+
+    def link_burden_observation(
+        self, *, collection_id, analysis_run_id, source_record_id,
+    ):
+        """Link an authorized burden observation using supplied identities."""
+        run = self._owned_run(collection_id, analysis_run_id)
+        if type(source_record_id) is not int or source_record_id < 1:
+            raise ValueError("source_record_id must be positive")
+
+        row = self.session.get(BurdenBinningRecord, source_record_id)
+        if row is None:
+            raise HTTPException(
+                status_code=404, detail="Source observation not found"
+            )
+        self._source_member(run, row, "burden_binning")
+
+        accession = _nonblank(row.ensembl_gene_id, "ensembl_gene_id")
+        gene = self._get_or_create(
+            models.ScientificGene,
+            collection_id=run.collection_id,
+            namespace="ensembl_gene",
+            accession=accession,
+        )
+        self._get_or_create(
+            models.ScientificGeneIdentifier,
+            collection_id=run.collection_id,
+            gene_id=gene.id,
+            namespace="ensembl_gene",
+            identifier=accession,
+        )
+        self._get_or_create(
+            models.ScientificGeneIdentifier,
+            collection_id=run.collection_id,
+            gene_id=gene.id,
+            namespace="client_gene_symbol",
+            identifier=_nonblank(row.gene_symbol, "gene_symbol"),
+        )
+        variant = self._get_or_create(
+            models.ScientificVariant,
+            collection_id=run.collection_id,
+            namespace=f"burden_run:{run.id}:varId",
+            identifier=_nonblank(row.variant_id, "variant_id"),
+        )
+
+        existing = self.session.scalar(
+            select(models.ScientificBurdenBinningLink).filter_by(
+                collection_id=run.collection_id,
+                analysis_run_id=run.id,
+                source_record_id=row.id,
+            )
+        )
+        if existing is not None:
+            if (
+                existing.gene_id != gene.id
+                or existing.variant_id != variant.id
+            ):
+                raise ScientificRelationshipIntegrityError(
+                    "Existing burden link has different scientific identities"
+                )
+            return existing
+
+        link = models.ScientificBurdenBinningLink(
+            collection_id=run.collection_id,
+            analysis_run_id=run.id,
+            source_record_id=row.id,
+            gene_id=gene.id,
+            variant_id=variant.id,
         )
         self.session.add(link)
         self.session.flush()

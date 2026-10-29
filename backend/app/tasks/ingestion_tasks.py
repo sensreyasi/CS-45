@@ -710,7 +710,7 @@ def _run_ingestion_job(
                     batch_size=BATCH_SIZE,
                 )
             elif (
-                version.target_kind in HUGE_FIELD_MAPS
+                version.target_kind in {*HUGE_FIELD_MAPS, "burden_binning"}
                 and source_format in {"json", "ndjson"}
             ):
                 process_scientific_ndjson(

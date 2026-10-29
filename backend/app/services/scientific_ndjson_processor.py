@@ -7,6 +7,7 @@ from pathlib import Path
 from sqlalchemy import select
 
 from app.models.database_models import IngestionJob, JobCheckpoint
+from app.services.burden_binning_mapper import map_burden_record
 from app.services.huge_ndjson_mapper import HUGE_FIELD_MAPS, map_huge_record
 from app.services.scientific_batch_service import stage_scientific_batch
 from app.services.target_profile_repository import TargetProfileRepository
@@ -59,7 +60,7 @@ def process_scientific_ndjson(
 
     version = TargetProfileRepository(session).get_job_version(job_id)
     if (
-        version.target_kind not in HUGE_FIELD_MAPS
+        version.target_kind not in {*HUGE_FIELD_MAPS, "burden_binning"}
         or version.source_format.upper() != "NDJSON"
     ):
         raise ValueError("Unsupported scientific NDJSON profile")
@@ -131,12 +132,20 @@ def process_scientific_ndjson(
                     }],
                 )
             else:
-                result = map_huge_record(
-                    record,
-                    target_kind=target_kind,
-                    source_record_number=record_number,
-                    source_line=source_line,
-                )
+                if target_kind == "burden_binning":
+                    result = map_burden_record(
+                        record,
+                        source_record_number=record_number,
+                        source_line=source_line,
+                        raw_line=line,
+                    )
+                else:
+                    result = map_huge_record(
+                        record,
+                        target_kind=target_kind,
+                        source_record_number=record_number,
+                        source_line=source_line,
+                    )
 
             if isinstance(result, TypedBatchRecord):
                 accepted.append(result)

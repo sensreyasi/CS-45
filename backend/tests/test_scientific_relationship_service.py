@@ -1089,3 +1089,158 @@ def test_wes_does_not_silently_replace_existing_resolution(context):
         ScientificRelationshipIntegrityError, match="different resolution"
     ):
         wes_link(context, source, evidence)
+
+
+def make_burden_relationship_source(context, *, register_job=True, **overrides):
+    from app.models import database_models as db
+
+    placeholder = make_results_source(
+        context, "gene_summary", register_job=False
+    )
+    session = context.session
+    job = session.get(db.IngestionJob, placeholder.job_id)
+    schema = session.get(
+        db.SchemaConfigurationVersion, job.schema_configuration_version_id
+    )
+    version = session.get(
+        db.TargetProfileVersionModel, job.target_profile_version_id
+    )
+    session.delete(placeholder)
+    session.flush()
+
+    schema.format = "NDJSON"
+    schema.delimiter = None
+    schema.has_header = False
+    version.target_kind = "burden_binning"
+    version.source_format = "NDJSON"
+    job.file_asset.source_format = "ndjson"
+    job.file_asset.parser_version = "ndjson-v1"
+
+    values = {
+        "variant_id": "1:1247494:A:G",
+        "ensembl_gene_id": "ENSG00000131584",
+        "gene_symbol": "ACAP3",
+        "transcript_id": "ENST-test",
+        "impact": "MODERATE",
+        "burden_bin_id": "0of5_1pct",
+        "datatype": "TOPMed",
+        "consequence_terms": ["missense_variant"],
+        "record_fields_present": [
+            "varId", "geneId", "geneSymbol", "transcriptId",
+            "impact", "burdenBinId", "datatype", "consequenceTerms",
+        ],
+    }
+    values.update(overrides)
+    source = db.BurdenBinningRecord(
+        job_id=job.job_id,
+        schema_configuration_version_id=schema.id,
+        target_profile_version_id=version.id,
+        source_record_number=1,
+        source_line=1,
+        batch_number=1,
+        **values,
+    )
+    session.add(source)
+    session.flush()
+    if register_job:
+        context.service.register_job(
+            collection_id=context.collection.id,
+            analysis_run_id=context.run.id,
+            job_id=job.job_id,
+        )
+    return source
+
+
+def burden_link(context, source):
+    return context.service.link_burden_observation(
+        collection_id=context.collection.id,
+        analysis_run_id=context.run.id,
+        source_record_id=source.id,
+    )
+
+
+def test_burden_reuses_supplied_ensembl_identity(context):
+    evidence = gene_evidence(context)
+    source = make_burden_relationship_source(context)
+    result = burden_link(context, source)
+    assert result.gene_id == evidence.gene_id
+
+
+def test_burden_link_is_idempotent_without_commits(context):
+    source = make_burden_relationship_source(context)
+    with patch.object(
+        context.session, "commit",
+        side_effect=AssertionError("Service must not commit"),
+    ):
+        first = burden_link(context, source)
+        second = burden_link(context, source)
+    assert first.id == second.id
+
+
+def test_burden_requires_explicit_job_membership(context):
+    source = make_burden_relationship_source(context, register_job=False)
+    with pytest.raises(
+        ScientificRelationshipIntegrityError, match="explicitly registered"
+    ):
+        burden_link(context, source)
+
+
+def test_burden_rejects_wrong_target_lineage(context):
+    source = make_burden_relationship_source(context)
+    version = context.session.get(
+        TargetProfileVersionModel, source.target_profile_version_id
+    )
+    version.target_kind = "huge_common"
+    context.session.flush()
+    with pytest.raises(
+        ScientificRelationshipIntegrityError, match="lineage"
+    ):
+        burden_link(context, source)
+
+
+def test_burden_same_symbol_does_not_merge_different_ensembl_genes(context):
+    first = burden_link(context, make_burden_relationship_source(context))
+    second = burden_link(
+        context,
+        make_burden_relationship_source(
+            context, ensembl_gene_id="ENSG00000230928"
+        ),
+    )
+    assert first.gene_id != second.gene_id
+    assert first.variant_id == second.variant_id
+
+
+def test_burden_transcript_observations_remain_separate(context):
+    first = burden_link(context, make_burden_relationship_source(context))
+    second = burden_link(
+        context,
+        make_burden_relationship_source(context, transcript_id="ENST-other"),
+    )
+    assert first.gene_id == second.gene_id
+    assert first.variant_id == second.variant_id
+    assert first.source_record_id != second.source_record_id
+
+
+def test_burden_variant_is_not_automatically_merged_with_nearest_gene(context):
+    burden_source = make_burden_relationship_source(context)
+    nearest_source = make_nearest_gene_source(
+        context, variant_id=burden_source.variant_id
+    )
+    burden = burden_link(context, burden_source)
+    nearest = nearest_gene_link(context, nearest_source)
+    assert burden.gene_id == nearest.gene_id
+    assert burden.variant_id != nearest.variant_id
+
+
+def test_viewer_cannot_link_burden_observations(context):
+    source = make_burden_relationship_source(context)
+    service = ScientificRelationshipService(
+        context.session, Principal(sub=context.actor, role="VIEWER")
+    )
+    with pytest.raises(HTTPException) as error:
+        service.link_burden_observation(
+            collection_id=context.collection.id,
+            analysis_run_id=context.run.id,
+            source_record_id=source.id,
+        )
+    assert error.value.status_code == 403
