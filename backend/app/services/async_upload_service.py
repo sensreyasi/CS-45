@@ -221,6 +221,8 @@ def create_and_queue_ingestion(
             dataset is not None
             and schema_configuration_version_id
             is None
+            and target_profile_version_id
+            is None
         ):
             existing_job = (
                 _find_completed_duplicate_job(
