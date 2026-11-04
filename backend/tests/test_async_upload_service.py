@@ -371,6 +371,7 @@ def test_authenticated_subject_becomes_dataset_owner():
         schema_configuration_version_id=(
             schema_version_id
         ),
+        target_profile_version_id=None,
     )
 
     create_dataset.assert_called_once_with(
@@ -382,3 +383,68 @@ def test_authenticated_subject_becomes_dataset_owner():
         ),
         owner_sub="w8-test-admin-01",
     )
+
+
+def test_target_profile_is_pinned_before_queueing():
+    database_session = Mock()
+    database_session.scalars.return_value.first.return_value = None
+    ingestion_job = SimpleNamespace(status="received")
+    database_session.get.return_value = ingestion_job
+
+    target_profile_version_id = uuid4()
+    target_profile_binder = Mock()
+
+    with patch(
+        "app.services.async_upload_service."
+        "_find_existing_dataset",
+        return_value=None,
+    ), patch(
+        "app.services.async_upload_service."
+        "_find_dataset_version",
+        return_value=None,
+    ), patch(
+        "app.services.async_upload_service."
+        "create_dataset",
+        return_value=SimpleNamespace(id=10),
+    ), patch(
+        "app.services.async_upload_service."
+        "create_file_asset",
+        return_value=SimpleNamespace(id=20),
+    ), patch(
+        "app.services.async_upload_service."
+        "create_dataset_version",
+        return_value=SimpleNamespace(id=30),
+    ), patch(
+        "app.services.async_upload_service."
+        "attach_file_provenance",
+    ), patch(
+        "app.services.async_upload_service."
+        "create_ingestion_job",
+    ) as create_job, patch(
+        "app.services.async_upload_service."
+        "process_ingestion_job.delay",
+    ) as queue_task:
+        result = create_and_queue_ingestion(
+            database_session=database_session,
+            original_filename="sample.csv",
+            stored_filename="raw/sample.csv",
+            file_size=123,
+            checksum_sha256="a" * 64,
+            target_profile_version_id=(
+                target_profile_version_id
+            ),
+            target_profile_binder=target_profile_binder,
+        )
+
+    assert result.status == "queued"
+    create_job.assert_called_once()
+    assert create_job.call_args.kwargs["status"] == "received"
+
+    target_profile_binder.bind_job_version.assert_called_once_with(
+        result.job_id,
+        target_profile_version_id,
+    )
+
+    assert ingestion_job.status == "queued"
+    database_session.commit.assert_called()
+    queue_task.assert_called_once_with(result.job_id)
