@@ -56,6 +56,16 @@ from app.services.storage_service import (
     LocalStorageService,
     StorageError,
 )
+from app.services.target_profile_contract import (
+    TargetProfileInactiveError,
+    TargetProfileNotFoundError,
+    TargetProfilePersistenceError,
+    TargetProfileUploadService,
+)
+from app.services.target_profile_repository_adapter import (
+    TargetProfileRepositoryUnavailableError,
+    build_target_profile_adapter,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +73,16 @@ router = APIRouter(
     prefix="/api/files",
     tags=["files"],
 )
+
+
+def get_target_profile_upload_reader(
+    database_session: Session = Depends(get_db),
+) -> TargetProfileUploadService | None:
+    """Return the concrete adapter when the database branch is present."""
+    try:
+        return build_target_profile_adapter(database_session)
+    except TargetProfileRepositoryUnavailableError:
+        return None
 
 
 def get_storage_service() -> StorageBackend:
@@ -136,9 +156,16 @@ def get_storage_service() -> StorageBackend:
                 "Unsupported upload content type"
             )
         },
+        404: {
+            "description": (
+                "Selected schema configuration or target profile "
+                "is unavailable"
+            )
+        },
         409: {
             "description": (
-                "Selected schema configuration is inactive"
+                "Selected schema configuration or target profile "
+                "is inactive"
             )
         },
         422: {
@@ -148,8 +175,8 @@ def get_storage_service() -> StorageBackend:
         },
         503: {
             "description": (
-                "Storage or ingestion queue is "
-                "unavailable"
+                "Storage, target-profile persistence, "
+                "or ingestion queue is unavailable"
             )
         },
     },
@@ -163,6 +190,9 @@ async def upload_file(
     schema_configuration_version_id: UUID | None = Form(
         default=None
     ),
+    target_profile_version_id: UUID | None = Form(
+        default=None
+    ),
     database_session: Session = Depends(get_db),
     principal: Principal = Depends(
         require_principal_role("ADMIN")
@@ -170,8 +200,39 @@ async def upload_file(
     storage_service: StorageBackend = Depends(
         get_storage_service
     ),
+    target_profile_reader: TargetProfileUploadService | None = Depends(
+        get_target_profile_upload_reader
+    ),
 ):
     parsed_validation_config = None
+
+    if target_profile_version_id is not None:
+        if target_profile_reader is None:
+            raise HTTPException(
+                status_code=503,
+                detail="Target profile persistence is unavailable",
+            )
+
+        try:
+            target_profile_reader.resolve_active_version_for_upload(
+                principal.sub,
+                target_profile_version_id,
+            )
+        except TargetProfileNotFoundError as error:
+            raise HTTPException(
+                status_code=404,
+                detail="Target profile not found",
+            ) from error
+        except TargetProfileInactiveError as error:
+            raise HTTPException(
+                status_code=409,
+                detail="Target profile is inactive",
+            ) from error
+        except TargetProfilePersistenceError as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Target profile persistence is unavailable",
+            ) from error
 
     if (
         validation_config is not None
@@ -294,6 +355,10 @@ async def upload_file(
             schema_configuration_version_id=(
                 schema_configuration_version_id
             ),
+            target_profile_version_id=(
+                target_profile_version_id
+            ),
+            target_profile_binder=target_profile_reader,
             storage_service=storage_service,
             subject=principal.sub,
             scope_reader=scope_reader,
@@ -327,6 +392,24 @@ async def upload_file(
         raise HTTPException(
             status_code=404,
             detail="Schema configuration not found",
+        ) from error
+
+    except TargetProfileNotFoundError as error:
+        raise HTTPException(
+            status_code=404,
+            detail="Target profile not found",
+        ) from error
+
+    except TargetProfileInactiveError as error:
+        raise HTTPException(
+            status_code=409,
+            detail="Target profile is inactive",
+        ) from error
+
+    except TargetProfilePersistenceError as error:
+        raise HTTPException(
+            status_code=503,
+            detail="Target profile persistence is unavailable",
         ) from error
 
     except Exception as error:
