@@ -6,13 +6,13 @@ Sreya owns the user-facing production path:
 
 Login → select immutable target profile/version → upload → monitor progress → inspect typed accepted records and rejection reasons → retry failed jobs safely.
 
-This branch builds on PR #48 and completes the API/UI pieces that can be implemented before the concrete target-profile/PostgreSQL repository is available.
+This branch builds on PR #48 and completes Sreya's API/UI integration surface.
 
 ## Implemented
 
 ### Authentication UI integration
 
-The browser workflow now integrates against Diksha's published local-auth contract:
+The browser workflow integrates against Diksha's published local-auth contract:
 
 - POST /api/auth/login
 - bearer session token
@@ -20,8 +20,6 @@ The browser workflow now integrates against Diksha's published local-auth contra
 - session restoration for the current browser tab
 - explicit logout
 - automatic logout on local expiry or HTTP 401
-
-The UI no longer requires a user to manually paste a bearer token. A hidden compatibility field remains only to avoid breaking the existing browser request helper/tests.
 
 ### Target profile/version selection
 
@@ -50,7 +48,7 @@ Failed jobs expose a Retry action that calls:
 
 - POST /api/v1/ingestions/{job_id}/retry
 
-The retry API already preserves the stored job configuration through the existing retry service. The final target-profile-version preservation must be verified once the database column/repository is merged.
+The final target-profile-version preservation must be verified against the concrete database repository.
 
 ### Typed accepted results
 
@@ -58,16 +56,14 @@ The UI displays accepted typed target records using:
 
 - GET /api/v1/ingestions/{job_id}/target-records?limit=&offset=
 
-The API response is now explicitly paginated with:
+The response is paginated with:
 
 - total
 - limit
 - offset
 - records
 
-The current contract adapter still loads through TargetRecordReader and slices the returned collection. Mayur's concrete repository should implement database-side bounded pagination when it replaces the protocol adapter.
-
-## Test coverage added
+## Test coverage
 
 backend/tests/test_w11_sreya_complete_workflow.py verifies:
 
@@ -76,45 +72,51 @@ backend/tests/test_w11_sreya_complete_workflow.py verifies:
 - login/profile/retry/typed-result UI controls;
 - browser use of auth, target-profile, retry and typed-result APIs.
 
-Existing Week 10 target-profile tests remain applicable.
+The Week 10 target-profile upload authentication regression was also corrected so the tests override the verified ADMIN principal rather than relying on a stale bearer token.
 
 ## External integration status
 
-### Blocking dependency — Mayur target database
+### Mayur target database — implementation now available on branch
 
-At the time this branch was prepared, comparing:
+The earlier handover recorded Mayur's branch as empty. That is no longer true.
+
+Current comparison of:
 
 feature/mayur-w10-target-database
 
-against main showed **0 commits ahead / 0 changed files**.
+against main shows **5 commits ahead** and includes:
 
-Therefore the following cannot honestly be completed by Sreya alone yet:
+- target profile and immutable version database models;
+- target_profile_version_id on ingestion_jobs;
+- target-profile repository with active-version resolution and immutable job binding;
+- typed scientific target tables/repository;
+- bounded scientific result reader;
+- skipped-record persistence and counters;
+- database tests and Alembic migrations.
 
-1. replacing get_target_profile_reader() with a real SQLAlchemy repository;
-2. replacing get_target_record_reader() with the real typed PostgreSQL repository;
-3. persisting target_profile_version_id on ingestion_jobs;
-4. verifying retry preserves the stored immutable target-profile version in PostgreSQL;
-5. proving typed target rows through the final database-backed path.
+This removes the earlier "repository does not exist" blocker.
 
-These are hard dependencies on Mayur's database/schema/repository deliverable.
+However, that work is still on Mayur's separate branch and is not yet part of Sreya's PR branch or main. Sreya should not copy or duplicate those database files into this PR because that would create conflicting ownership and merge history.
+
+### Remaining Sreya integration after Mayur's branch is merged/rebased
+
+1. replace get_target_profile_reader() with an adapter around Mayur's TargetProfileRepository;
+2. replace get_target_record_reader() with the authorized ScientificResultReader;
+3. pass target_profile_version_id through job creation and bind it before queueing;
+4. map Mayur's repository models into the frozen API contract without changing the public response shape;
+5. verify dataset-scoped visibility with Diksha's authorization policy;
+6. verify retries preserve the exact pinned target_profile_version_id even after deactivation;
+7. run the authenticated real-client-file production path and record evidence.
 
 ### Diksha authentication dependency
 
-Diksha's current auth work is available in PR #54 / feature/diksha-w10-local-auth.
+Diksha's backend authentication remains in PR #54 / feature/diksha-w10-local-auth.
 
-This branch integrates against that published API contract but does not duplicate Diksha's backend authentication implementation.
+This branch integrates against that published interface without duplicating her backend implementation.
 
-Required integration order:
+## Acceptance evidence required
 
-1. merge/rebase Diksha PR #54;
-2. merge/rebase Mayur target database/repository work;
-3. replace the safe 503 target-profile/target-record dependencies with concrete repository adapters;
-4. run the full authenticated real-file path;
-5. hand evidence to Yuze.
-
-## Acceptance evidence required after database merge
-
-Before calling the full Sreya task production-complete, verify:
+Before calling the Sreya task production-complete, verify:
 
 - login succeeds with a real database user;
 - logout/session expiry blocks protected operations;
@@ -129,6 +131,6 @@ Before calling the full Sreya task production-complete, verify:
 
 ## Current conclusion
 
-Sreya's API/UI integration surface is implemented and ready for the shared integration branch.
+Sreya's API/UI work is implemented.
 
-The remaining production blocker is not a missing Sreya UI/API contract: it is the absent concrete target-profile/typed-result PostgreSQL repository and ingestion-job target-profile persistence owned by the database integration work.
+The previous database-availability blocker is now reduced to an **integration-order blocker**: Mayur's concrete repository exists on a separate branch and must be merged/rebased with the API contract before Sreya can safely finish the production wiring and end-to-end evidence.
