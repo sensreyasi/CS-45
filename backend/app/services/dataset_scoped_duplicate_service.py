@@ -55,6 +55,26 @@ def _validate_subject(
     return subject
 
 
+def target_profile_versions_are_compatible(
+    *,
+    selected_version_id: UUID | str | None,
+    existing_version_id: UUID | str | None,
+) -> bool:
+    """Require exact immutable target-profile-version compatibility."""
+
+    selected = (
+        str(selected_version_id)
+        if selected_version_id is not None
+        else None
+    )
+    existing = (
+        str(existing_version_id)
+        if existing_version_id is not None
+        else None
+    )
+    return selected == existing
+
+
 def configuration_versions_are_compatible(
     *,
     selected_version_id: UUID | str | None,
@@ -172,6 +192,7 @@ def _find_duplicate_job(
     checksum_sha256: str,
     statuses: tuple[str, ...],
     schema_configuration_version_id: UUID | str | None = None,
+    target_profile_version_id: UUID | str | None = None,
 ) -> IngestionJob | None:
     if not _selected_configuration_is_active(
         database_session=database_session,
@@ -208,11 +229,27 @@ def _find_duplicate_job(
             None,
         )
 
-        if configuration_versions_are_compatible(
-            selected_version_id=(
-                schema_configuration_version_id
-            ),
-            existing_version_id=existing_version_id,
+        existing_target_profile_version_id = getattr(
+            job,
+            "target_profile_version_id",
+            None,
+        )
+
+        if (
+            configuration_versions_are_compatible(
+                selected_version_id=(
+                    schema_configuration_version_id
+                ),
+                existing_version_id=existing_version_id,
+            )
+            and target_profile_versions_are_compatible(
+                selected_version_id=(
+                    target_profile_version_id
+                ),
+                existing_version_id=(
+                    existing_target_profile_version_id
+                ),
+            )
         ):
             return job
 
@@ -227,6 +264,9 @@ def find_completed_duplicate_in_owner_scope(
     subject: str,
     scope_reader: DatasetScopeReader,
     schema_configuration_version_id: (
+        UUID | str | None
+    ) = None,
+    target_profile_version_id: (
         UUID | str | None
     ) = None,
 ) -> ScopedDuplicateResult:
@@ -256,6 +296,9 @@ def find_completed_duplicate_in_owner_scope(
         schema_configuration_version_id=(
             schema_configuration_version_id
         ),
+        target_profile_version_id=(
+            target_profile_version_id
+        ),
     )
 
     return ScopedDuplicateResult(
@@ -272,6 +315,9 @@ def find_reusable_duplicate_in_owner_scope(
     subject: str,
     scope_reader: DatasetScopeReader,
     schema_configuration_version_id: (
+        UUID | str | None
+    ) = None,
+    target_profile_version_id: (
         UUID | str | None
     ) = None,
 ) -> ScopedDuplicateResult:
@@ -303,6 +349,9 @@ def find_reusable_duplicate_in_owner_scope(
         statuses=REUSABLE_JOB_STATUSES,
         schema_configuration_version_id=(
             schema_configuration_version_id
+        ),
+        target_profile_version_id=(
+            target_profile_version_id
         ),
     )
 
