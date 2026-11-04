@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
@@ -30,6 +30,7 @@ from app.schemas.target_profile import (
 from app.services.target_profile_contract import (
     TargetProfileInactiveError,
     TargetProfileNotFoundError,
+    TargetProfilePersistenceError,
 )
 from app.services.typed_batch_writer_contract import (
     TypedBatchRecord,
@@ -176,6 +177,15 @@ class FakeTargetProfileReader:
     ) -> TargetProfileVersion:
         return version_resource()
 
+    def bind_job_version(
+        self,
+        job_id: UUID | str,
+        target_profile_version_id: UUID | str,
+    ) -> None:
+        raise TargetProfilePersistenceError(
+            "Target profile persistence is unavailable"
+        )
+
 
 class MissingUploadTargetProfileReader(
     FakeTargetProfileReader
@@ -211,17 +221,31 @@ class FakeTargetRecordReader:
     ) -> None:
         self.visible = visible
 
-    def list_job_target_records(
+    def get_page(
         self,
-        principal_sub: str,
+        principal: Principal,
         job_id: UUID,
-    ) -> list[TypedTargetRecord] | None:
+        *,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> dict:
         if (
             not self.visible
             or job_id != JOB_ID
         ):
-            return None
-        return [record_resource()]
+            raise HTTPException(
+                status_code=404,
+                detail="Ingestion job not found",
+            )
+
+        records = [record_resource()]
+        return {
+            "job_id": JOB_ID,
+            "total": len(records),
+            "limit": limit,
+            "offset": offset,
+            "records": records[offset : offset + limit],
+        }
 
 
 def contract_client(
@@ -608,7 +632,7 @@ def test_active_selection_waits_for_job_persistence():
     assert response.status_code == 503
     assert response.json() == {
         "detail": (
-            "Target profile job persistence is unavailable"
+            "Target profile persistence is unavailable"
         )
     }
 
