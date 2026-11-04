@@ -1,14 +1,16 @@
 # FastAPI intentionally uses dependency calls in parameter defaults.
 # ruff: noqa: B008
 
-"""Target-profile production API contract."""
+"""Target-profile production APIs backed by the concrete repository when present."""
 
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.orm import Session
 
 from app.auth.authorization_contract import Principal
 from app.auth.security import get_current_principal
+from app.database.connection import get_db
 from app.schemas.target_profile import (
     TargetProfile,
     TargetProfileListResponse,
@@ -17,7 +19,11 @@ from app.schemas.target_profile import (
 )
 from app.services.target_profile_contract import (
     TargetProfileReader,
-    TargetRecordReader,
+    TargetRecordPageReader,
+)
+from app.services.target_profile_repository_adapter import (
+    TargetProfileRepositoryUnavailableError,
+    build_target_profile_adapter,
 )
 
 router = APIRouter(tags=["target-profiles"])
@@ -30,20 +36,34 @@ def get_target_profile_principal(
     return principal
 
 
-def get_target_profile_reader() -> TargetProfileReader:
-    """Fail safely until the target-profile repository adapter is integrated."""
-    raise HTTPException(
-        status_code=503,
-        detail="Target profile repository is unavailable",
-    )
+def get_target_profile_reader(
+    database_session: Session = Depends(get_db),
+) -> TargetProfileReader:
+    """Build the repository adapter once Mayur's DB layer is present."""
+    try:
+        return build_target_profile_adapter(database_session)
+    except TargetProfileRepositoryUnavailableError as error:
+        raise HTTPException(
+            status_code=503,
+            detail="Target profile repository is unavailable",
+        ) from error
 
 
-def get_target_record_reader() -> TargetRecordReader:
-    """Fail safely until typed target persistence is integrated."""
-    raise HTTPException(
-        status_code=503,
-        detail="Target record repository is unavailable",
-    )
+def get_target_record_reader(
+    database_session: Session = Depends(get_db),
+) -> TargetRecordPageReader:
+    """Use the authorized bounded scientific reader when available."""
+    try:
+        from app.services.scientific_result_reader import (
+            ScientificResultReader,
+        )
+    except ModuleNotFoundError as error:
+        raise HTTPException(
+            status_code=503,
+            detail="Target record repository is unavailable",
+        ) from error
+
+    return ScientificResultReader(database_session)
 
 
 @router.get(
@@ -125,7 +145,9 @@ def list_target_profile_versions(
     summary="Retrieve paginated typed target records for an ingestion job",
     responses={
         401: {"description": "Authentication required"},
+        403: {"description": "Insufficient dataset access"},
         404: {"description": "Ingestion job missing or inaccessible"},
+        409: {"description": "Typed target records are unavailable"},
         422: {"description": "Invalid pagination parameters"},
         503: {"description": "Target record repository is unavailable"},
     },
@@ -135,26 +157,22 @@ def list_ingestion_target_records(
     limit: int = Query(default=20, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     principal: Principal = Depends(get_target_profile_principal),
-    reader: TargetRecordReader = Depends(get_target_record_reader),
+    reader: TargetRecordPageReader = Depends(get_target_record_reader),
 ) -> TargetRecordListResponse:
-    records = reader.list_job_target_records(
-        principal.sub,
-        job_id,
-    )
-
-    if records is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Ingestion job not found",
+    try:
+        page = reader.get_page(
+            principal,
+            job_id,
+            limit=limit,
+            offset=offset,
         )
+    except ValueError as error:
+        raise HTTPException(
+            status_code=409,
+            detail="Typed target records are unavailable",
+        ) from error
 
-    total = len(records)
-    page = records[offset : offset + limit]
+    if isinstance(page, TargetRecordListResponse):
+        return page
 
-    return TargetRecordListResponse(
-        job_id=job_id,
-        total=total,
-        limit=limit,
-        offset=offset,
-        records=page,
-    )
+    return TargetRecordListResponse.model_validate(page)
