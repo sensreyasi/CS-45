@@ -644,6 +644,9 @@ def test_unintegrated_upload_selection_fails_safely():
         sub="week10-admin",
         role="ADMIN",
     )
+    production_app.dependency_overrides[
+        get_target_profile_upload_reader
+    ] = lambda: None
 
     try:
         response = TestClient(
@@ -668,6 +671,10 @@ def test_unintegrated_upload_selection_fails_safely():
             get_current_principal,
             None,
         )
+        production_app.dependency_overrides.pop(
+            get_target_profile_upload_reader,
+            None,
+        )
 
     assert response.status_code == 503
     assert response.json() == {
@@ -686,6 +693,16 @@ def test_unintegrated_repository_fails_safely():
         sub="week10-admin",
         role="ADMIN",
     )
+
+    def unavailable_reader():
+        raise HTTPException(
+            status_code=503,
+            detail="Target profile repository is unavailable",
+        )
+
+    app.dependency_overrides[
+        get_target_profile_reader
+    ] = unavailable_reader
 
     response = TestClient(app).get(
         "/api/v1/target-profiles"
