@@ -18,6 +18,7 @@ from app.api.target_profiles import (
     router,
 )
 from app.auth.authorization_contract import Principal
+from app.auth.security import get_current_principal
 from app.main import app as production_app
 from app.schemas.target_profile import (
     TargetFieldDefinition,
