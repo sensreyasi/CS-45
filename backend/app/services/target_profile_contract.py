@@ -1,16 +1,13 @@
-"""Week 10 target-profile service interfaces.
-
-The API layer depends on these protocols while the Week 10 database,
-repository, typed mapping and persistence stories are integrated.
-"""
+"""Target-profile service interfaces used by the API/integration layer."""
 
 from typing import Protocol
 from uuid import UUID
 
+from app.auth.authorization_contract import Principal
 from app.schemas.target_profile import (
     TargetProfile,
     TargetProfileVersion,
-    TypedTargetRecord,
+    TargetRecordListResponse,
 )
 
 
@@ -22,6 +19,10 @@ class TargetProfileInactiveError(RuntimeError):
     """Raised when an inactive target-profile version is selected by a new job."""
 
 
+class TargetProfilePersistenceError(RuntimeError):
+    """Raised when immutable target-profile persistence cannot be completed."""
+
+
 class TargetProfileReader(Protocol):
     """Read accessible target profiles and immutable versions."""
 
@@ -29,7 +30,6 @@ class TargetProfileReader(Protocol):
         self,
         principal_sub: str,
     ) -> list[TargetProfile]:
-        """Return target profiles visible to one authenticated subject."""
         ...
 
     def get_profile(
@@ -37,7 +37,6 @@ class TargetProfileReader(Protocol):
         principal_sub: str,
         profile_id: UUID,
     ) -> TargetProfile | None:
-        """Return one accessible target profile or None."""
         ...
 
     def list_profile_versions(
@@ -45,7 +44,6 @@ class TargetProfileReader(Protocol):
         principal_sub: str,
         profile_id: UUID,
     ) -> list[TargetProfileVersion] | None:
-        """Return versions or None when the profile is inaccessible."""
         ...
 
     def resolve_active_version_for_upload(
@@ -53,17 +51,37 @@ class TargetProfileReader(Protocol):
         principal_sub: str,
         target_profile_version_id: UUID,
     ) -> TargetProfileVersion:
-        """Resolve an active immutable version for a new upload."""
         ...
 
 
-class TargetRecordReader(Protocol):
-    """Read dataset-scoped typed results for completed ingestion jobs."""
+class TargetProfileJobBinder(Protocol):
+    """Pin one immutable target-profile version to a new ingestion job."""
 
-    def list_job_target_records(
+    def bind_job_version(
         self,
-        principal_sub: str,
-        job_id: UUID,
-    ) -> list[TypedTargetRecord] | None:
-        """Return visible target records or None for an inaccessible job."""
+        job_id: UUID | str,
+        target_profile_version_id: UUID | str,
+    ) -> None:
+        ...
+
+
+class TargetProfileUploadService(
+    TargetProfileReader,
+    TargetProfileJobBinder,
+    Protocol,
+):
+    """Combined target-profile selector/persistence port used by uploads."""
+
+
+class TargetRecordPageReader(Protocol):
+    """Read one authorized bounded page of typed target records."""
+
+    def get_page(
+        self,
+        principal: Principal,
+        job_id: UUID | str,
+        *,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> TargetRecordListResponse | dict:
         ...
