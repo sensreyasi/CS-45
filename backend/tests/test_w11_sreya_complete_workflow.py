@@ -21,15 +21,15 @@ CREATED_AT = datetime(2026, 10, 26, tzinfo=UTC)
 
 
 class MultiRecordReader:
-    def list_job_target_records(
+    def get_page(
         self,
-        principal_sub: str,
+        principal: Principal,
         job_id: UUID,
-    ) -> list[TypedTargetRecord] | None:
-        if job_id != JOB_ID:
-            return None
-
-        return [
+        *,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> dict:
+        records = [
             TypedTargetRecord(
                 job_id=JOB_ID,
                 source_record_number=index,
@@ -41,6 +41,14 @@ class MultiRecordReader:
             )
             for index in range(1, 4)
         ]
+
+        return {
+            "job_id": JOB_ID,
+            "total": len(records),
+            "limit": limit,
+            "offset": offset,
+            "records": records[offset : offset + limit],
+        }
 
 
 def client() -> TestClient:
