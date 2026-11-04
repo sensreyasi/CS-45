@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth.authorization_contract import DatasetScopeReader
-from app.models.database_models import FileAsset
+from app.models.database_models import FileAsset, IngestionJob
 from app.schemas.validation_config import (
     default_scientific_validation_config,
 )
@@ -41,6 +41,9 @@ from app.services.schema_configuration_audit_service import (
 )
 from app.services.secure_intake_service import (
     StorageBackend,
+)
+from app.services.target_profile_contract import (
+    TargetProfileJobBinder,
 )
 from app.services.upload_lock_service import (
     PostgresScopedUploadLock,
@@ -143,6 +146,12 @@ def create_and_queue_ingestion(
     schema_configuration_version_id: (
         UUID | str | None
     ) = None,
+    target_profile_version_id: (
+        UUID | str | None
+    ) = None,
+    target_profile_binder: (
+        TargetProfileJobBinder | None
+    ) = None,
     storage_service: (
         StorageBackend | None
     ) = None,
@@ -192,6 +201,9 @@ def create_and_queue_ingestion(
                 scope_reader=scope_reader,
                 schema_configuration_version_id=(
                     schema_configuration_version_id
+                ),
+                target_profile_version_id=(
+                    target_profile_version_id
                 ),
             )
         )
@@ -343,7 +355,11 @@ def create_and_queue_ingestion(
             database_session=database_session,
             job_id=job_id,
             file_id=file_asset.id,
-            status="queued",
+            status=(
+                "received"
+                if target_profile_version_id is not None
+                else "queued"
+            ),
             validation_config=(
                 effective_validation_config
             ),
@@ -351,6 +367,31 @@ def create_and_queue_ingestion(
                 schema_configuration_version_id
             ),
         )
+
+        if target_profile_version_id is not None:
+            if target_profile_binder is None:
+                raise ValueError(
+                    "target_profile_binder is required when "
+                    "target_profile_version_id is selected"
+                )
+
+            target_profile_binder.bind_job_version(
+                job_id,
+                target_profile_version_id,
+            )
+
+            ingestion_job = database_session.get(
+                IngestionJob,
+                job_id,
+            )
+            if ingestion_job is None:
+                raise ValueError(
+                    "Ingestion job disappeared before queueing"
+                )
+
+            ingestion_job.status = "queued"
+            database_session.add(ingestion_job)
+            database_session.commit()
 
     except Exception:
         _cleanup_created_metadata(
@@ -418,6 +459,11 @@ def create_and_queue_ingestion(
                 is not None
                 else None
             ),
+            "target_profile_version_id": (
+                str(target_profile_version_id)
+                if target_profile_version_id is not None
+                else None
+            ),
         },
     )
 
@@ -453,6 +499,12 @@ async def create_and_queue_ingestion_scoped(
     validation_config: dict[str, Any] | None = None,
     schema_configuration_version_id: (
         UUID | str | None
+    ) = None,
+    target_profile_version_id: (
+        UUID | str | None
+    ) = None,
+    target_profile_binder: (
+        TargetProfileJobBinder | None
     ) = None,
     storage_service: StorageBackend | None = None,
 ) -> QueueIngestionResult:
@@ -504,6 +556,10 @@ async def create_and_queue_ingestion_scoped(
             schema_configuration_version_id=(
                 schema_configuration_version_id
             ),
+            target_profile_version_id=(
+                target_profile_version_id
+            ),
+            target_profile_binder=target_profile_binder,
             storage_service=storage_service,
             subject=subject,
             scope_reader=scope_reader,
