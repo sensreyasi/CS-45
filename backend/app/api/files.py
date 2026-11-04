@@ -77,15 +77,12 @@ router = APIRouter(
 
 def get_target_profile_upload_reader(
     database_session: Session = Depends(get_db),
-) -> TargetProfileUploadService:
-    """Build the concrete target-profile selector/persistence adapter."""
+) -> TargetProfileUploadService | None:
+    """Return the concrete adapter when the database branch is present."""
     try:
         return build_target_profile_adapter(database_session)
-    except TargetProfileRepositoryUnavailableError as error:
-        raise HTTPException(
-            status_code=503,
-            detail="Target profile persistence is unavailable",
-        ) from error
+    except TargetProfileRepositoryUnavailableError:
+        return None
 
 
 def get_storage_service() -> StorageBackend:
@@ -203,13 +200,19 @@ async def upload_file(
     storage_service: StorageBackend = Depends(
         get_storage_service
     ),
-    target_profile_reader: TargetProfileUploadService = Depends(
+    target_profile_reader: TargetProfileUploadService | None = Depends(
         get_target_profile_upload_reader
     ),
 ):
     parsed_validation_config = None
 
     if target_profile_version_id is not None:
+        if target_profile_reader is None:
+            raise HTTPException(
+                status_code=503,
+                detail="Target profile persistence is unavailable",
+            )
+
         try:
             target_profile_reader.resolve_active_version_for_upload(
                 principal.sub,
