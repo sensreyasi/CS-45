@@ -59,7 +59,12 @@ from app.services.storage_service import (
 from app.services.target_profile_contract import (
     TargetProfileInactiveError,
     TargetProfileNotFoundError,
-    TargetProfileReader,
+    TargetProfilePersistenceError,
+    TargetProfileUploadService,
+)
+from app.services.target_profile_repository_adapter import (
+    TargetProfileRepositoryUnavailableError,
+    build_target_profile_adapter,
 )
 
 logger = logging.getLogger(__name__)
@@ -70,9 +75,17 @@ router = APIRouter(
 )
 
 
-def get_target_profile_upload_reader() -> TargetProfileReader | None:
-    """Return the Week 10 target-profile selector when integrated."""
-    return None
+def get_target_profile_upload_reader(
+    database_session: Session = Depends(get_db),
+) -> TargetProfileUploadService:
+    """Build the concrete target-profile selector/persistence adapter."""
+    try:
+        return build_target_profile_adapter(database_session)
+    except TargetProfileRepositoryUnavailableError as error:
+        raise HTTPException(
+            status_code=503,
+            detail="Target profile persistence is unavailable",
+        ) from error
 
 
 def get_storage_service() -> StorageBackend:
@@ -190,21 +203,13 @@ async def upload_file(
     storage_service: StorageBackend = Depends(
         get_storage_service
     ),
-    target_profile_reader: TargetProfileReader | None = Depends(
+    target_profile_reader: TargetProfileUploadService = Depends(
         get_target_profile_upload_reader
     ),
 ):
     parsed_validation_config = None
 
     if target_profile_version_id is not None:
-        if target_profile_reader is None:
-            raise HTTPException(
-                status_code=503,
-                detail=(
-                    "Target profile persistence is unavailable"
-                ),
-            )
-
         try:
             target_profile_reader.resolve_active_version_for_upload(
                 principal.sub,
@@ -220,13 +225,11 @@ async def upload_file(
                 status_code=409,
                 detail="Target profile is inactive",
             ) from error
-
-        raise HTTPException(
-            status_code=503,
-            detail=(
-                "Target profile job persistence is unavailable"
-            ),
-        )
+        except TargetProfilePersistenceError as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Target profile persistence is unavailable",
+            ) from error
 
     if (
         validation_config is not None
@@ -349,6 +352,10 @@ async def upload_file(
             schema_configuration_version_id=(
                 schema_configuration_version_id
             ),
+            target_profile_version_id=(
+                target_profile_version_id
+            ),
+            target_profile_binder=target_profile_reader,
             storage_service=storage_service,
             subject=principal.sub,
             scope_reader=scope_reader,
@@ -382,6 +389,24 @@ async def upload_file(
         raise HTTPException(
             status_code=404,
             detail="Schema configuration not found",
+        ) from error
+
+    except TargetProfileNotFoundError as error:
+        raise HTTPException(
+            status_code=404,
+            detail="Target profile not found",
+        ) from error
+
+    except TargetProfileInactiveError as error:
+        raise HTTPException(
+            status_code=409,
+            detail="Target profile is inactive",
+        ) from error
+
+    except TargetProfilePersistenceError as error:
+        raise HTTPException(
+            status_code=503,
+            detail="Target profile persistence is unavailable",
         ) from error
 
     except Exception as error:
