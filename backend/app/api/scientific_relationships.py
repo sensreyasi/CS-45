@@ -17,6 +17,8 @@ from app.schemas.scientific_relationship import (
     ScientificAnnotationPage,
     ScientificBurdenPage,
     ScientificGeneOverview,
+    ScientificHugeCommonPage,
+    ScientificHugeRarePage,
     ScientificLdscCorrelationPage,
     ScientificLdscHeritabilityPage,
     ScientificMetaAnalysisPage,
@@ -420,6 +422,89 @@ def get_meta_analysis_clumped(
         meta_type_context=meta_type_context,
         lead_snp=lead_snp,
         clump_label=clump_label,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get(
+    "/collections/{collection_id}/analyses/{analysis_run_id}"
+    "/huge-common",
+    response_model=ScientificHugeCommonPage,
+    summary="Read HuGE common scientific evidence",
+)
+def get_huge_common(
+    collection_id: UUID,
+    analysis_run_id: UUID,
+    ensembl_id: str | None = Query(
+        default=None, min_length=1, max_length=255, pattern=r"^\S+$"
+    ),
+    gene_symbol: str | None = Query(
+        default=None, min_length=1, max_length=255, pattern=r"^\S+$"
+    ),
+    phenotype: str | None = Query(
+        default=None, min_length=1, max_length=255, pattern=r".*\S.*"
+    ),
+    causal_variant_id: str | None = Query(
+        default=None, min_length=1, max_length=1024,
+        pattern=r"^\S+$"
+    ),
+    limit: int = Query(default=20, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    principal: Principal = Depends(get_current_principal),
+    reader: ScientificRelationshipReader = Depends(
+        get_scientific_relationship_reader
+    ),
+):
+    return reader.get_huge_page(
+        principal,
+        collection_id=collection_id,
+        analysis_run_id=analysis_run_id,
+        target_kind="huge_common",
+        ensembl_id=ensembl_id,
+        gene_symbol=gene_symbol,
+        phenotype=phenotype,
+        causal_variant_id=causal_variant_id,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get(
+    "/collections/{collection_id}/analyses/{analysis_run_id}"
+    "/huge-rare",
+    response_model=ScientificHugeRarePage,
+    summary="Read HuGE rare scientific evidence",
+)
+def get_huge_rare(
+    collection_id: UUID,
+    analysis_run_id: UUID,
+    ensembl_id: str | None = Query(
+        default=None, min_length=1, max_length=255, pattern=r"^\S+$"
+    ),
+    gene_symbol: str | None = Query(
+        default=None, min_length=1, max_length=255, pattern=r"^\S+$"
+    ),
+    phenotype: str | None = Query(
+        default=None, min_length=1, max_length=255, pattern=r".*\S.*"
+    ),
+    resolution_method: Literal["gene_mapping", "unresolved"] | None = Query(default=None),
+    limit: int = Query(default=20, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    principal: Principal = Depends(get_current_principal),
+    reader: ScientificRelationshipReader = Depends(
+        get_scientific_relationship_reader
+    ),
+):
+    return reader.get_huge_page(
+        principal,
+        collection_id=collection_id,
+        analysis_run_id=analysis_run_id,
+        target_kind="huge_rare",
+        ensembl_id=ensembl_id,
+        gene_symbol=gene_symbol,
+        phenotype=phenotype,
+        resolution_method=resolution_method,
         limit=limit,
         offset=offset,
     )

@@ -149,3 +149,44 @@ class ScientificMetaAnalysisPage(BaseModel):
     limit: int = Field(ge=1, le=200)
     offset: int = Field(ge=0)
     records: list[ScientificObservation]
+
+
+class ScientificHugeCommonObservation(ScientificObservation):
+    identities: dict[str, str | None]
+
+
+class ScientificHugeRareObservation(ScientificObservation):
+    identities: dict[str, str | None]
+    gene_mapping_link_id: UUID | None
+    resolution_method: Literal["gene_mapping", "unresolved"]
+    resolution_note: str | None
+
+
+class ScientificHugeCommonPage(BaseModel):
+    collection_id: UUID
+    analysis_run_id: UUID
+    target_kind: Literal["huge_common"]
+    ensembl_id: str | None
+    gene_symbol: str | None
+    phenotype: str | None
+    causal_variant_id: str | None
+    resolution_method: None
+    total: int = Field(ge=0)
+    limit: int = Field(ge=1, le=200)
+    offset: int = Field(ge=0)
+    records: list[ScientificHugeCommonObservation]
+
+
+class ScientificHugeRarePage(BaseModel):
+    collection_id: UUID
+    analysis_run_id: UUID
+    target_kind: Literal["huge_rare"]
+    ensembl_id: str | None
+    gene_symbol: str | None
+    phenotype: str | None
+    causal_variant_id: None
+    resolution_method: Literal["gene_mapping", "unresolved"] | None
+    total: int = Field(ge=0)
+    limit: int = Field(ge=1, le=200)
+    offset: int = Field(ge=0)
+    records: list[ScientificHugeRareObservation]

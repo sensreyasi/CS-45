@@ -593,8 +593,16 @@ class ScientificHugeRareLink(ScientificIdentityMixin, Base):
         ForeignKey("target_huge_rare.id", ondelete="RESTRICT"),
         nullable=False,
     )
-    gene_id = Column(UUID(as_uuid=False), nullable=False)
+    gene_id = Column(UUID(as_uuid=False), nullable=True)
     phenotype_id = Column(UUID(as_uuid=False), nullable=False)
+
+    gene_mapping_link_id = Column(
+        UUID(as_uuid=False),
+        ForeignKey("scientific_gene_mapping_links.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    resolution_method = Column(Text, nullable=False)
+    resolution_note = Column(Text, nullable=True)
 
     __table_args__ = (
         ForeignKeyConstraint(
@@ -636,6 +644,17 @@ class ScientificHugeRareLink(ScientificIdentityMixin, Base):
             "collection_id",
             "analysis_run_id",
             "phenotype_id",
+        ),
+        CheckConstraint(
+            "(resolution_method = 'gene_mapping' "
+            "AND gene_id IS NOT NULL AND gene_mapping_link_id IS NOT NULL) "
+            "OR (resolution_method = 'unresolved' "
+            "AND gene_id IS NULL AND gene_mapping_link_id IS NULL)",
+            name="ck_sci_huge_rare_resolution",
+        ),
+        Index(
+            "ix_sci_huge_rare_mapping",
+            "gene_mapping_link_id",
         ),
     )
 

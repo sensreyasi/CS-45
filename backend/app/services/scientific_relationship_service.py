@@ -19,6 +19,8 @@ from app.models.database_models import (
     GeneAnnotationRecord,
     GeneIdentifierMappingRecord,
     GeneSummaryRecord,
+    HugeCommonRecord,
+    HugeRareRecord,
     IngestionJob,
     LdscGeneticCorrelationRecord,
     LdscPartitionedHeritabilityRecord,
@@ -913,6 +915,131 @@ class ScientificRelationshipService:
             variant_id=variant.id,
             phenotype_id=phenotype.id,
         )
+        self.session.add(link)
+        self.session.flush()
+        return link
+
+
+    def link_huge_common(
+        self, *, collection_id, analysis_run_id, source_record_id,
+    ):
+        """Stage HuGE common evidence using supplied scientific identifiers."""
+        run = self._owned_run(collection_id, analysis_run_id)
+        if type(source_record_id) is not int or source_record_id < 1:
+            raise ValueError("source_record_id must be positive")
+        row = self.session.get(HugeCommonRecord, source_record_id)
+        if row is None:
+            raise HTTPException(
+                status_code=404, detail="Source observation not found"
+            )
+        self._source_member(run, row, "huge_common")
+
+        gene = self._get_or_create(
+            models.ScientificGene,
+            collection_id=run.collection_id,
+            namespace="ensembl_gene",
+            accession=_nonblank(row.ensembl_id, "ensembl_id"),
+        )
+        self._get_or_create(
+            models.ScientificGeneIdentifier,
+            collection_id=run.collection_id,
+            gene_id=gene.id,
+            namespace="ensembl_gene",
+            identifier=row.ensembl_id,
+        )
+        self._get_or_create(
+            models.ScientificGeneIdentifier,
+            collection_id=run.collection_id,
+            gene_id=gene.id,
+            namespace="client_gene_symbol",
+            identifier=_nonblank(row.gene_symbol, "gene_symbol"),
+        )
+        label = _nonblank(row.phenotype, "phenotype")
+        phenotype = self._get_or_create(
+            models.ScientificPhenotype,
+            collection_id=run.collection_id,
+            namespace="client_results_label",
+            identifier=label,
+            display_name=label,
+        )
+        variant_id = None
+        if row.causal_variant_id is not None:
+            variant = self._get_or_create(
+                models.ScientificVariant,
+                collection_id=run.collection_id,
+                namespace=f"huge_common_run:{run.id}:causal_variant_id",
+                identifier=_nonblank(
+                    row.causal_variant_id, "causal_variant_id"
+                ),
+            )
+            variant_id = variant.id
+
+        identities = {
+            "gene_id": gene.id,
+            "phenotype_id": phenotype.id,
+            "variant_id": variant_id,
+        }
+        existing = self.session.scalar(
+            select(models.ScientificHugeCommonLink).filter_by(
+                collection_id=run.collection_id,
+                analysis_run_id=run.id,
+                source_record_id=row.id,
+            )
+        )
+        if existing is not None:
+            if any(
+                getattr(existing, name) != value
+                for name, value in identities.items()
+            ):
+                raise ScientificRelationshipIntegrityError(
+                    "Existing HuGE common link has different identities"
+                )
+            return existing
+
+        link = models.ScientificHugeCommonLink(
+            collection_id=run.collection_id,
+            analysis_run_id=run.id,
+            source_record_id=row.id,
+            **identities,
+        )
+        self.session.add(link)
+        self.session.flush()
+        return link
+
+
+    def link_huge_rare(self, *, collection_id, analysis_run_id, source_record_id, gene_mapping_link_id=None):
+        """Link HuGE rare evidence without guessing gene identity from a symbol."""
+        run = self._owned_run(collection_id, analysis_run_id)
+        if type(source_record_id) is not int or source_record_id < 1:
+            raise ValueError('source_record_id must be positive')
+        row = self.session.get(HugeRareRecord, source_record_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail='Source observation not found')
+        self._source_member(run, row, 'huge_rare')
+        gene_id = None
+        evidence_id = None
+        if gene_mapping_link_id is not None:
+            evidence = self.session.get(models.ScientificGeneMappingLink, _uuid(gene_mapping_link_id))
+            if evidence is None or evidence.collection_id != run.collection_id or evidence.analysis_run_id != run.id:
+                raise ScientificRelationshipIntegrityError('Gene evidence must belong to the selected analysis')
+            mapping = self.session.get(GeneIdentifierMappingRecord, evidence.source_record_id)
+            if mapping is None:
+                raise ScientificRelationshipIntegrityError('Gene evidence source is unavailable')
+            self._source_member(run, mapping, 'gene_identifier_mapping')
+            gene = self.session.get(models.ScientificGene, evidence.gene_id)
+            if gene is None or gene.collection_id != run.collection_id or gene.namespace != 'ensembl_gene' or (gene.accession != mapping.ensembl_id) or (row.gene_symbol != mapping.gene_symbol):
+                raise ScientificRelationshipIntegrityError('Gene evidence does not match the HuGE rare observation')
+            gene_id = gene.id
+            evidence_id = evidence.id
+        label = _nonblank(row.phenotype, 'phenotype')
+        phenotype = self._get_or_create(models.ScientificPhenotype, collection_id=run.collection_id, namespace='client_results_label', identifier=label, display_name=label)
+        values = {'gene_id': gene_id, 'phenotype_id': phenotype.id, 'gene_mapping_link_id': evidence_id, 'resolution_method': 'gene_mapping' if evidence_id is not None else 'unresolved', 'resolution_note': None if evidence_id is not None else 'No explicit gene-mapping evidence supplied'}
+        existing = self.session.scalar(select(models.ScientificHugeRareLink).filter_by(collection_id=run.collection_id, analysis_run_id=run.id, source_record_id=row.id))
+        if existing is not None:
+            if any((getattr(existing, name) != value for name, value in values.items())):
+                raise ScientificRelationshipIntegrityError('Existing HuGE rare link has different resolution evidence')
+            return existing
+        link = models.ScientificHugeRareLink(collection_id=run.collection_id, analysis_run_id=run.id, source_record_id=row.id, **values)
         self.session.add(link)
         self.session.flush()
         return link

@@ -15,6 +15,8 @@ from app.models.database_models import (
     ClusterVariantTraitRecord,
     GeneAnnotationRecord,
     GeneSummaryRecord,
+    HugeCommonRecord,
+    HugeRareRecord,
     LdscGeneticCorrelationRecord,
     LdscPartitionedHeritabilityRecord,
     MetaAnalysisClumpedRecord,
@@ -1003,6 +1005,154 @@ class ScientificRelationshipReader:
             **filters,
             "lead_snp": lead_snp,
             "clump_label": clump_label,
+            "total": int(total or 0),
+            "limit": limit,
+            "offset": offset,
+            "records": records,
+        }
+
+
+    def get_huge_page(
+        self, principal, *, collection_id, analysis_run_id, target_kind,
+        ensembl_id=None, gene_symbol=None, phenotype=None,
+        resolution_method=None, causal_variant_id=None,
+        limit=20, offset=0,
+    ):
+        """Read HuGE evidence after authorizing every registered source job."""
+        destinations = {
+            "huge_common": (HugeCommonRecord, models.ScientificHugeCommonLink),
+            "huge_rare": (HugeRareRecord, models.ScientificHugeRareLink),
+        }
+        if not isinstance(target_kind, str) or target_kind not in destinations:
+            raise ValueError("Unsupported HuGE target kind")
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise ValueError("limit must be between 1 and 200")
+        if type(offset) is not int or offset < 0:
+            raise ValueError("offset must be non-negative")
+        filters = {
+            "ensembl_id": ensembl_id,
+            "gene_symbol": gene_symbol,
+            "phenotype": phenotype,
+            "causal_variant_id": causal_variant_id,
+        }
+        for name, value in filters.items():
+            if value is not None and (
+                not isinstance(value, str) or not value.strip()
+            ):
+                raise ValueError(f"{name} must be non-empty text")
+        if resolution_method is not None and resolution_method not in (
+            "gene_mapping", "unresolved",
+        ):
+            raise ValueError("Unsupported resolution method")
+        if target_kind == "huge_common" and resolution_method is not None:
+            raise ValueError("Resolution filtering requires huge_rare")
+        if target_kind == "huge_rare" and causal_variant_id is not None:
+            raise ValueError("Causal variant filtering requires huge_common")
+
+        collection_id = str(UUID(str(collection_id)))
+        analysis_run_id = str(UUID(str(analysis_run_id)))
+        allowed_jobs = self._authorized_jobs(
+            principal, collection_id, analysis_run_id
+        )
+        source, link = destinations[target_kind]
+        gene = models.ScientificGene
+        trait = models.ScientificPhenotype
+        statement = (
+            select(
+                source, link,
+                gene.accession.label("ensembl_identifier"),
+                trait.identifier.label("phenotype_identifier"),
+            )
+            .select_from(link)
+            .join(source, source.id == link.source_record_id)
+            .outerjoin(
+                gene,
+                (gene.id == link.gene_id)
+                & (gene.collection_id == link.collection_id),
+            )
+            .join(
+                trait,
+                (trait.id == link.phenotype_id)
+                & (trait.collection_id == link.collection_id),
+            )
+            .where(
+                link.collection_id == collection_id,
+                link.analysis_run_id == analysis_run_id,
+                source.job_id.in_(allowed_jobs),
+            )
+        )
+        if ensembl_id is not None:
+            statement = statement.where(
+                gene.namespace == "ensembl_gene",
+                gene.accession == ensembl_id,
+            )
+        for name in ("gene_symbol", "phenotype"):
+            value = filters[name]
+            if value is not None:
+                statement = statement.where(getattr(source, name) == value)
+        if resolution_method is not None:
+            statement = statement.where(
+                link.resolution_method == resolution_method
+            )
+        if causal_variant_id is not None:
+            statement = statement.where(
+                source.causal_variant_id == causal_variant_id
+            )
+
+        total = self.session.scalar(
+            select(func.count()).select_from(statement.subquery())
+        )
+        rows = self.session.execute(
+            statement.order_by(
+                source.job_id, source.source_record_number, source.id
+            ).limit(limit).offset(offset)
+        ).all()
+        records = []
+        for result in rows:
+            row, evidence = result[0], result[1]
+            values = {}
+            for column in source.__table__.columns:
+                if column.name in LINEAGE_COLUMNS:
+                    continue
+                value = getattr(row, column.name)
+                values[column.name] = (
+                    str(value) if isinstance(value, Decimal) else value
+                )
+            identities = {
+                "gene_id": evidence.gene_id,
+                "ensembl_identifier": result.ensembl_identifier,
+                "phenotype_id": evidence.phenotype_id,
+                "phenotype_identifier": result.phenotype_identifier,
+            }
+            record = {
+                "source_record_id": row.id,
+                "job_id": row.job_id,
+                "source_record_number": row.source_record_number,
+                "source_line": row.source_line,
+                "schema_configuration_version_id": (
+                    row.schema_configuration_version_id
+                ),
+                "target_profile_version_id": row.target_profile_version_id,
+                "identities": identities,
+                "values": values,
+            }
+            if target_kind == "huge_common":
+                identities["variant_id"] = evidence.variant_id
+                identities["variant_identifier"] = row.causal_variant_id
+            else:
+                record.update({
+                    "gene_mapping_link_id": evidence.gene_mapping_link_id,
+                    "resolution_method": evidence.resolution_method,
+                    "resolution_note": evidence.resolution_note,
+                })
+            records.append(record)
+
+        return {
+            "collection_id": collection_id,
+            "analysis_run_id": analysis_run_id,
+            "target_kind": target_kind,
+            **filters,
+            "resolution_method": resolution_method,
             "total": int(total or 0),
             "limit": limit,
             "offset": offset,

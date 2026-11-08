@@ -1794,3 +1794,209 @@ def test_meta_clumped_rejects_conflicting_context(context):
         ScientificRelationshipIntegrityError, match="explicit context"
     ):
         meta_link(context, source, "meta_analysis_clumped")
+
+
+def make_huge_relationship_source(
+    context, kind, *, register_job=True, **overrides,
+):
+    from decimal import Decimal
+
+    from app.models import database_models as db
+
+    placeholder = make_results_source(
+        context, "gene_summary", register_job=False
+    )
+    session = context.session
+    job = session.get(db.IngestionJob, placeholder.job_id)
+    schema = session.get(
+        db.SchemaConfigurationVersion, job.schema_configuration_version_id
+    )
+    version = session.get(
+        db.TargetProfileVersionModel, job.target_profile_version_id
+    )
+    session.delete(placeholder)
+    session.flush()
+
+    schema.format = "NDJSON"
+    schema.delimiter = None
+    schema.has_header = False
+    version.target_kind = kind
+    version.source_format = "NDJSON"
+    job.file_asset.source_format = "ndjson"
+    job.file_asset.parser_version = "ndjson-v1"
+
+    values = {"gene_symbol": "ACAP3", "phenotype": "2hrG"}
+    if kind == "huge_common":
+        values.update({
+            "chromosome": "1",
+            "start_position": 1227770,
+            "end_position": 1244989,
+            "ensembl_id": "ENSG00000131584",
+            "bf_common": Decimal("1.234567890123456789"),
+            "causal_variant_id": None,
+        })
+        model = db.HugeCommonRecord
+    else:
+        values.update({
+            "pvalue": Decimal("0.1234567890123456789"),
+            "beta": Decimal("-0.25"),
+            "z": Decimal("1.5"),
+            "std_err": Decimal("-0.1666666666666667"),
+            "v": Decimal("0.01"),
+            "bf_rare": Decimal("2.5"),
+        })
+        model = db.HugeRareRecord
+
+    values.update(overrides)
+    source = model(
+        job_id=job.job_id,
+        schema_configuration_version_id=schema.id,
+        target_profile_version_id=version.id,
+        source_record_number=1,
+        source_line=1,
+        batch_number=1,
+        **values,
+    )
+    session.add(source)
+    session.flush()
+    if register_job:
+        context.service.register_job(
+            collection_id=context.collection.id,
+            analysis_run_id=context.run.id,
+            job_id=job.job_id,
+        )
+    return source
+
+
+def huge_link(context, source, kind, evidence=None, service=None):
+    arguments = {
+        "collection_id": context.collection.id,
+        "analysis_run_id": context.run.id,
+        "source_record_id": source.id,
+    }
+    service = service or context.service
+    if kind == "huge_common":
+        return service.link_huge_common(**arguments)
+    return service.link_huge_rare(
+        **arguments,
+        gene_mapping_link_id=evidence.id if evidence else None,
+    )
+
+
+def test_huge_common_uses_supplied_ensembl_without_variant(context):
+    from app.models import scientific_relationship_models as models
+
+    source = make_huge_relationship_source(context, "huge_common")
+    result = huge_link(context, source, "huge_common")
+    gene = context.session.get(models.ScientificGene, result.gene_id)
+    phenotype = context.session.get(
+        models.ScientificPhenotype, result.phenotype_id
+    )
+    assert gene.namespace == "ensembl_gene"
+    assert gene.accession == source.ensembl_id
+    assert phenotype.identifier == source.phenotype
+    assert result.variant_id is None
+
+
+def test_huge_common_preserves_supplied_variant(context):
+    from app.models import scientific_relationship_models as models
+
+    source = make_huge_relationship_source(
+        context, "huge_common", causal_variant_id="1:1247494:A:G"
+    )
+    result = huge_link(context, source, "huge_common")
+    variant = context.session.get(models.ScientificVariant, result.variant_id)
+    assert variant.identifier == source.causal_variant_id
+    assert variant.namespace == (
+        f"huge_common_run:{context.run.id}:causal_variant_id"
+    )
+
+
+def test_huge_rare_resolves_with_explicit_mapping_evidence(context):
+    evidence = gene_evidence(context)
+    source = make_huge_relationship_source(context, "huge_rare")
+    result = huge_link(context, source, "huge_rare", evidence)
+    assert result.gene_id == evidence.gene_id
+    assert result.gene_mapping_link_id == evidence.id
+    assert result.resolution_method == "gene_mapping"
+
+
+def test_huge_rare_without_evidence_remains_unresolved(context):
+    gene_evidence(context)
+    source = make_huge_relationship_source(context, "huge_rare")
+    result = huge_link(context, source, "huge_rare")
+    assert result.gene_id is None
+    assert result.gene_mapping_link_id is None
+    assert result.resolution_method == "unresolved"
+
+
+def test_huge_rare_rejects_mapping_for_different_symbol(context):
+    evidence = gene_evidence(context)
+    source = make_huge_relationship_source(
+        context, "huge_rare", gene_symbol="OTHER_GENE"
+    )
+    with pytest.raises(ScientificRelationshipIntegrityError):
+        huge_link(context, source, "huge_rare", evidence)
+
+
+@pytest.mark.parametrize("kind", ["huge_common", "huge_rare"])
+def test_huge_link_is_idempotent_and_preserves_source(context, kind):
+    source = make_huge_relationship_source(context, kind)
+    before = {
+        column.name: getattr(source, column.name)
+        for column in source.__table__.columns
+    }
+    with patch.object(
+        context.session, "commit",
+        side_effect=AssertionError("Service must not commit"),
+    ):
+        first = huge_link(context, source, kind)
+        second = huge_link(context, source, kind)
+    assert first.id == second.id
+    context.session.refresh(source)
+    assert before == {
+        column.name: getattr(source, column.name)
+        for column in source.__table__.columns
+    }
+
+
+@pytest.mark.parametrize("kind", ["huge_common", "huge_rare"])
+def test_huge_requires_explicit_job_membership(context, kind):
+    source = make_huge_relationship_source(context, kind, register_job=False)
+    with pytest.raises(
+        ScientificRelationshipIntegrityError, match="explicitly registered"
+    ):
+        huge_link(context, source, kind)
+
+
+@pytest.mark.parametrize("kind", ["huge_common", "huge_rare"])
+def test_huge_rejects_wrong_target_lineage(context, kind):
+    source = make_huge_relationship_source(context, kind)
+    version = context.session.get(
+        TargetProfileVersionModel, source.target_profile_version_id
+    )
+    version.target_kind = "nearest_genes"
+    context.session.flush()
+    with pytest.raises(ScientificRelationshipIntegrityError, match="lineage"):
+        huge_link(context, source, kind)
+
+
+@pytest.mark.parametrize("kind", ["huge_common", "huge_rare"])
+@pytest.mark.parametrize(
+    ("role", "other_actor", "status"),
+    [("VIEWER", False, 403), ("ADMIN", True, 404)],
+)
+def test_huge_link_requires_collection_owner(
+    context, kind, role, other_actor, status,
+):
+    source = make_huge_relationship_source(context, kind)
+    service = ScientificRelationshipService(
+        context.session,
+        Principal(
+            sub=f"other-{uuid4().hex}" if other_actor else context.actor,
+            role=role,
+        ),
+    )
+    with pytest.raises(HTTPException) as error:
+        huge_link(context, source, kind, service=service)
+    assert error.value.status_code == status
