@@ -382,3 +382,39 @@ def test_authenticated_subject_becomes_dataset_owner():
         ),
         owner_sub="w8-test-admin-01",
     )
+
+
+def test_upload_with_target_profile_bypasses_legacy_duplicate_lookup():
+    profile_version_id = uuid4()
+    existing_job = SimpleNamespace(
+        job_id="11111111-1111-1111-1111-111111111111",
+        status="completed",
+    )
+    service = "app.services.async_upload_service."
+
+    with (
+        patch(service + "_find_existing_dataset", return_value=SimpleNamespace(id=10)),
+        patch(service + "_find_completed_duplicate_job", return_value=existing_job) as legacy_lookup,
+        patch(service + "_find_dataset_version", return_value=None),
+        patch(service + "create_file_asset", return_value=SimpleNamespace(id=20)),
+        patch(service + "create_dataset_version", return_value=SimpleNamespace(id=30)),
+        patch(service + "attach_file_provenance"),
+        patch(service + "create_ingestion_job") as create_job,
+        patch(service + "process_ingestion_job.delay") as queue_task,
+        patch(service + "emit_ingestion_audit_event"),
+    ):
+        result = create_and_queue_ingestion(
+            database_session=Mock(),
+            original_filename="sample.json",
+            stored_filename="raw/new-upload.json",
+            file_size=123,
+            checksum_sha256="a" * 64,
+            storage_service=Mock(),
+            target_profile_version_id=profile_version_id,
+        )
+
+    legacy_lookup.assert_not_called()
+    assert result.duplicate is False
+    assert result.job_id != existing_job.job_id
+    assert create_job.call_args.kwargs["target_profile_version_id"] == profile_version_id
+    queue_task.assert_called_once()
