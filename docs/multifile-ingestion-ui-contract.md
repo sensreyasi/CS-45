@@ -65,6 +65,78 @@ Persist a parent-linked upload-item/attempt record *before* fetching or storing 
 
 `retry_upload` is a **proposed new action**, not the existing ingestion retry endpoint. It must re-fetch/re-store the source safely with authorization and idempotency checks. If a Drive file cannot be identified or re-accessed, the UI should instead ask the admin to reselect/reconnect it.
 
+
+## Two Google Drive files: one completes, one lacks access
+
+**Requested team example:** A user selects two Google Drive files in one parent operation. File A is retrieved, stored and ingested successfully. File B cannot be retrieved because the user does not have access. The second file has a persistent upload-item ID but **no file asset ID or ingestion job ID**. This is a proposed UI/API response, not an implemented endpoint. Example IDs and counts are illustrative; real ingestion job IDs are UUIDs.
+
+```json
+{
+  "parent_job_id": "parent-drive-001",
+  "status": "partially_failed",
+  "file_counts": {"total": 2, "completed": 1, "failed": 1, "pending": 0},
+  "totals": {
+    "processed_records": 1000,
+    "accepted_records": 950,
+    "rejected_records": 50,
+    "error_count": 50
+  },
+  "files": [
+    {
+      "upload_item_id": "drive-item-A",
+      "source": "google_drive",
+      "filename": "fileA.csv",
+      "file_id": 101,
+      "job_id": "example-uuid-for-file-A",
+      "status": "completed",
+      "counts": {
+        "total_records": 1000,
+        "processed_records": 1000,
+        "accepted_records": 950,
+        "rejected_records": 50,
+        "error_count": 50
+      },
+      "error": null,
+      "action": null
+    },
+    {
+      "upload_item_id": "drive-item-B",
+      "source": "google_drive",
+      "filename": "fileB.csv",
+      "file_id": null,
+      "job_id": null,
+      "status": "retrieval_failed",
+      "counts": {
+        "total_records": 0,
+        "processed_records": 0,
+        "accepted_records": 0,
+        "rejected_records": 0,
+        "error_count": 0
+      },
+      "error": {
+        "code": "FILE_ACCESS_DENIED",
+        "message": "You don't have permission to access this Google Drive file."
+      },
+      "action": {
+        "type": "request_access_or_choose_another_file",
+        "label": "Request access or choose another file"
+      }
+    }
+  ]
+}
+```
+
+**UI:** Display File A as completed, with its existing file ID and child job ID. Display File B as **Can't access file** with the action **Request access or choose another file**. Do not offer **Retry processing** for File B because no ingestion job exists. After the user gains access, a new retrieval attempt can be made under the stable upload-item ID; file/job IDs are populated only after the corresponding records exist. File A remains untouched.
+
+**Proposed importer error-code mapping, pending Ankush's confirmation:**
+- `GOOGLE_AUTH_EXPIRED_OR_REVOKED` → **Reconnect Google** (reauthorize, then retry retrieval).
+- `FILE_ACCESS_DENIED` → **Request access or choose another file** (do not blindly retry without changed permissions).
+- `DRIVE_DOWNLOAD_TEMPORARY_FAILURE` → **Retry download** (retry retrieval with appropriate backoff).
+
+These codes and actions are **proposals**, not verified existing importer outputs. Keep raw Drive/provider errors out of user-facing messages. A retrieval retry is different from the existing `/api/v1/ingestions/{job_id}/retry` processing retry, which requires a created failed ingestion job.
+
+**Parent totals/status:** The example shows `partially_failed` and aggregate counts from File A alone; File B contributes zero committed records. Pallavi must confirm status precedence and the exact aggregation rule for reused child jobs and retries. Avoid double-counting a reused job or retry attempt.
+
 ## UI behavior
 - Display parent ID, parent status, total/completed/failed/pending file counts and committed aggregate record counters.
 - For each file show filename, upload-item ID, file ID (when stored), processing job ID (when created), status, committed counts, checkpoint, safe error message, and contextual action.
