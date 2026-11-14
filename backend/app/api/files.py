@@ -1,11 +1,12 @@
 # FastAPI intentionally uses dependency calls in parameter defaults.
 # ruff: noqa: B008
 
+import json
 import logging
 import os
 import tempfile
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import (
     APIRouter,
@@ -22,7 +23,13 @@ from sqlalchemy.orm import Session
 from app.auth.authorization_contract import Principal
 from app.auth.security import get_current_principal, require_principal_role
 from app.database.connection import get_db
-from app.models.database_models import SchemaConfigurationVersion
+from app.models.database_models import (
+    IngestionJob,
+    IngestionSubmission,
+    IngestionSubmissionFile,
+    SchemaConfigurationVersion,
+    TargetProfileVersionModel,
+)
 from app.schemas.async_ingestion import (
     QueuedIngestionResponse,
 )
@@ -559,6 +566,131 @@ async def _validate_store_and_queue_upload(
         ) from error
 
     return queue_result
+
+
+@router.post("/submissions", status_code=202)
+async def submit_local_files(
+    files: list[UploadFile] = File(...),
+    file_options: str = Form(...),
+    database_session: Session = Depends(get_db),
+    principal: Principal = Depends(require_principal_role("ADMIN")),
+    storage_service: StorageBackend = Depends(get_storage_service),
+    target_profile_reader: TargetProfileReader | None = Depends(
+        get_target_profile_upload_reader
+    ),
+):
+    try:
+        options = json.loads(file_options)
+        if not isinstance(options, list) or not files or len(options) != len(files):
+            raise ValueError("Expected one options object per file")
+        if any(not isinstance(option, dict) for option in options):
+            raise ValueError("File options must be objects")
+
+        selections = [
+            (
+                UUID(str(option["schema_configuration_version_id"])),
+                UUID(str(option["target_profile_version_id"])),
+            )
+            for option in options
+        ]
+    except (KeyError, TypeError, ValueError) as error:
+        raise HTTPException(
+            status_code=422,
+            detail="Provide one schema and target-profile version per file",
+        ) from error
+
+    for schema_id, profile_id in selections:
+        if (
+            database_session.get(SchemaConfigurationVersion, str(schema_id)) is None
+            or database_session.get(TargetProfileVersionModel, str(profile_id)) is None
+        ):
+            raise HTTPException(
+                status_code=404,
+                detail="A selected configuration version is unavailable",
+            )
+
+    parent_id = str(uuid4())
+    database_session.add(
+        IngestionSubmission(id=parent_id, submitted_by=principal.sub)
+    )
+    database_session.flush()
+
+    item_ids = [str(uuid4()) for _ in files]
+    for file, item_id, (schema_id, profile_id) in zip(
+        files, item_ids, selections, strict=True
+    ):
+        database_session.add(
+            IngestionSubmissionFile(
+                id=item_id,
+                submission_id=parent_id,
+                source="local",
+                original_filename=Path(
+                    (file.filename or "").replace("\\", "/")
+                ).name[:255],
+                schema_configuration_version_id=str(schema_id),
+                target_profile_version_id=str(profile_id),
+            )
+        )
+    database_session.commit()
+
+    results = []
+    for file, item_id, (schema_id, profile_id) in zip(
+        files, item_ids, selections, strict=True
+    ):
+        error_code = None
+        job = None
+        try:
+            queued = await _validate_store_and_queue_upload(
+                file=file,
+                validation_config=None,
+                schema_configuration_version_id=schema_id,
+                target_profile_version_id=profile_id,
+                database_session=database_session,
+                principal=principal,
+                storage_service=storage_service,
+                target_profile_reader=target_profile_reader,
+            )
+            job = database_session.get(IngestionJob, str(queued.job_id))
+            if job is None:
+                logger.error("Upload returned a missing ingestion job: %s", queued.job_id)
+                error_code = "UPLOAD_FAILED"
+        except HTTPException as error:
+            database_session.rollback()
+            error_code = {
+                400: "INVALID_FILE",
+                404: "CONFIGURATION_UNAVAILABLE",
+                409: "CONFIGURATION_INACTIVE",
+                413: "FILE_TOO_LARGE",
+                415: "UNSUPPORTED_FILE_TYPE",
+                422: "INVALID_FILE_CONFIGURATION",
+            }.get(error.status_code, "UPLOAD_FAILED")
+
+        item = database_session.get(IngestionSubmissionFile, item_id)
+        if job is not None:
+            item.file_asset_id = job.file_id
+            item.ingestion_job_id = str(job.job_id)
+            item.intake_status = "linked"
+            status = job.status
+        else:
+            item.intake_status = "failed"
+            item.error_code = error_code
+            status = "failed"
+
+        results.append(
+            {
+                "upload_item_id": item_id,
+                "file_id": item.file_asset_id,
+                "job_id": item.ingestion_job_id,
+                "filename": item.original_filename,
+                "source": item.source,
+                "status": status,
+                "error": {"code": error_code} if error_code else None,
+                "action": None,
+            }
+        )
+        database_session.commit()
+
+    return {"parent_job_id": parent_id, "files": results}
 
 
 @router.get("/upload-limits", summary="Get configured upload size limit")
