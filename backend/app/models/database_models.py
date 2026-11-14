@@ -1928,3 +1928,69 @@ class MetaAnalysisClumpedRecord(
             name="ck_meta_clumped_bounds",
         ),
     )
+
+
+
+class IngestionSubmission(Base):
+    __tablename__ = "ingestion_submissions"
+
+    id = Column(UUID(as_uuid=False), primary_key=True)
+    submitted_by = Column(String(255), nullable=False)
+    created_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+
+class IngestionSubmissionFile(Base):
+    __tablename__ = "ingestion_submission_files"
+
+    id = Column(UUID(as_uuid=False), primary_key=True)
+    submission_id = Column(
+        UUID(as_uuid=False),
+        ForeignKey("ingestion_submissions.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    source = Column(String(16), nullable=False)
+    original_filename = Column(String(255), nullable=True)
+    drive_file_id = Column(String(255), nullable=True)
+    intake_status = Column(String(32), nullable=False, server_default="pending")
+    error_code = Column(String(64), nullable=True)
+    file_asset_id = Column(
+        Integer,
+        ForeignKey("file_assets.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    ingestion_job_id = Column(
+        UUID(as_uuid=False),
+        ForeignKey("ingestion_jobs.job_id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
+    schema_configuration_version_id = Column(
+        UUID(as_uuid=False),
+        ForeignKey(
+            "schema_configuration_versions.id",
+            name="fk_submission_files_schema_version",
+            ondelete="RESTRICT",
+        ),
+        nullable=True,
+    )
+    target_profile_version_id = Column(
+        UUID(as_uuid=False),
+        ForeignKey(
+            "target_profile_versions.id",
+            name="fk_submission_files_target_version",
+            ondelete="RESTRICT",
+        ),
+        nullable=True,
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "source IN ('local', 'google_drive')",
+            name="ck_ingestion_submission_files_source",
+        ),
+    )
