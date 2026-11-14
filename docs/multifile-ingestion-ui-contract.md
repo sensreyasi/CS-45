@@ -13,36 +13,36 @@ All identifiers and numbers below are illustrative. Real processing job IDs use 
   "parent_job_id": "batch-001",
   "status": "partially_failed",
   "file_counts": {"total": 2, "completed": 1, "failed": 1, "pending": 0},
-  "totals": {"processed_records": 1400, "accepted_records": 1340, "rejected_records": 60, "error_count": 60},
+  "totals": {"processed_records": 1400, "accepted_records": 1340, "rejected_records": 60, "skipped_records": 0, "error_count": 60},
   "files": [
     {
       "upload_item_id": "item-001",
       "file_id": 101,
       "job_id": "job-csv-001",
       "filename": "results.csv",
-      "source": "upload",
+      "source": "local",
       "status": "completed",
-      "counts": {"total_records": 1000, "processed_records": 1000, "accepted_records": 950, "rejected_records": 50, "error_count": 50},
+      "counts": {"total_records": 1000, "processed_records": 1000, "accepted_records": 950, "rejected_records": 50, "skipped_records": 0, "error_count": 50},
       "checkpoint": null,
-      "retry": null
+      "action": null
     },
     {
       "upload_item_id": "item-002",
       "file_id": 102,
       "job_id": "job-tsv-002",
       "filename": "variants.tsv",
-      "source": "upload",
+      "source": "local",
       "status": "failed",
-      "counts": {"total_records": 800, "processed_records": 400, "accepted_records": 390, "rejected_records": 10, "error_count": 10},
+      "counts": {"total_records": 800, "processed_records": 400, "accepted_records": 390, "rejected_records": 10, "skipped_records": 0, "error_count": 10},
       "checkpoint": {"batch_number": 2, "last_record_index": 400},
       "error": {"code": "PROCESSING_FAILED", "message": "Processing stopped. You can resume from the last committed batch."},
-      "retry": {"enabled": true, "label": "Retry file", "method": "POST", "endpoint": "/api/v1/ingestions/job-tsv-002/retry"}
+      "action": {"type": "retry_processing", "label": "Retry processing", "enabled": true, "method": "POST", "endpoint": "/api/v1/ingestions/job-tsv-002/retry"}
     }
   ]
 }
 ```
 
-The `total_records` for a failed file is only an estimate/known count if the parser has determined it; never use it to represent committed processing. Parent committed totals sum each child job's **cumulative** counters once, not retry attempts or checkpoint history. `error_count` may differ from `rejected_records` because a record can have multiple validation errors.
+The `total_records` for a failed file is only an estimate/known count if the parser has determined it; never use it to represent committed processing. Parent committed totals are proposed to sum each **distinct linked ingestion job once per submission**, using its cumulative counters, not retry attempts or checkpoint history (Pallavi confirmation pending). Retrieval failures contribute zero rows but count as selected files. `error_count` may differ from `rejected_records` because a record can have multiple validation errors.
 
 ## Drive failure before file storage
 
@@ -56,14 +56,14 @@ Persist a parent-linked upload-item/attempt record *before* fetching or storing 
   "filename": "drive-results.csv",
   "source": "google_drive",
   "status": "storage_failed",
-  "counts": {"total_records": 0, "processed_records": 0, "accepted_records": 0, "rejected_records": 0, "error_count": 0},
+  "counts": {"total_records": 0, "processed_records": 0, "accepted_records": 0, "rejected_records": 0, "skipped_records": 0, "error_count": 0},
   "checkpoint": null,
   "error": {"code": "DRIVE_STORAGE_FAILED", "message": "Unable to store this Drive file. Please retry."},
-  "retry": {"enabled": true, "label": "Retry upload", "action": "retry_upload", "upload_item_id": "item-003"}
+  "action": {"type": "retry_storage", "label": "Retry storage", "enabled": true, "upload_item_id": "item-003"}
 }
 ```
 
-`retry_upload` is a **proposed new action**, not the existing ingestion retry endpoint. It must re-fetch/re-store the source safely with authorization and idempotency checks. If a Drive file cannot be identified or re-accessed, the UI should instead ask the admin to reselect/reconnect it.
+`retry_storage` is a **proposed new action**, not the existing ingestion retry endpoint. It must re-fetch/re-store the source safely with authorization and idempotency checks. If a Drive file cannot be identified or re-accessed, the UI should instead ask the admin to reselect/reconnect it.
 
 
 ## Two Google Drive files: one completes, one lacks access
@@ -79,6 +79,7 @@ Persist a parent-linked upload-item/attempt record *before* fetching or storing 
     "processed_records": 1000,
     "accepted_records": 950,
     "rejected_records": 50,
+    "skipped_records": 0,
     "error_count": 50
   },
   "files": [
@@ -94,6 +95,7 @@ Persist a parent-linked upload-item/attempt record *before* fetching or storing 
         "processed_records": 1000,
         "accepted_records": 950,
         "rejected_records": 50,
+        "skipped_records": 0,
         "error_count": 50
       },
       "error": null,
@@ -111,6 +113,7 @@ Persist a parent-linked upload-item/attempt record *before* fetching or storing 
         "processed_records": 0,
         "accepted_records": 0,
         "rejected_records": 0,
+        "skipped_records": 0,
         "error_count": 0
       },
       "error": {
@@ -119,7 +122,8 @@ Persist a parent-linked upload-item/attempt record *before* fetching or storing 
       },
       "action": {
         "type": "request_access_or_choose_another_file",
-        "label": "Request access or choose another file"
+        "label": "Request access or choose another file",
+        "enabled": true
       }
     }
   ]
@@ -128,26 +132,31 @@ Persist a parent-linked upload-item/attempt record *before* fetching or storing 
 
 **UI:** Display File A as completed, with its existing file ID and child job ID. Display File B as **Can't access file** with the action **Request access or choose another file**. Do not offer **Retry processing** for File B because no ingestion job exists. After the user gains access, a new retrieval attempt can be made under the stable upload-item ID; file/job IDs are populated only after the corresponding records exist. File A remains untouched.
 
-**Proposed importer error-code mapping, pending Ankush's confirmation:**
-- `GOOGLE_AUTH_EXPIRED_OR_REVOKED` → **Reconnect Google** (reauthorize, then retry retrieval).
-- `FILE_ACCESS_DENIED` → **Request access or choose another file** (do not blindly retry without changed permissions).
-- `DRIVE_DOWNLOAD_TEMPORARY_FAILURE` → **Retry download** (retry retrieval with appropriate backoff).
+**Drive error-code mapping requested by the team (Ankush to confirm importer behavior):**
+- `AUTH_EXPIRED` → `{"type":"reconnect_google","label":"Reconnect Google","enabled":true}`
+- `AUTH_REVOKED` → `{"type":"reconnect_google","label":"Reconnect Google","enabled":true}`
+- `FILE_ACCESS_DENIED` → `{"type":"request_access_or_choose_another_file","label":"Request access or choose another file","enabled":true}`
+- `DOWNLOAD_TEMPORARY_FAILURE` → `{"type":"retry_retrieval","label":"Retry download","enabled":true}`
+- `FILE_NOT_FOUND` → `{"type":"choose_another_file","label":"Choose another file","enabled":true}`
+- `DRIVE_STORAGE_FAILED` (after retrieval) → `{"type":"retry_storage","label":"Retry storage","enabled":true}`
+
+**Unified action structure:** Every file uses `"action": null` or `"action": {"type": "...", "label": "...", "enabled": true}`. Optional `method`, `endpoint`, and `upload_item_id` fields apply only when relevant. The retrieval/storage action types are proposed UI contracts, not implemented endpoints.
 
 These codes and actions are **proposals**, not verified existing importer outputs. Keep raw Drive/provider errors out of user-facing messages. A retrieval retry is different from the existing `/api/v1/ingestions/{job_id}/retry` processing retry, which requires a created failed ingestion job.
 
-**Parent totals/status:** The example shows `partially_failed` and aggregate counts from File A alone; File B contributes zero committed records. Pallavi must confirm status precedence and the exact aggregation rule for reused child jobs and retries. Avoid double-counting a reused job or retry attempt.
+**Parent totals/status:** The example shows `partially_failed` and aggregate counts from File A alone; File B contributes zero committed records. Pallavi must confirm distinct linked job aggregation once per submission, including after retry, and zero rows for retrieval failures. Avoid double-counting a reused job or retry attempt.
 
 ## UI behavior
-- Display parent ID, parent status, total/completed/failed/pending file counts and committed aggregate record counters.
-- For each file show filename, upload-item ID, file ID (when stored), processing job ID (when created), status, committed counts, checkpoint, safe error message, and contextual action.
-- On failed processing show **Retry file** only for that failed job. On pre-storage failure show **Retry upload**, not **Retry processing**.
-- On retry preserve the child job ID and committed counters; transition that child to `queued`, then `running`; recompute parent status. Disable duplicate retry while queued/running.
+- Display parent ID, parent status, total/completed/failed/pending file counts and committed aggregate record counters, including `skipped_records`.
+- For each file show filename, source (`local` or `google_drive`), upload-item ID, file ID (when stored), processing job ID (when created), status, committed counts including `skipped_records`, checkpoint, safe error message, and contextual `action`.
+- On failed processing show **Retry processing** only for that failed job. On retrieval failure show the error-specific action; on post-retrieval storage failure show **Retry storage**, not **Retry processing**.
+- On retrieval retry use the schema and target-profile versions saved on the stable file-result record. On processing retry preserve the existing child job ID, checkpoint and committed counters; transition that child to `queued`, then `running`; recompute parent status. Disable duplicate retry while queued/running.
 - Keep completed children unchanged; never reset parent totals on retry.
 
 ## Parent status aggregation (proposed)
 - `completed`: every upload item is `completed` or `completed_with_errors` (optionally distinguish `completed_with_errors` in the parent).
-- `partially_failed`: at least one item is terminally successful and at least one is `failed` or `storage_failed`, with no active items.
-- `failed`: all items have failed, with no active items.
+- `partially_failed`: at least one item is terminally successful and at least one is `failed`, `retrieval_failed`, or `storage_failed`, with no active items.
+- `failed`: all items have a terminal failure (`failed`, `retrieval_failed`, or `storage_failed`), with no active items.
 - `processing`: any child is queued/running/processing, including after retry; UI may separately show failed sibling counts.
 - `pending`: none has started.
 - Mixed terminal outcomes not covered above (e.g. success plus cancellation, if introduced) require an explicit policy.
@@ -159,5 +168,5 @@ Do not equate validation rejections in `completed_with_errors` with infrastructu
 - `backend/app/schemas/async_ingestion.py`: existing single-job status already includes job ID, status and total/processed/accepted/rejected/error counters.
 - `backend/app/api/ingestions.py`: existing ADMIN-only `POST /api/v1/ingestions/{job_id}/retry` queues a failed child job.
 - `backend/app/services/checkpoint_service.py`: `prepare_job_retry` preserves the last checkpoint; `get_latest_checkpoint` retrieves it.
-- Required backend agreement: new parent and upload-item persistence, parent read response, parent-status precedence, Drive pre-storage retry action, and the authorization policy.
+- Required backend agreement: submission UUID as `parent_job_id`, stable file-result UUID as `upload_item_id`, integer FileAsset ID as `file_id`, existing ingestion job UUID as `job_id`, parent read response, aggregation confirmation from Pallavi, saved schema/target-profile versions, and authorization policy.
 - This document is an example contract only; no DB migrations, endpoints, or UI components are implemented by this change.
