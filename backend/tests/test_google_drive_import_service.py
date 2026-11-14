@@ -322,14 +322,16 @@ def test_drive_queue_adapter_passes_verified_metadata(
     from types import SimpleNamespace
 
     from app.services import async_upload_service
+    from app.services import ingestion_submission_file_service
     from app.services.google_drive_import_service import (
         retrieve_store_and_queue_drive_file,
     )
 
-    captured = {}
+    queue_captured = {}
+    link_captured = {}
 
     async def fake_queue(**kwargs):
-        captured.update(kwargs)
+        queue_captured.update(kwargs)
 
         return SimpleNamespace(
             job_id="job-drive-123",
@@ -337,10 +339,24 @@ def test_drive_queue_adapter_passes_verified_metadata(
             duplicate=False,
         )
 
+    def fake_link(**kwargs):
+        link_captured.update(kwargs)
+
+        return SimpleNamespace(
+            id="submission-file-123",
+            file_asset_id=77,
+        )
+
     monkeypatch.setattr(
         async_upload_service,
         "create_and_queue_ingestion_scoped",
         fake_queue,
+    )
+
+    monkeypatch.setattr(
+        ingestion_submission_file_service,
+        "link_submission_file_to_job",
+        fake_link,
     )
 
     content = b'{"variant_id":"rs123"}'
@@ -353,6 +369,7 @@ def test_drive_queue_adapter_passes_verified_metadata(
     result = asyncio.run(
         retrieve_store_and_queue_drive_file(
             database_session=fake_session,
+            submission_file_id="submission-file-123",
             file_id="drive-file-123",
             access_token="temporary-google-token",
             storage_service=storage,
@@ -364,36 +381,39 @@ def test_drive_queue_adapter_passes_verified_metadata(
 
     asyncio.run(client.aclose())
 
+    assert result["upload_item_id"] == "submission-file-123"
     assert result["job_id"] == "job-drive-123"
+    assert result["file_asset_id"] == 77
     assert result["status"] == "queued"
     assert result["duplicate"] is False
+    assert result["source"] == "google_drive"
+    assert result["drive_file_id"] == "drive-file-123"
+
+    assert queue_captured["database_session"] is fake_session
+    assert queue_captured["subject"] == "user-123"
+    assert queue_captured["scope_reader"] is fake_scope_reader
 
     assert (
-        result["google_drive_file_id"]
-        == "drive-file-123"
-    )
-
-    assert captured["database_session"] is fake_session
-    assert captured["subject"] == "user-123"
-    assert captured["scope_reader"] is fake_scope_reader
-
-    assert (
-        captured["original_filename"]
+        queue_captured["original_filename"]
         == "variants.json"
     )
 
-    assert captured["file_size"] == len(content)
+    assert queue_captured["file_size"] == len(content)
 
-    assert captured["checksum_sha256"] == (
+    assert queue_captured["checksum_sha256"] == (
         hashlib.sha256(content).hexdigest()
     )
 
-    assert captured["storage_service"] is storage
+    assert queue_captured["storage_service"] is storage
 
     assert (
-        "temporary-google-token"
-        not in str(result)
+        link_captured["submission_file_id"]
+        == "submission-file-123"
     )
+    assert link_captured["job_id"] == "job-drive-123"
+    assert link_captured["intake_status"] == "queued"
+
+    assert "temporary-google-token" not in str(result)
 
 
 def test_drive_queue_adapter_propagates_versions(
@@ -403,19 +423,26 @@ def test_drive_queue_adapter_propagates_versions(
     from types import SimpleNamespace
 
     from app.services import async_upload_service
+    from app.services import ingestion_submission_file_service
     from app.services.google_drive_import_service import (
         retrieve_store_and_queue_drive_file,
     )
 
-    captured = {}
+    queue_captured = {}
 
     async def fake_queue(**kwargs):
-        captured.update(kwargs)
+        queue_captured.update(kwargs)
 
         return SimpleNamespace(
             job_id="job-drive-456",
-            status="queued",
+            status="completed",
             duplicate=True,
+        )
+
+    def fake_link(**kwargs):
+        return SimpleNamespace(
+            id=kwargs["submission_file_id"],
+            file_asset_id=88,
         )
 
     monkeypatch.setattr(
@@ -424,12 +451,19 @@ def test_drive_queue_adapter_propagates_versions(
         fake_queue,
     )
 
+    monkeypatch.setattr(
+        ingestion_submission_file_service,
+        "link_submission_file_to_job",
+        fake_link,
+    )
+
     client = make_client()
     storage = LocalStorageService(tmp_path)
 
     result = asyncio.run(
         retrieve_store_and_queue_drive_file(
             database_session=object(),
+            submission_file_id="submission-file-456",
             file_id="drive-file-123",
             access_token="temporary-google-token",
             storage_service=storage,
@@ -448,17 +482,78 @@ def test_drive_queue_adapter_propagates_versions(
     asyncio.run(client.aclose())
 
     assert result["duplicate"] is True
+    assert result["file_asset_id"] == 88
 
     assert (
-        captured[
+        queue_captured[
             "schema_configuration_version_id"
         ]
         == "schema-version-123"
     )
 
     assert (
-        captured[
+        queue_captured[
             "target_profile_version_id"
         ]
         == "profile-version-456"
     )
+
+
+def test_drive_queue_adapter_marks_access_failure(
+    tmp_path,
+    monkeypatch,
+):
+    from app.services import ingestion_submission_file_service
+    from app.services.google_drive_import_service import (
+        retrieve_store_and_queue_drive_file,
+    )
+
+    failure_captured = {}
+
+    def fake_failure(**kwargs):
+        failure_captured.update(kwargs)
+
+    monkeypatch.setattr(
+        ingestion_submission_file_service,
+        "mark_submission_file_failure",
+        fake_failure,
+    )
+
+    client = make_client(
+        metadata_status=403,
+    )
+
+    storage = LocalStorageService(tmp_path)
+
+    with pytest.raises(
+        GoogleDriveImportError,
+        match="access was denied",
+    ):
+        asyncio.run(
+            retrieve_store_and_queue_drive_file(
+                database_session=object(),
+                submission_file_id="submission-file-denied",
+                file_id="drive-file-denied",
+                access_token="temporary-google-token",
+                storage_service=storage,
+                subject="user-123",
+                scope_reader=object(),
+                client=client,
+            )
+        )
+
+    asyncio.run(client.aclose())
+
+    assert (
+        failure_captured["submission_file_id"]
+        == "submission-file-denied"
+    )
+    assert (
+        failure_captured["intake_status"]
+        == "retrieval_failed"
+    )
+    assert (
+        failure_captured["error_code"]
+        == "FILE_ACCESS_DENIED"
+    )
+

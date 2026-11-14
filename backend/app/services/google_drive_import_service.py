@@ -26,25 +26,40 @@ DOWNLOAD_CHUNK_SIZE = 1024 * 1024
 class GoogleDriveImportError(Exception):
     """Raised when an authorized Google Drive import fails."""
 
+    def __init__(
+        self,
+        message: str,
+        *,
+        error_code: str = "DOWNLOAD_TEMPORARY_FAILURE",
+        intake_status: str = "retrieval_failed",
+    ) -> None:
+        super().__init__(message)
+        self.error_code = error_code
+        self.intake_status = intake_status
+
 
 def _drive_error_for_status(status_code: int) -> GoogleDriveImportError:
     if status_code == 401:
         return GoogleDriveImportError(
-            "Google authorization expired or is invalid."
+            "Google authorization expired or is invalid.",
+            error_code="AUTH_EXPIRED",
         )
 
     if status_code == 403:
         return GoogleDriveImportError(
-            "Google Drive file access was denied."
+            "Google Drive file access was denied.",
+            error_code="FILE_ACCESS_DENIED",
         )
 
     if status_code == 404:
         return GoogleDriveImportError(
-            "Google Drive file was not found or is unavailable."
+            "Google Drive file was not found or is unavailable.",
+            error_code="FILE_NOT_FOUND",
         )
 
     return GoogleDriveImportError(
-        "Google Drive retrieval failed."
+        "Google Drive retrieval failed.",
+        error_code="DOWNLOAD_TEMPORARY_FAILURE",
     )
 
 
@@ -217,7 +232,9 @@ async def retrieve_and_store_drive_file(
                     pass
 
                 raise GoogleDriveImportError(
-                    "Google Drive file could not be stored."
+                    "Google Drive file could not be stored.",
+                    error_code="DRIVE_STORAGE_FAILED",
+                    intake_status="storage_failed",
                 )
 
         return {
@@ -257,6 +274,7 @@ async def retrieve_and_store_drive_file(
 async def retrieve_store_and_queue_drive_file(
     *,
     database_session,
+    submission_file_id: str,
     file_id: str,
     access_token: str,
     storage_service: StorageBackend,
@@ -268,25 +286,29 @@ async def retrieve_store_and_queue_drive_file(
     client: httpx.AsyncClient | None = None,
 ):
     """
-    Retrieve one authorized Drive file, store the verified bytes,
-    then reuse the normal scoped ingestion path.
+    Retrieve one authorized Drive file, store verified bytes,
+    queue or reuse ingestion, and update the same per-file
+    submission result.
 
-    The Google authorization value is never passed to the ingestion
-    job and is never included in returned metadata.
+    The Google authorization value is never persisted.
     """
 
     from app.services.async_upload_service import (
         create_and_queue_ingestion_scoped,
     )
-
-    drive_metadata = await retrieve_and_store_drive_file(
-        file_id=file_id,
-        access_token=access_token,
-        storage_service=storage_service,
-        client=client,
+    from app.services.ingestion_submission_file_service import (
+        link_submission_file_to_job,
+        mark_submission_file_failure,
     )
 
     try:
+        drive_metadata = await retrieve_and_store_drive_file(
+            file_id=file_id,
+            access_token=access_token,
+            storage_service=storage_service,
+            client=client,
+        )
+
         queue_result = await create_and_queue_ingestion_scoped(
             database_session=database_session,
             original_filename=drive_metadata[
@@ -313,28 +335,45 @@ async def retrieve_store_and_queue_drive_file(
             ),
         )
 
-    except BaseException:
-        # create_and_queue_ingestion_scoped normally owns cleanup
-        # once the raw object has been handed to it.
-        raise
+        submission_file = link_submission_file_to_job(
+            database_session=database_session,
+            submission_file_id=submission_file_id,
+            job_id=queue_result.job_id,
+            intake_status=queue_result.status,
+        )
 
-    return {
-        "job_id": queue_result.job_id,
-        "status": queue_result.status,
-        "duplicate": queue_result.duplicate,
-        "source_type": "google_drive",
-        "google_drive_file_id": str(file_id),
-        "original_filename": drive_metadata[
-            "original_filename"
-        ],
-        "source_format": drive_metadata[
-            "source_format"
-        ],
-        "size_bytes": drive_metadata[
-            "size_bytes"
-        ],
-        "sha256": drive_metadata["sha256"],
-        "storage_reference": drive_metadata[
-            "storage_reference"
-        ],
-    }
+        return {
+            "upload_item_id": str(
+                submission_file.id
+            ),
+            "job_id": queue_result.job_id,
+            "file_asset_id": (
+                submission_file.file_asset_id
+            ),
+            "status": queue_result.status,
+            "duplicate": queue_result.duplicate,
+            "source": "google_drive",
+            "drive_file_id": str(file_id),
+            "original_filename": drive_metadata[
+                "original_filename"
+            ],
+            "source_format": drive_metadata[
+                "source_format"
+            ],
+            "size_bytes": drive_metadata[
+                "size_bytes"
+            ],
+            "sha256": drive_metadata["sha256"],
+            "storage_reference": drive_metadata[
+                "storage_reference"
+            ],
+        }
+
+    except GoogleDriveImportError as error:
+        mark_submission_file_failure(
+            database_session=database_session,
+            submission_file_id=submission_file_id,
+            intake_status=error.intake_status,
+            error_code=error.error_code,
+        )
+        raise
