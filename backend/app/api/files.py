@@ -204,6 +204,47 @@ async def upload_file(
         get_target_profile_upload_reader
     ),
 ):
+    queue_result = await _validate_store_and_queue_upload(
+        file=file,
+        validation_config=validation_config,
+        schema_configuration_version_id=schema_configuration_version_id,
+        target_profile_version_id=target_profile_version_id,
+        database_session=database_session,
+        principal=principal,
+        storage_service=storage_service,
+        target_profile_reader=target_profile_reader,
+    )
+
+    if queue_result.duplicate:
+        response.status_code = 200
+
+        return QueuedIngestionResponse(
+            job_id=queue_result.job_id,
+            status=queue_result.status,
+            message=(
+                "Identical ingestion "
+                "already exists"
+            ),
+        )
+
+    return QueuedIngestionResponse(
+        job_id=queue_result.job_id,
+        status="queued",
+        message="Ingestion queued",
+    )
+
+
+async def _validate_store_and_queue_upload(
+    *,
+    file: UploadFile,
+    validation_config: str | None,
+    schema_configuration_version_id: UUID | None,
+    target_profile_version_id: UUID | None,
+    database_session: Session,
+    principal: Principal,
+    storage_service: StorageBackend,
+    target_profile_reader: TargetProfileReader | None,
+):
     parsed_validation_config = None
 
     if target_profile_version_id is not None:
@@ -517,23 +558,7 @@ async def upload_file(
             detail="Ingestion setup failed",
         ) from error
 
-    if queue_result.duplicate:
-        response.status_code = 200
-
-        return QueuedIngestionResponse(
-            job_id=queue_result.job_id,
-            status=queue_result.status,
-            message=(
-                "Identical ingestion "
-                "already exists"
-            ),
-        )
-
-    return QueuedIngestionResponse(
-        job_id=queue_result.job_id,
-        status="queued",
-        message="Ingestion queued",
-    )
+    return queue_result
 
 
 @router.get("/upload-limits", summary="Get configured upload size limit")
