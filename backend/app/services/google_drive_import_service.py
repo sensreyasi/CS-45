@@ -275,35 +275,57 @@ async def retrieve_store_and_queue_drive_file(
     *,
     database_session,
     submission_file_id: str,
-    file_id: str,
+    principal,
     access_token: str,
     storage_service: StorageBackend,
-    subject: str,
     scope_reader,
     validation_config: dict[str, Any] | None = None,
-    schema_configuration_version_id=None,
-    target_profile_version_id=None,
     client: httpx.AsyncClient | None = None,
 ):
     """
-    Retrieve one authorized Drive file, store verified bytes,
-    queue or reuse ingestion, and update the same per-file
-    submission result.
+    Authorize one persisted Drive intake item before retrieval,
+    then store verified bytes and queue or reuse ingestion.
 
-    The Google authorization value is never persisted.
+    The Drive ID and pinned schema/profile versions are loaded
+    from the authorized persisted submission-file result.
+
+    Google authorization values are never persisted.
     """
 
     from app.services.async_upload_service import (
         create_and_queue_ingestion_scoped,
     )
     from app.services.ingestion_submission_file_service import (
+        get_authorized_drive_submission_file,
         link_submission_file_to_job,
         mark_submission_file_failure,
     )
 
+    # Authorization and persisted-state lookup MUST happen before
+    # any Google request, storage call, or ingestion queue work.
+    submission_file = (
+        get_authorized_drive_submission_file(
+            database_session=database_session,
+            submission_file_id=submission_file_id,
+            principal=principal,
+        )
+    )
+
+    drive_file_id = str(
+        submission_file.drive_file_id
+    )
+
+    schema_configuration_version_id = (
+        submission_file.schema_configuration_version_id
+    )
+
+    target_profile_version_id = (
+        submission_file.target_profile_version_id
+    )
+
     try:
         drive_metadata = await retrieve_and_store_drive_file(
-            file_id=file_id,
+            file_id=drive_file_id,
             access_token=access_token,
             storage_service=storage_service,
             client=client,
@@ -323,7 +345,7 @@ async def retrieve_store_and_queue_drive_file(
             checksum_sha256=str(
                 drive_metadata["sha256"]
             ),
-            subject=subject,
+            subject=principal.sub,
             scope_reader=scope_reader,
             validation_config=validation_config,
             schema_configuration_version_id=(
@@ -353,7 +375,7 @@ async def retrieve_store_and_queue_drive_file(
             "status": queue_result.status,
             "duplicate": queue_result.duplicate,
             "source": "google_drive",
-            "drive_file_id": str(file_id),
+            "drive_file_id": drive_file_id,
             "original_filename": drive_metadata[
                 "original_filename"
             ],

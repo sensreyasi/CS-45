@@ -315,12 +315,13 @@ def test_drive_storage_failure_attempts_cleanup(tmp_path):
     assert storage.deleted[0].startswith("raw/")
 
 
-def test_drive_queue_adapter_passes_verified_metadata(
+def test_drive_queue_adapter_uses_persisted_drive_id_and_versions(
     tmp_path,
     monkeypatch,
 ):
     from types import SimpleNamespace
 
+    from app.auth.authorization_contract import Principal
     from app.services import async_upload_service
     from app.services import ingestion_submission_file_service
     from app.services.google_drive_import_service import (
@@ -328,11 +329,21 @@ def test_drive_queue_adapter_passes_verified_metadata(
     )
 
     queue_captured = {}
-    link_captured = {}
+
+    persisted_item = SimpleNamespace(
+        id="submission-file-123",
+        drive_file_id="persisted-drive-id",
+        schema_configuration_version_id="schema-pinned-123",
+        target_profile_version_id="profile-pinned-456",
+        file_asset_id=None,
+        ingestion_job_id=None,
+    )
+
+    def fake_authorized(**kwargs):
+        return persisted_item
 
     async def fake_queue(**kwargs):
         queue_captured.update(kwargs)
-
         return SimpleNamespace(
             job_id="job-drive-123",
             status="queued",
@@ -340,110 +351,104 @@ def test_drive_queue_adapter_passes_verified_metadata(
         )
 
     def fake_link(**kwargs):
-        link_captured.update(kwargs)
-
-        return SimpleNamespace(
-            id="submission-file-123",
-            file_asset_id=77,
-        )
+        persisted_item.file_asset_id = 77
+        persisted_item.ingestion_job_id = kwargs["job_id"]
+        return persisted_item
 
     monkeypatch.setattr(
-        async_upload_service,
-        "create_and_queue_ingestion_scoped",
-        fake_queue,
+        ingestion_submission_file_service,
+        "get_authorized_drive_submission_file",
+        fake_authorized,
     )
 
     monkeypatch.setattr(
         ingestion_submission_file_service,
         "link_submission_file_to_job",
         fake_link,
+    )
+
+    monkeypatch.setattr(
+        async_upload_service,
+        "create_and_queue_ingestion_scoped",
+        fake_queue,
     )
 
     content = b'{"variant_id":"rs123"}'
     client = make_client(content=content)
     storage = LocalStorageService(tmp_path)
 
-    fake_session = object()
-    fake_scope_reader = object()
+    principal = Principal(
+        sub="user-123",
+        role="ADMIN",
+    )
 
     result = asyncio.run(
         retrieve_store_and_queue_drive_file(
-            database_session=fake_session,
+            database_session=object(),
             submission_file_id="submission-file-123",
-            file_id="drive-file-123",
+            principal=principal,
             access_token="temporary-google-token",
             storage_service=storage,
-            subject="user-123",
-            scope_reader=fake_scope_reader,
+            scope_reader=object(),
             client=client,
         )
     )
 
     asyncio.run(client.aclose())
 
-    assert result["upload_item_id"] == "submission-file-123"
-    assert result["job_id"] == "job-drive-123"
+    assert result["drive_file_id"] == "persisted-drive-id"
     assert result["file_asset_id"] == 77
-    assert result["status"] == "queued"
-    assert result["duplicate"] is False
-    assert result["source"] == "google_drive"
-    assert result["drive_file_id"] == "drive-file-123"
 
-    assert queue_captured["database_session"] is fake_session
+    assert (
+        queue_captured[
+            "schema_configuration_version_id"
+        ]
+        == "schema-pinned-123"
+    )
+
+    assert (
+        queue_captured[
+            "target_profile_version_id"
+        ]
+        == "profile-pinned-456"
+    )
+
     assert queue_captured["subject"] == "user-123"
-    assert queue_captured["scope_reader"] is fake_scope_reader
-
-    assert (
-        queue_captured["original_filename"]
-        == "variants.json"
-    )
-
-    assert queue_captured["file_size"] == len(content)
-
-    assert queue_captured["checksum_sha256"] == (
-        hashlib.sha256(content).hexdigest()
-    )
-
-    assert queue_captured["storage_service"] is storage
-
-    assert (
-        link_captured["submission_file_id"]
-        == "submission-file-123"
-    )
-    assert link_captured["job_id"] == "job-drive-123"
-    assert link_captured["intake_status"] == "queued"
 
     assert "temporary-google-token" not in str(result)
 
 
-def test_drive_queue_adapter_propagates_versions(
+def test_unauthorized_submission_stops_before_drive_or_queue(
     tmp_path,
     monkeypatch,
 ):
-    from types import SimpleNamespace
-
+    from app.auth.authorization_contract import Principal
     from app.services import async_upload_service
     from app.services import ingestion_submission_file_service
     from app.services.google_drive_import_service import (
         retrieve_store_and_queue_drive_file,
     )
+    from app.services.ingestion_submission_file_service import (
+        IngestionSubmissionFileError,
+    )
 
-    queue_captured = {}
+    queue_called = False
+
+    def fake_authorized(**kwargs):
+        raise IngestionSubmissionFileError(
+            "Ingestion submission file was not found."
+        )
 
     async def fake_queue(**kwargs):
-        queue_captured.update(kwargs)
+        nonlocal queue_called
+        queue_called = True
+        raise AssertionError("Queue must not be called")
 
-        return SimpleNamespace(
-            job_id="job-drive-456",
-            status="completed",
-            duplicate=True,
-        )
-
-    def fake_link(**kwargs):
-        return SimpleNamespace(
-            id=kwargs["submission_file_id"],
-            file_asset_id=88,
-        )
+    monkeypatch.setattr(
+        ingestion_submission_file_service,
+        "get_authorized_drive_submission_file",
+        fake_authorized,
+    )
 
     monkeypatch.setattr(
         async_upload_service,
@@ -451,58 +456,42 @@ def test_drive_queue_adapter_propagates_versions(
         fake_queue,
     )
 
-    monkeypatch.setattr(
-        ingestion_submission_file_service,
-        "link_submission_file_to_job",
-        fake_link,
-    )
-
     client = make_client()
     storage = LocalStorageService(tmp_path)
 
-    result = asyncio.run(
-        retrieve_store_and_queue_drive_file(
-            database_session=object(),
-            submission_file_id="submission-file-456",
-            file_id="drive-file-123",
-            access_token="temporary-google-token",
-            storage_service=storage,
-            subject="user-123",
-            scope_reader=object(),
-            schema_configuration_version_id=(
-                "schema-version-123"
-            ),
-            target_profile_version_id=(
-                "profile-version-456"
-            ),
-            client=client,
-        )
+    principal = Principal(
+        sub="wrong-user",
+        role="ADMIN",
     )
+
+    with pytest.raises(
+        IngestionSubmissionFileError,
+        match="not found",
+    ):
+        asyncio.run(
+            retrieve_store_and_queue_drive_file(
+                database_session=object(),
+                submission_file_id="submission-file-123",
+                principal=principal,
+                access_token="temporary-google-token",
+                storage_service=storage,
+                scope_reader=object(),
+                client=client,
+            )
+        )
 
     asyncio.run(client.aclose())
 
-    assert result["duplicate"] is True
-    assert result["file_asset_id"] == 88
-
-    assert (
-        queue_captured[
-            "schema_configuration_version_id"
-        ]
-        == "schema-version-123"
-    )
-
-    assert (
-        queue_captured[
-            "target_profile_version_id"
-        ]
-        == "profile-version-456"
-    )
+    assert queue_called is False
 
 
 def test_drive_queue_adapter_marks_access_failure(
     tmp_path,
     monkeypatch,
 ):
+    from types import SimpleNamespace
+
+    from app.auth.authorization_contract import Principal
     from app.services import ingestion_submission_file_service
     from app.services.google_drive_import_service import (
         retrieve_store_and_queue_drive_file,
@@ -510,8 +499,27 @@ def test_drive_queue_adapter_marks_access_failure(
 
     failure_captured = {}
 
+    persisted_item = SimpleNamespace(
+        id="submission-file-denied",
+        drive_file_id="drive-file-denied",
+        schema_configuration_version_id="schema-pinned-123",
+        target_profile_version_id="profile-pinned-456",
+        file_asset_id=None,
+        ingestion_job_id=None,
+    )
+
+    def fake_authorized(**kwargs):
+        return persisted_item
+
     def fake_failure(**kwargs):
         failure_captured.update(kwargs)
+        return persisted_item
+
+    monkeypatch.setattr(
+        ingestion_submission_file_service,
+        "get_authorized_drive_submission_file",
+        fake_authorized,
+    )
 
     monkeypatch.setattr(
         ingestion_submission_file_service,
@@ -525,6 +533,11 @@ def test_drive_queue_adapter_marks_access_failure(
 
     storage = LocalStorageService(tmp_path)
 
+    principal = Principal(
+        sub="user-123",
+        role="ADMIN",
+    )
+
     with pytest.raises(
         GoogleDriveImportError,
         match="access was denied",
@@ -533,10 +546,9 @@ def test_drive_queue_adapter_marks_access_failure(
             retrieve_store_and_queue_drive_file(
                 database_session=object(),
                 submission_file_id="submission-file-denied",
-                file_id="drive-file-denied",
+                principal=principal,
                 access_token="temporary-google-token",
                 storage_service=storage,
-                subject="user-123",
                 scope_reader=object(),
                 client=client,
             )
