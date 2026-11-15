@@ -14,6 +14,9 @@
   const selected = new Map();
   let config = null;
   let busy = false;
+  // Proposed by Mayur; not mounted or confirmed yet. Never submit until
+  // deployment config explicitly enables the confirmed endpoint.
+  const PROPOSED_DRIVE_ROUTE = "/api/files/submissions/drive";
 
   function notice(value) { message.textContent = value; }
   function headers() {
@@ -120,7 +123,7 @@
     busy = true;
     redrawSubmit();
     try {
-      // Request shape is configurable until Mayur/Ankush publish the mounted route.
+      // Proposed request shape; verify with Mayur/Ankush before enabling route.
       // Never send the Picker OAuth token to the ingestion endpoint.
       const payload = await getJson(config.submission_endpoint, {
         method: "POST",
@@ -132,8 +135,11 @@
           target_profile_version_id: file.target_profile_version_id
         }))})
       });
-      if (!payload?.parent_job_id) throw new Error("Drive API returned no parent submission ID.");
-      notice(`Drive submission accepted: ${payload.parent_job_id}. Refresh parent status in the ingestion panel.`);
+      if (!payload?.parent_job_id || !Array.isArray(payload.files)) {
+        throw new Error("Drive API returned an invalid parent submission response.");
+      }
+      window.dispatchEvent(new CustomEvent("cs45:submission-created", {detail: payload}));
+      notice(`Drive submission accepted: ${payload.parent_job_id}. Parent and file statuses are loading.`);
     } catch (error) {
       notice(error.message || "Drive submission failed.");
     } finally {
@@ -146,7 +152,9 @@
       // This optional authenticated endpoint is not yet mounted in the integrated API.
       const value = await getJson("/api/v1/google-picker/config");
       if (!value?.api_key || !value?.app_id || !value?.token_endpoint) throw new Error("Incomplete Google Picker configuration");
-      config = value;
+      // Do not treat the proposed route as mounted merely because it is known.
+      // Deployment must explicitly supply the confirmed submission endpoint.
+      config = {...value, submission_endpoint: value.submission_endpoint || null};
       choose.disabled = false;
       notice(config.submission_endpoint
         ? "Google Picker ready."
@@ -155,5 +163,13 @@
       notice("Google Picker awaits deployment configuration and an authenticated Google connection.");
     }
   }
+  // Test-only mock injection: does not perform Drive import or claim a live run.
+  // Available to a browser test harness via a custom event, not production UI.
+  window.addEventListener("cs45:test-drive-submission", event => {
+    if (window.location.hostname !== "localhost" && window.location.hostname !== "127.0.0.1") return;
+    const payload = event.detail;
+    if (!payload?.parent_job_id || !Array.isArray(payload.files)) return;
+    window.dispatchEvent(new CustomEvent("cs45:submission-created", {detail: payload}));
+  });
   void initialize();
 })();
