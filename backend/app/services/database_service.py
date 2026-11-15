@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -216,7 +216,7 @@ def create_ingestion_job(
     )
 
     if cleaned_status in {"running", "processing"}:
-        ingestion_job.started_at = datetime.now(timezone.utc)
+        ingestion_job.started_at = datetime.now(UTC)
 
     if submission_file is None:
         return _commit_and_refresh(database_session, ingestion_job)
@@ -264,7 +264,7 @@ def start_job(
         raise ValueError(f"Ingestion job {job_id} does not exist")
 
     ingestion_job.status = "running"
-    ingestion_job.started_at = datetime.now(timezone.utc)
+    ingestion_job.started_at = datetime.now(UTC)
     ingestion_job.error_message = None
 
     return _commit_and_refresh(database_session, ingestion_job)
@@ -487,7 +487,7 @@ def complete_job(
     )
     ingestion_job.skipped_records = skipped_count
     ingestion_job.completed_at = datetime.now(
-        timezone.utc
+        UTC
     )
     ingestion_job.error_message = None
 
@@ -542,7 +542,7 @@ def fail_job(
 
     ingestion_job.status = "failed"
     ingestion_job.completed_at = datetime.now(
-        timezone.utc
+        UTC
     )
     ingestion_job.error_message = (
         error_message.strip()
