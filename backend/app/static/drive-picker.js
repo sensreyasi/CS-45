@@ -31,6 +31,7 @@
       const detail = payload?.detail;
       const code = typeof detail === "object" ? detail?.code : payload?.code;
       const message = typeof detail === "string" ? detail : detail?.message;
+      if (response.status === 503) throw new Error(message || "Google Picker or authorization service is unavailable. Contact the test environment owner.");
       if (response.status === 401 && (code === "GOOGLE_RECONNECT_REQUIRED" ||
           JSON.stringify(detail || "").includes("GOOGLE_RECONNECT_REQUIRED"))) {
         throw new Error("GOOGLE_RECONNECT_REQUIRED: Reconnect your Google account before importing Drive files.");
@@ -146,7 +147,7 @@
       window.dispatchEvent(new CustomEvent("cs45:submission-created", {detail: payload}));
       notice(`Drive submission accepted: ${payload.parent_job_id}. Parent and file statuses are loading.`);
     } catch (error) {
-      notice(/503|not configured/i.test(error.message || "") ? "Google authorization is not connected yet. Please reconnect when the team enables Google access." : (error.message || "Drive submission failed."));
+      notice(error.message || "Drive submission failed.");
     } finally {
       busy = false;
       redrawSubmit();
@@ -156,7 +157,7 @@
     if (configLoading || session?.hidden || !auth.value.trim()) return;
     configLoading = true;
     try {
-      // This optional authenticated endpoint is not yet mounted in the integrated API.
+      // Confirmed in PR #66 and merged into integration/final-closeout.
       const value = await getJson("/api/v1/google-picker/config");
       if (!value?.api_key || !value?.app_id || !value?.token_endpoint) throw new Error("Incomplete Google Picker configuration");
       config = value;
