@@ -8,6 +8,19 @@ SQL table: target_cluster_variant_trait
 Schema version: TO_FILL_FROM_INTEGRATED_RUN
 Target profile version: TO_FILL_FROM_INTEGRATED_RUN
 
+### Target Profile Extraction Context
+The raw Results CSV does not contain `gene_symbol` or `chromosome` columns. These values are supplied by the selected target profile's `extraction_config` and passed by the worker to the Results CSV processor.
+
+Required fixture context:
+- gene_symbol: GENE_TEST
+- chromosome: "1"
+
+Processing requirements:
+- `cluster_variant_trait` requires an explicit non-empty `gene_symbol`.
+- `chromosome` may be text or `None`; this fixture uses `"1"`.
+- The worker reads both values from `version.extraction_config`.
+- These context values must be present when reproducing the integrated PostgreSQL verification for this fixture.
+
 Expected counts:
 - Processed: 3
 - Accepted: 1
@@ -85,4 +98,5 @@ Results CSV source-format detection: PASS - csv
 GWAS TSV source-format detection: PASS - tsv
 Schema/profile format compatibility validation: PRESENT
 Automatic schema detection from file contents: NOT PRESENT IN INSPECTED UPLOAD PATH
-The upload path requires an explicit schema_configuration_version_id and validates its format against the selected target profile.
+
+The upload path requires an explicit `schema_configuration_version_id` and validates its format against the selected target profile.
