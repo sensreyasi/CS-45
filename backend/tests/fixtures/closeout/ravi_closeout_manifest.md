@@ -1,0 +1,80 @@
+# Ravi Closeout Fixture Manifest
+
+## Results CSV
+File: ravi_results_closeout.csv
+Format: CSV
+Target kind: cluster_variant_trait
+SQL table: target_cluster_variant_trait
+Schema version: TO_FILL_FROM_INTEGRATED_RUN
+Target profile version: TO_FILL_FROM_INTEGRATED_RUN
+
+Expected counts:
+- Processed: 3
+- Accepted: 1
+- Rejected: 1
+- Skipped: 1
+- Error count: 1
+
+Row 1: ACCEPTED
+- gene_symbol: GENE_TEST
+- chromosome: 1
+- position: 123456789
+- pi: 0.12345678901234567890
+- standard_beta_hat: 0.00123456789012345678
+- beta_hat: -0.00234567890123456789
+- sample_size: 12345.6789
+- pval: 0.00000001234567890123
+- pip: 0.98765432109876543210
+
+Row 2: SKIPPED
+- Reason: MISSING_GWAS_FIELDS
+- position, standard_beta_hat, beta_hat and pval are all missing
+
+Row 3: REJECTED
+- reason_code: REQUIRED_FIELD
+- field_path: standard_beta_hat
+
+## GWAS TSV
+File: ravi_gwas_closeout.tsv
+Format: TSV
+Target kind: gwas_summary
+SQL table: target_gwas_summary
+Schema version: TO_FILL_FROM_INTEGRATED_RUN
+Target profile version: TO_FILL_FROM_INTEGRATED_RUN
+
+Expected counts:
+- Processed: 3
+- Accepted: 2
+- Rejected: 1
+- Skipped: 0
+- Error count: 1
+
+Row 1: ACCEPTED
+- variant_id: rs200001
+- beta: 0.12345678901234567890
+- sample_size: 25000.5
+- pvalue: 0.00000001234567890123
+- position: 123456789
+
+Row 2: ACCEPTED
+- variant_id: rs200002
+- beta: NULL
+- sample_size: 18000
+- pvalue: 0.0005
+- position: 234567890
+
+Row 3: REJECTED
+- reason_code: INVALID_DECIMAL
+- field_path: pValue
+
+## Verification
+Direct Results CSV mapper test: PASS
+Direct GWAS TSV mapper test: PASS
+High-precision Decimal values preserved: PASS
+Integrated PostgreSQL verification: PENDING
+
+## Handoff
+Share with Pallavi and Yuze:
+- ravi_results_closeout.csv
+- ravi_gwas_closeout.tsv
+- ravi_closeout_manifest.md
