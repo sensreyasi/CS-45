@@ -14,8 +14,9 @@
   const selected = new Map();
   let config = null;
   let busy = false;
-  // Proposed by Mayur; not mounted or confirmed yet. Never submit until
-  // deployment config explicitly enables the confirmed endpoint.
+  let configLoading = false;
+  const session = document.querySelector("#authenticated-workflow");
+  // Confirmed in the merged Drive submission backend.
   const DRIVE_ROUTE = "/api/files/submissions/drive";
 
   function notice(value) { message.textContent = value; }
@@ -152,6 +153,8 @@
     }
   });
   async function initialize() {
+    if (configLoading || session?.hidden || !auth.value.trim()) return;
+    configLoading = true;
     try {
       // This optional authenticated endpoint is not yet mounted in the integrated API.
       const value = await getJson("/api/v1/google-picker/config");
@@ -159,8 +162,12 @@
       config = value;
       choose.disabled = false;
       notice("Google Picker ready. Drive submission requires a connected Google account.");
-    } catch {
-      notice("Google Picker awaits deployment configuration and an authenticated Google connection.");
+    } catch (error) {
+      config = null;
+      choose.disabled = true;
+      notice(error.message || "Google Picker configuration is unavailable.");
+    } finally {
+      configLoading = false;
     }
   }
   // Test-only mock injection: does not perform Drive import or claim a live run.
@@ -171,5 +178,20 @@
     if (!window.CS45SubmissionUI.validParentResponse(payload)) return;
     window.dispatchEvent(new CustomEvent("cs45:submission-created", {detail: payload}));
   });
+  // The login flow reveals this section after authentication. Loading only at
+  // page startup would send an unauthenticated request and permanently disable Picker.
+  if (session) {
+    new MutationObserver(() => {
+      if (session.hidden) {
+        config = null;
+        choose.disabled = true;
+        selected.clear();
+        redraw();
+      } else {
+        void initialize();
+      }
+    }).observe(session, {attributes: true, attributeFilter: ["hidden"]});
+  }
+  auth.addEventListener("change", () => { void initialize(); });
   void initialize();
 })();
