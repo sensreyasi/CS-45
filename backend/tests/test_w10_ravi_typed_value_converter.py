@@ -1,10 +1,9 @@
 """Tests for Ravi's Week 10 controlled type conversion."""
 
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
-
 from app.services.typed_value_converter import (
     convert_typed_value,
 )
@@ -104,7 +103,7 @@ def test_iso_timestamp_conversion():
         18,
         10,
         30,
-        tzinfo=timezone.utc,
+        tzinfo=UTC,
     )
 
 
