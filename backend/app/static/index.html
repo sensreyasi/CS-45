@@ -7,6 +7,7 @@
   <title>CS-45 Scientific Data Ingestion</title>
   <link rel="stylesheet" href="/static/styles.css">
   <script src="/static/app.js" defer></script>
+  <script src="/static/multifile.js" defer></script>
 </head>
 <body>
   <header class="site-header">
@@ -147,6 +148,25 @@
             <li><span>04</span><div><strong>Review results</strong><small>Progress, typed rows and rejection pages</small></div></li>
           </ol>
         </aside>
+      </section>
+
+      <section id="multi-file-panel" class="panel result-panel" aria-labelledby="multi-file-title">
+        <div class="panel-heading">
+          <div>
+            <p class="step-label">Multi-file submission</p>
+            <h2 id="multi-file-title">Submit local files together</h2>
+          </div>
+        </div>
+        <p>Choose the approved source schema and target-profile version above before selecting files. The same selected versions will be pinned to each file in this submission.</p>
+        <label for="multi-local-files">Select multiple local files</label>
+        <input id="multi-local-files" type="file" multiple accept=".csv,.tsv,.json,.ndjson">
+        <ul id="multi-selected-files" aria-live="polite"></ul>
+        <button id="multi-submit" type="button" class="primary-button" disabled>Submit selected files</button>
+        <p id="multi-message" class="form-message is-info" aria-live="polite" hidden></p>
+        <h3 id="multi-parent"></h3>
+        <button id="multi-refresh" type="button" class="secondary-button" hidden>Refresh file statuses</button>
+        <ul id="multi-results" aria-live="polite"></ul>
+        <p><small>Google Picker requires the team's authenticated Drive submission endpoint and deployment configuration. This local-file panel does not simulate a Drive import.</small></p>
       </section>
 
       <section id="result-panel" class="panel result-panel" hidden>
