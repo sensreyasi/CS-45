@@ -346,3 +346,27 @@ def test_generate_tsv_storage_key():
 
     assert key.startswith("raw/")
     assert key.endswith(".tsv")
+
+
+def test_detect_json_zst_format():
+    assert (
+        detect_source_format("dataset.json.zst")
+        == "json_zst"
+    )
+
+
+def test_detect_uppercase_json_zst_format():
+    assert (
+        detect_source_format("DATA.JSON.ZST")
+        == "json_zst"
+    )
+
+
+def test_generate_json_zst_storage_key():
+    key = generate_storage_key(
+        "json_zst"
+    )
+
+    assert key.startswith("raw/")
+    assert key.endswith(".json.zst")
+    assert ".." not in key
