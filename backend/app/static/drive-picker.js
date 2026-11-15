@@ -128,14 +128,9 @@
       const payload = await getJson(DRIVE_ROUTE, {
         method: "POST",
         headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({files: Array.from(selected.values()).map(file => ({
-          drive_file_id: file.id,
-          filename: file.name,
-          schema_configuration_version_id: file.schema_configuration_version_id,
-          target_profile_version_id: file.target_profile_version_id
-        }))})
+        body: JSON.stringify(window.CS45SubmissionUI.driveRequest(Array.from(selected.values())))
       });
-      if (!payload?.parent_job_id || !Array.isArray(payload.files)) {
+      if (!window.CS45SubmissionUI.validParentResponse(payload)) {
         throw new Error("Drive API returned an invalid parent submission response.");
       }
       window.dispatchEvent(new CustomEvent("cs45:submission-created", {detail: payload}));
@@ -164,7 +159,7 @@
   window.addEventListener("cs45:test-drive-submission", event => {
     if (window.location.hostname !== "localhost" && window.location.hostname !== "127.0.0.1") return;
     const payload = event.detail;
-    if (!payload?.parent_job_id || !Array.isArray(payload.files)) return;
+    if (!window.CS45SubmissionUI.validParentResponse(payload)) return;
     window.dispatchEvent(new CustomEvent("cs45:submission-created", {detail: payload}));
   });
   void initialize();
