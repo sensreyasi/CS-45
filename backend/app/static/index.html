@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/static/styles.css">
   <script src="/static/app.js" defer></script>
   <script src="/static/multifile.js" defer></script>
+  <script src="/static/drive-picker.js" defer></script>
 </head>
 <body>
   <header class="site-header">
@@ -168,6 +169,15 @@
         <button id="multi-refresh" type="button" class="secondary-button" hidden>Refresh file statuses</button>
         <ul id="multi-results" aria-live="polite"></ul>
         <p><small>Google Picker requires the team's authenticated Drive submission endpoint and deployment configuration. This local-file panel does not simulate a Drive import.</small></p>
+      </section>
+
+      <section id="drive-picker-panel" class="panel result-panel">
+        <h2>Google Drive files</h2>
+        <p>Choose files using Google Picker. Drive submission requires the team's authenticated API endpoint and deployment settings.</p>
+        <button id="drive-picker-button" class="secondary-button" type="button" disabled>Choose from Google Drive</button>
+        <p id="drive-picker-message" class="form-message is-info" role="status"></p>
+        <ul id="drive-picker-files" aria-live="polite"></ul>
+        <button id="drive-submit-button" class="primary-button" type="button" disabled>Submit Drive files</button>
       </section>
 
       <section id="result-panel" class="panel result-panel" hidden>
