@@ -19,6 +19,8 @@
   const session = document.querySelector("#authenticated-workflow");
   let current = null;
   let busy = false;
+  let pollHandle = null;
+  const POLL_INTERVAL_MS = 4000;
   const fileSelections = new Map();
   const allowedExtensions = [".csv", ".tsv", ".json", ".ndjson"];
   const maxFileBytes = 10 * 1024 * 1024; // Conservative fallback until limits API is available.
@@ -168,9 +170,16 @@
       results.append(item);
     }
     refresh.hidden = false;
+    if (pollHandle !== null) { clearInterval(pollHandle); pollHandle = null; }
+    const active = (current.files || []).some(file => ["received", "queued", "running", "processing", "pending"].includes(file.status));
+    if (active) {
+      pollHandle = setInterval(() => {
+        if (!document.hidden && !refresh.disabled) void refreshJobs(true);
+      }, POLL_INTERVAL_MS);
+    }
     refresh.setAttribute("aria-label", "Refresh parent status, totals and every file outcome");
   }
-  async function refreshJobs() {
+  async function refreshJobs(silent = false) {
     if (!current?.parent_job_id) return;
     refresh.disabled = true;
     try {
@@ -180,9 +189,9 @@
       }
       current = updated;
       render();
-      note("Parent totals and all file statuses refreshed.");
+      if (!silent) note("Parent totals and all file statuses refreshed.");
     } catch (error) {
-      note(error.message, true);
+      if (!silent) note(error.message, true);
     } finally {
       refresh.disabled = false;
     }
