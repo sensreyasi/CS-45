@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth.authorization_contract import DatasetScopeReader
-from app.models.database_models import FileAsset
+from app.models.database_models import FileAsset, IngestionSubmissionFile
 from app.schemas.validation_config import (
     default_scientific_validation_config,
 )
@@ -148,6 +148,8 @@ def create_and_queue_ingestion(
     ) = None,
     subject: str | None = None,
     scope_reader: DatasetScopeReader | None = None,
+    target_profile_version_id: UUID | str | None = None,
+    submission_file: IngestionSubmissionFile | None = None,
 ) -> QueueIngestionResult:
     filename = Path(
         original_filename.replace("\\", "/")
@@ -193,6 +195,11 @@ def create_and_queue_ingestion(
                 schema_configuration_version_id=(
                     schema_configuration_version_id
                 ),
+                **(
+                    {"target_profile_version_id": target_profile_version_id}
+                    if target_profile_version_id is not None
+                    else {}
+                ),
             )
         )
 
@@ -209,6 +216,8 @@ def create_and_queue_ingestion(
             dataset is not None
             and schema_configuration_version_id
             is None
+            and target_profile_version_id
+            is None
         ):
             existing_job = (
                 _find_completed_duplicate_job(
@@ -223,6 +232,17 @@ def create_and_queue_ingestion(
             storage_service=storage_service,
             storage_reference=stored_filename,
         )
+
+        if submission_file is not None:
+            try:
+                submission_file.file_asset_id = existing_job.file_id
+                submission_file.ingestion_job_id = str(existing_job.job_id)
+                submission_file.intake_status = "linked"
+                submission_file.error_code = None
+                database_session.commit()
+            except Exception:
+                database_session.rollback()
+                raise
 
         return QueueIngestionResult(
             job_id=str(existing_job.job_id),
@@ -350,6 +370,16 @@ def create_and_queue_ingestion(
             schema_configuration_version_id=(
                 schema_configuration_version_id
             ),
+            **(
+                {"target_profile_version_id": target_profile_version_id}
+                if target_profile_version_id is not None
+                else {}
+            ),
+            **(
+                {"submission_file": submission_file}
+                if submission_file is not None
+                else {}
+            ),
         )
 
     except Exception:
@@ -396,6 +426,9 @@ def create_and_queue_ingestion(
 
         # Keep the raw object so the failed job can
         # be retried after the broker recovers.
+        if submission_file is not None:
+            return QueueIngestionResult(job_id=job_id, status="failed")
+
         error_message = (
             str(error).strip()
             or "Queue submission failed"
@@ -455,6 +488,8 @@ async def create_and_queue_ingestion_scoped(
         UUID | str | None
     ) = None,
     storage_service: StorageBackend | None = None,
+    target_profile_version_id: UUID | str | None = None,
+    submission_file: IngestionSubmissionFile | None = None,
 ) -> QueueIngestionResult:
     filename = Path(
         original_filename.replace("\\", "/")
@@ -507,6 +542,16 @@ async def create_and_queue_ingestion_scoped(
             storage_service=storage_service,
             subject=subject,
             scope_reader=scope_reader,
+            **(
+                {"target_profile_version_id": target_profile_version_id}
+                if target_profile_version_id is not None
+                else {}
+            ),
+            **(
+                {"submission_file": submission_file}
+                if submission_file is not None
+                else {}
+            ),
         )
 
     finally:

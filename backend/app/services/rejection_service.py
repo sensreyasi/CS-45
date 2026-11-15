@@ -574,3 +574,29 @@ def get_validation_error_count(
     )
 
     return int(count or 0)
+
+
+def stage_structured_rejection(
+    database_session: Session,
+    job_id: str,
+    row_number: int,
+    record_data: dict[str, Any],
+    validation_errors: list[dict[str, Any]],
+    source_line: int | None = None,
+    batch_number: int | None = None,
+) -> RejectedRecord:
+    """Stage a structured rejection without commit or rollback.
+
+    The surrounding batch coordinator owns the transaction.
+    """
+    normalised_job_id = _require_job(database_session, job_id)
+
+    return _persist_rejection_without_commit(
+        database_session=database_session,
+        normalised_job_id=normalised_job_id,
+        row_number=row_number,
+        record_data=record_data,
+        validation_errors=validation_errors,
+        source_line=source_line,
+        batch_number=batch_number,
+    )

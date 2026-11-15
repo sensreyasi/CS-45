@@ -141,6 +141,7 @@ def get_ingestion_status(
         rejected_records=(
             job.rejected_records or 0
         ),
+        skipped_records=getattr(job, "skipped_records", 0) or 0,
         error_count=job.error_count or 0,
     )
 
@@ -411,9 +412,9 @@ def retry_ingestion(
 @router.post(
     "/{job_id}/recover",
     response_model=RetryIngestionResponse,
-    summary="Recover an interrupted ingestion worker",
+    summary="Recover a queued or interrupted ingestion job",
     description=(
-        "Requeues an interrupted processing job only when no worker holds "
+        "Requeues a queued or interrupted job only when no worker holds "
         "the job's exclusive database lock. Committed checkpoints and "
         "record counts are preserved."
     ),
@@ -433,7 +434,7 @@ def recover_interrupted_ingestion(
         get_authorization_policy
     ),
 ):
-    """Allow recovery after worker termination, never alongside a live worker."""
+    """Republish a queued job or resume an interrupted worker."""
 
     authorization.require_job_read(
         principal,
@@ -457,10 +458,11 @@ def recover_interrupted_ingestion(
             detail="Ingestion job not found",
         )
 
-    if job.status not in {"processing", "running"}:
+    recoverable_statuses = {"queued", "processing", "running"}
+    if job.status not in recoverable_statuses:
         raise HTTPException(
             status_code=409,
-            detail="Only an interrupted processing job can be recovered",
+            detail="Only queued or interrupted jobs can be recovered",
         )
 
     with try_job_lock(job_id) as acquired:
@@ -489,41 +491,48 @@ def recover_interrupted_ingestion(
                 detail="Ingestion job not found",
             )
 
-        if job.status not in {"processing", "running"}:
+        if job.status not in recoverable_statuses:
             raise HTTPException(
                 status_code=409,
                 detail="Ingestion job cannot currently be recovered",
             )
 
-        update_job_status(
-            database_session=database_session,
-            job_id=job_id,
-            status="failed",
-            error_message="Worker execution interrupted",
-        )
+        was_queued = job.status == "queued"
+        if was_queued:
+            queued_job_id = str(job.job_id)
+        else:
+            update_job_status(
+                database_session=database_session,
+                job_id=job_id,
+                status="failed",
+                error_message="Worker execution interrupted",
+            )
 
-        queued_job = prepare_job_retry(
-            database_session=database_session,
-            job_id=job_id,
-        )
-        queued_job_id = str(queued_job.job_id)
+            queued_job = prepare_job_retry(
+                database_session=database_session,
+                job_id=job_id,
+            )
+            queued_job_id = str(queued_job.job_id)
 
     try:
         process_ingestion_job.delay(
             queued_job_id
         )
     except Exception:  # noqa: BLE001
-        try:
-            update_job_status(
-                database_session=database_session,
-                job_id=queued_job_id,
-                status="failed",
-                error_message=(
-                    "Queue submission failed"
-                ),
-            )
-        except Exception:  # noqa: BLE001
-            database_session.rollback()
+        # A queued job may already have a message in the broker.
+        # Keep it eligible to run or be recovered again.
+        if not was_queued:
+            try:
+                update_job_status(
+                    database_session=database_session,
+                    job_id=queued_job_id,
+                    status="failed",
+                    error_message=(
+                        "Queue submission failed"
+                    ),
+                )
+            except Exception:  # noqa: BLE001
+                database_session.rollback()
 
         raise HTTPException(
             status_code=503,
@@ -540,7 +549,7 @@ def recover_interrupted_ingestion(
         event_details={
             "resulting_status": "queued",
             "recovery_reason": (
-                "worker_execution_interrupted"
+                "queued_job_republished" if was_queued else "worker_execution_interrupted"
             ),
         },
     )

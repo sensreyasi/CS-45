@@ -4,10 +4,15 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from app.api.auth import router as auth_router
 from app.api.files import router as files_router
 from app.api.ingestions import router as ingestions_router
 from app.api.schema_configurations_contract import (
     router as schema_configurations_router,
+)
+from app.api.scientific_relationships import router as scientific_relationships_router
+from app.api.target_profiles import (
+    router as target_profiles_router,
 )
 
 STATIC_DIRECTORY = (
@@ -28,6 +33,9 @@ app.mount(
 app.include_router(files_router)
 app.include_router(ingestions_router)
 app.include_router(schema_configurations_router)
+app.include_router(target_profiles_router)
+app.include_router(scientific_relationships_router)
+app.include_router(auth_router)
 
 
 @app.get("/", include_in_schema=False)

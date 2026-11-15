@@ -6,7 +6,10 @@ from sqlalchemy import engine_from_config, pool
 
 from alembic import context
 from app.database.connection import Base
-from app.models import database_models  # noqa: F401
+from app.models import (
+    database_models,  # noqa: F401
+    scientific_relationship_models,  # noqa: F401
+)
 
 POSTGRES_HOST = os.getenv("POSTGRES_HOST", "localhost")
 POSTGRES_PORT = os.getenv("POSTGRES_PORT", "5434")

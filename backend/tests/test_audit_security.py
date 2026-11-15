@@ -126,3 +126,54 @@ def test_nested_sensitive_key_variants_are_removed():
         },
         "safe_description": "keep-me",
     }
+def test_audit_details_remove_source_record_payloads():
+    details = {
+        "actor": "admin",
+        "dataset_id": 12,
+        "target_profile_id": "profile-123",
+        "source_record": {
+            "email": "person@example.com",
+            "medical_data": "sensitive-value",
+        },
+        "source_records": [
+            {"email": "another@example.com"},
+        ],
+        "record_payload": {
+            "customer_name": "Example Customer",
+        },
+    }
+
+    safe_details = sanitise_audit_details(details)
+
+    assert safe_details == {
+        "actor": "admin",
+        "dataset_id": 12,
+        "target_profile_id": "profile-123",
+    }
+
+
+def test_audit_details_remove_sensitive_fields_from_nested_lists():
+    details = {
+        "records": [
+            {
+                "record_id": "record-1",
+                "metadata": {
+                    "api_key": "must-not-be-stored",
+                    "status": "accepted",
+                },
+            },
+        ],
+    }
+
+    safe_details = sanitise_audit_details(details)
+
+    assert safe_details == {
+        "records": [
+            {
+                "record_id": "record-1",
+                "metadata": {
+                    "status": "accepted",
+                },
+            },
+        ],
+    }

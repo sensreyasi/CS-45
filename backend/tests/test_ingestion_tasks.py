@@ -611,3 +611,227 @@ def test_worker_failure_returns_safe_message():
 
     database_session.rollback.assert_called()
     database_session.close.assert_called_once()
+
+
+def test_detect_json_zst_source_format():
+    assert (
+        _detect_source_format(
+            "dataset.json.zst"
+        )
+        == "json_zst"
+    )
+
+
+def test_detect_uppercase_json_zst_source_format():
+    assert (
+        _detect_source_format(
+            "DATASET.JSON.ZST"
+        )
+        == "json_zst"
+    )
+
+
+def test_prepare_json_zst_processing_source(
+    tmp_path,
+):
+    import zstandard
+
+    from app.tasks.ingestion_tasks import (
+        _prepare_processing_source,
+    )
+
+    expected = (
+        b'[{"sample_id":"ANK-001","value":42}]'
+    )
+
+    compressed_source = (
+        tmp_path / "client.json.zst"
+    )
+
+    compressed_source.write_bytes(
+        zstandard.ZstdCompressor().compress(
+            expected
+        )
+    )
+
+    with _prepare_processing_source(
+        compressed_source,
+        "json_zst",
+    ) as (
+        processing_path,
+        processing_format,
+    ):
+        temporary_path = processing_path
+
+        assert processing_format == "json"
+        assert processing_path.exists()
+        assert (
+            processing_path.read_bytes()
+            == expected
+        )
+
+    assert temporary_path.exists() is False
+
+    # The downloaded compressed source belongs to
+    # the worker and must not be deleted here.
+    assert compressed_source.exists()
+
+
+def test_prepare_regular_processing_source(
+    tmp_path,
+):
+    from app.tasks.ingestion_tasks import (
+        _prepare_processing_source,
+    )
+
+    source = tmp_path / "client.json"
+
+    source.write_text(
+        '[{"value":1}]',
+        encoding="utf-8",
+    )
+
+    with _prepare_processing_source(
+        source,
+        "json",
+    ) as (
+        processing_path,
+        processing_format,
+    ):
+        assert processing_path == source
+        assert processing_format == "json"
+
+    assert source.exists()
+
+
+def test_prepare_corrupt_json_zst_fails_safely(
+    tmp_path,
+):
+    from app.services.zstd_json_service import (
+        ZstdInputError,
+    )
+    from app.tasks.ingestion_tasks import (
+        _prepare_processing_source,
+    )
+
+    source = tmp_path / "corrupt.json.zst"
+
+    source.write_bytes(
+        b"not-valid-zstandard"
+    )
+
+    with pytest.raises(
+        ZstdInputError,
+    ), _prepare_processing_source(
+        source,
+        "json_zst",
+    ):
+        pass
+
+    assert source.exists()
+
+
+def test_prepare_json_zst_enforces_worker_limit(
+    tmp_path,
+    monkeypatch,
+):
+    import zstandard
+
+    from app.services.zstd_json_service import (
+        ZstdDecompressedLimitError,
+    )
+    from app.tasks import ingestion_tasks
+
+    source = tmp_path / "oversized.json.zst"
+
+    source.write_bytes(
+        zstandard.ZstdCompressor().compress(
+            b'{"payload":"'
+            + (b"x" * 500)
+            + b'"}'
+        )
+    )
+
+    monkeypatch.setattr(
+        ingestion_tasks,
+        "MAX_DECOMPRESSED_SIZE_BYTES",
+        100,
+    )
+
+    with pytest.raises(
+        ZstdDecompressedLimitError,
+    ), ingestion_tasks._prepare_processing_source(
+        source,
+        "json_zst",
+    ):
+        pass
+
+    assert source.exists()
+
+
+@pytest.mark.parametrize(
+    ("filename", "target_kind", "processor_name"),
+    [
+        ("sample.csv", "gene_summary", "process_raw_results_csv"),
+        ("sample.tsv", "gwas_summary", "process_scientific_tsv"),
+    ],
+)
+def test_typed_worker_finalizes_without_generic_processing(
+    filename, target_kind, processor_name, tmp_path
+):
+    worker = "app.tasks.ingestion_tasks."
+    source_path = tmp_path / filename
+    source_path.touch()
+    queued_job = SimpleNamespace(
+        job_id=TEST_JOB_ID,
+        status="queued",
+        target_profile_version_id="profile-version",
+        file_asset=SimpleNamespace(
+            original_filename=filename, stored_filename=f"raw/{filename}"
+        ),
+    )
+    processed_job = SimpleNamespace(
+        job_id=TEST_JOB_ID,
+        status="processing",
+        processed_records=2,
+        accepted_records=2,
+        rejected_records=0,
+        skipped_records=0,
+        error_count=0,
+    )
+    completed_job = SimpleNamespace(
+        **{**vars(processed_job), "status": "completed"}
+    )
+
+    with (
+        patch(worker + "SessionLocal"),
+        patch(worker + "get_ingestion_job", side_effect=[queued_job, processed_job]),
+        patch(worker + "_get_storage_service"),
+        patch(worker + "_download_source_file", return_value=source_path),
+        patch(worker + "get_latest_checkpoint", return_value=None),
+        patch(worker + "update_job_status"),
+        patch(worker + "emit_ingestion_audit_event"),
+        patch(worker + "TargetProfileRepository") as profile_repository,
+        patch(worker + processor_name) as typed_processor,
+        patch(worker + "process_file") as generic_processor,
+        patch(worker + "_write_persisted_results"),
+        patch(
+            worker + "store_result_streams",
+            return_value={
+                "accepted_output_location": "results/accepted.ndjson",
+                "rejected_output_location": "results/rejected.ndjson",
+            },
+        ),
+        patch(worker + "complete_job", return_value=completed_job) as complete_job,
+    ):
+        profile_repository.return_value.get_job_version.return_value = SimpleNamespace(
+            target_kind=target_kind, extraction_config={}
+        )
+        result = process_ingestion_job(TEST_JOB_ID)
+
+    typed_processor.assert_called_once()
+    generic_processor.assert_not_called()
+    complete_job.assert_called_once()
+    assert complete_job.call_args.kwargs["status"] == "completed"
+    assert result["status"] == "completed"
+    assert result["accepted_records"] == 2

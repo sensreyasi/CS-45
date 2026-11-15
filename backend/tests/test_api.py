@@ -384,7 +384,15 @@ def test_reject_binary_file_renamed_as_csv():
     }
 
 
-def test_reject_file_larger_than_ten_megabytes():
+def test_reject_file_larger_than_ten_megabytes(monkeypatch):
+    monkeypatch.setattr(
+        "app.services.file_security.MAX_FILE_SIZE",
+        10 * 1024 * 1024,
+    )
+    monkeypatch.setattr(
+        "app.services.file_security.MAX_FILE_SIZE_MB",
+        10,
+    )
     oversized_content = b"a" * (
         10 * 1024 * 1024 + 1
     )

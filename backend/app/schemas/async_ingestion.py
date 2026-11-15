@@ -14,6 +14,7 @@ class IngestionJobStatusResponse(BaseModel):
     processed_records: int
     accepted_records: int
     rejected_records: int
+    skipped_records: int = 0
     error_count: int
 
 

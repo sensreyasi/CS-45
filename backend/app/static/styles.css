@@ -1234,3 +1234,78 @@ footer {
 .auth-token-field small {
   color: var(--slate-600);
 }
+
+/* Week 11 authenticated workflow */
+
+.login-panel {
+  max-width: 560px;
+  margin: 2rem auto;
+  padding: 2rem;
+}
+
+.login-form,
+.profile-selection {
+  display: grid;
+  gap: 0.55rem;
+}
+
+.login-form input,
+.profile-selection select {
+  width: 100%;
+  min-width: 0;
+  padding: 0.72rem 0.8rem;
+  border: 1px solid var(--slate-300);
+  border-radius: 10px;
+  background: var(--white);
+  color: var(--navy-900);
+}
+
+.login-form label,
+.profile-selection label {
+  margin-top: 0.35rem;
+  color: var(--slate-700);
+  font-size: 0.86rem;
+  font-weight: 800;
+}
+
+.profile-selection {
+  margin-bottom: 1rem;
+  padding: 1rem;
+  border: 1px solid var(--slate-200);
+  border-radius: 14px;
+  background: var(--slate-100);
+}
+
+.profile-selection small {
+  color: var(--slate-600);
+}
+
+.session-user {
+  color: var(--slate-700);
+  font-size: 0.875rem;
+  font-weight: 750;
+}
+
+.compact-button {
+  min-height: 36px;
+  padding: 0.4rem 0.75rem;
+}
+
+.typed-result-table td:last-child {
+  max-width: 680px;
+  font-family:
+    ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Monaco,
+    Consolas,
+    monospace;
+  white-space: pre-wrap;
+}
+
+#typed-result-page-status {
+  color: var(--slate-600);
+  font-size: 0.875rem;
+  font-weight: 700;
+  text-align: center;
+}

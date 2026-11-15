@@ -61,7 +61,7 @@ def sanitise_audit_details(
 ) -> dict[str, Any]:
     """
     Return audit details containing only safe,
-    non-sensitive values.
+    non-sensitive values and no source-record payloads.
     """
 
     if details is None:
@@ -75,13 +75,21 @@ def sanitise_audit_details(
     safe_details: dict[str, Any] = {}
 
     for key, value in details.items():
+        normalised_key = _normalise_audit_key(key)
+
+        if normalised_key in {
+            "source_record",
+            "source_records",
+            "record_payload",
+            "record_payloads",
+        }:
+            continue
+
         if _is_sensitive_audit_key(key):
             continue
 
         if isinstance(value, dict):
-            safe_details[key] = (
-                sanitise_audit_details(value)
-            )
+            safe_details[key] = sanitise_audit_details(value)
 
         elif isinstance(value, list):
             safe_details[key] = [

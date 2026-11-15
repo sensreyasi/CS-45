@@ -2,44 +2,16 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-
-  <meta
-    name="viewport"
-    content="width=device-width, initial-scale=1"
-  >
-
-  <meta
-    name="description"
-    content="Asynchronous scientific data ingestion prototype."
-  >
-
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Authenticated scientific data ingestion workflow.">
   <title>CS-45 Scientific Data Ingestion</title>
-
-  <link
-    rel="stylesheet"
-    href="/static/styles.css"
-  >
-
-  <script
-    src="/static/app.js"
-    defer
-  ></script>
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/app.js" defer></script>
 </head>
-
 <body>
   <header class="site-header">
-    <a
-      class="brand"
-      href="/"
-      aria-label="CS-45 home"
-    >
-      <span
-        class="brand-mark"
-        aria-hidden="true"
-      >
-        CS
-      </span>
-
+    <a class="brand" href="/" aria-label="CS-45 home">
+      <span class="brand-mark" aria-hidden="true">CS</span>
       <span>
         <strong>CS-45</strong>
         <small>Scientific Data Ingestion</small>
@@ -47,444 +19,234 @@
     </a>
 
     <div class="header-actions">
-      <div
-        class="api-status"
-        aria-live="polite"
-      >
-        <span
-          id="api-status-dot"
-          class="status-dot"
-          aria-hidden="true"
-        ></span>
-
-        <span id="api-status-text">
-          Checking API
-        </span>
+      <div class="api-status" aria-live="polite">
+        <span id="api-status-dot" class="status-dot" aria-hidden="true"></span>
+        <span id="api-status-text">Checking API</span>
       </div>
-
-      <a
-        class="docs-link"
-        href="/docs"
-        target="_blank"
-      >
-        API documentation
-      </a>
+      <span id="session-user" class="session-user" hidden></span>
+      <button id="logout-button" class="secondary-button compact-button" type="button" hidden>
+        Logout
+      </button>
+      <a class="docs-link" href="/docs" target="_blank">API documentation</a>
     </div>
   </header>
 
   <main class="page-shell">
-    <section class="page-introduction">
-      <p class="eyebrow">
-        Asynchronous ingestion prototype
-      </p>
+    <section id="login-panel" class="panel login-panel">
+      <div class="panel-heading">
+        <div>
+          <p class="step-label">Secure access</p>
+          <h2>Login</h2>
+        </div>
+      </div>
 
-      <h1>
-        Upload and track scientific data ingestion
-      </h1>
+      <form id="login-form" class="login-form">
+        <label for="login-username">Username</label>
+        <input id="login-username" name="username" autocomplete="username" required>
 
-      <p>
-        Upload a local CSV, JSON or NDJSON file,
-        queue an ingestion job, monitor its status
-        and inspect rejected records.
-      </p>
+        <label for="login-password">Password</label>
+        <input id="login-password" name="password" type="password" autocomplete="current-password" required>
+
+        <p id="login-message" class="form-message" role="alert" hidden></p>
+
+        <button id="login-button" class="primary-button" type="submit">Login</button>
+      </form>
     </section>
 
-    <section class="workspace">
-      <article class="panel upload-panel">
-        <div class="panel-heading">
-          <div>
-            <p class="step-label">
-              Step 1
-            </p>
+    <section id="authenticated-workflow" hidden>
+      <section class="page-introduction">
+        <p class="eyebrow">Authenticated ingestion workflow</p>
+        <h1>Upload and track scientific data ingestion</h1>
+        <p>
+          Select an approved immutable target profile, upload a supported file,
+          monitor progress, inspect typed results and review rejection reasons.
+        </p>
+      </section>
 
-            <h2>
-              Select a data file
-            </h2>
+      <section class="workspace">
+        <article class="panel upload-panel">
+          <div class="panel-heading">
+            <div>
+              <p class="step-label">Step 1</p>
+              <h2>Select profile and data file</h2>
+            </div>
+            <span id="upload-size-limit" class="limit-badge">Maximum 10 MiB</span>
           </div>
 
-          <span class="limit-badge">
-            Maximum 10 MiB
-          </span>
-        </div>
+          <form id="upload-form" action="/api/files/upload" method="post" enctype="multipart/form-data">
+            <input id="api-access-token" type="password" autocomplete="off" hidden>
+            <span class="compatibility-note" hidden>The token is not saved.</span>
 
-        <form
-          id="upload-form"
-          action="/api/files/upload"
-          method="post"
-          enctype="multipart/form-data"
-        >
-        <div class="auth-token-field">
-          <label for="api-access-token">
-            API access token
-          </label>
+            <div class="profile-selection">
+              <label for="source-schema-select">Source schema version</label>
+              <select id="source-schema-select" required disabled>
+                <option value="">Loading source schemas…</option>
+              </select>
+              <small>
+                Select the approved source schema matching your data file.
+              </small>
 
-          <input
-            id="api-access-token"
-            type="password"
-            autocomplete="off"
-            spellcheck="false"
-            placeholder="Enter your access token"
-            aria-describedby="api-token-note"
-          >
+              <label for="target-profile-select">Target profile</label>
+              <select id="target-profile-select" required>
+                <option value="">Choose a target profile</option>
+              </select>
 
-          <small id="api-token-note">
-            ADMIN access is required to upload.
-            ADMIN or VIEWER access can view job results.
-            The token is not saved.
-          </small>
-        </div>
-          <label
-            id="drop-zone"
-            class="drop-zone"
-            for="csv-file"
-          >
-            <input
-              id="csv-file"
-              class="file-input"
-              name="file"
-              type="file"
-              accept=".csv,.json,.ndjson,text/csv,application/json,application/x-ndjson"
-            >
+              <label for="target-profile-version-select">Profile version</label>
+              <select id="target-profile-version-select" required disabled>
+                <option value="">Choose a profile version</option>
+              </select>
 
-            <span
-              class="upload-icon"
-              aria-hidden="true"
-            >
-              ↑
-            </span>
-
-            <strong>
-              Choose a CSV, JSON or NDJSON file
-            </strong>
-
-            <span>
-              or drag and drop it here
-            </span>
-
-            <small>
-              The upload is queued for asynchronous
-              processing.
-            </small>
-          </label>
-
-          <div
-            id="selected-file"
-            class="selected-file"
-            hidden
-          >
-            <div>
-              <span class="selected-label">
-                Selected file
-              </span>
-
-              <strong id="selected-file-name"></strong>
-
-              <span id="selected-file-size"></span>
+              <small id="profile-selection-note">
+                Uploads store the exact immutable profile version selected here.
+              </small>
             </div>
 
-            <button
-              id="clear-file-button"
-              class="text-button"
-              type="button"
-            >
-              Remove
+            <label id="drop-zone" class="drop-zone" for="csv-file">
+              <input
+                id="csv-file"
+                class="file-input"
+                name="file"
+                type="file"
+                accept=".csv,.json,.ndjson,.tsv,text/csv,text/tab-separated-values,application/json,application/x-ndjson"
+              >
+              <span class="upload-icon" aria-hidden="true">↑</span>
+              <strong>Choose a CSV, JSON or NDJSON file</strong>
+              <span>TSV is also supported by the backend.</span>
+              <small>The upload is queued for asynchronous processing.</small>
+            </label>
+
+            <div id="selected-file" class="selected-file" hidden>
+              <div>
+                <span class="selected-label">Selected file</span>
+                <strong id="selected-file-name"></strong>
+                <span id="selected-file-size"></span>
+              </div>
+              <button id="clear-file-button" class="text-button" type="button">Remove</button>
+            </div>
+
+            <p id="form-message" class="form-message" role="alert" hidden></p>
+
+            <button id="upload-button" class="primary-button" type="submit" disabled>
+              <span id="upload-button-label">Queue ingestion</span>
             </button>
+          </form>
+        </article>
+
+        <aside class="panel workflow-panel">
+          <div class="panel-heading">
+            <div>
+              <p class="step-label">Processing workflow</p>
+              <h2>Complete user path</h2>
+            </div>
           </div>
 
-          <p
-            id="form-message"
-            class="form-message"
-            role="alert"
-            hidden
-          ></p>
+          <ol class="workflow-list">
+            <li><span>01</span><div><strong>Authenticated upload</strong><small>Session and role checked</small></div></li>
+            <li><span>02</span><div><strong>Immutable profile</strong><small>Selected version is preserved</small></div></li>
+            <li><span>03</span><div><strong>Validate and process</strong><small>Typed conversion and rejection reasons</small></div></li>
+            <li><span>04</span><div><strong>Review results</strong><small>Progress, typed rows and rejection pages</small></div></li>
+          </ol>
+        </aside>
+      </section>
 
-          <button
-            id="upload-button"
-            class="primary-button"
-            type="submit"
-            disabled
-          >
-            <span id="upload-button-label">
-              Queue ingestion
-            </span>
-          </button>
-        </form>
-      </article>
-
-      <aside class="panel workflow-panel">
-        <div class="panel-heading">
+      <section id="result-panel" class="panel result-panel" hidden>
+        <div class="result-heading">
           <div>
-            <p class="step-label">
-              Processing workflow
-            </p>
-
-            <h2>
-              What happens next
-            </h2>
+            <p class="step-label">Ingestion job</p>
+            <h2 id="result-status">Queued</h2>
+          </div>
+          <div class="result-actions">
+            <button id="refresh-status-button" class="secondary-button" type="button">Refresh status</button>
+            <button id="retry-button" class="secondary-button" type="button" hidden>Retry failed job</button>
+            <button id="reset-button" class="secondary-button" type="button">Upload another file</button>
           </div>
         </div>
 
-        <ol class="workflow-list">
-          <li>
-            <span>01</span>
+        <dl class="result-details">
+          <div><dt>Filename</dt><dd id="result-filename">—</dd></div>
+          <div><dt>Job ID</dt><dd id="result-job-id">—</dd></div>
+        </dl>
 
-            <div>
-              <strong>
-                Upload validation
-              </strong>
-
-              <small>
-                Format, content type and size
-              </small>
-            </div>
-          </li>
-
-          <li>
-            <span>02</span>
-
-            <div>
-              <strong>
-                Job creation
-              </strong>
-
-              <small>
-                File metadata and ingestion job
-              </small>
-            </div>
-          </li>
-
-          <li>
-            <span>03</span>
-
-            <div>
-              <strong>
-                Queue processing
-              </strong>
-
-              <small>
-                Celery worker processes the job
-              </small>
-            </div>
-          </li>
-
-          <li>
-            <span>04</span>
-
-            <div>
-              <strong>
-                Review results
-              </strong>
-
-              <small>
-                Status, progress and rejection reasons
-              </small>
-            </div>
-          </li>
-        </ol>
-      </aside>
-    </section>
-
-    <section
-      id="result-panel"
-      class="panel result-panel"
-      hidden
-    >
-      <div class="result-heading">
-        <div>
-          <p class="step-label">
-            Ingestion job
-          </p>
-
-          <h2 id="result-status">
-            Queued
-          </h2>
+        <div class="metric-grid">
+          <article class="metric-card total"><span>Total records</span><strong id="metric-total">0</strong></article>
+          <article class="metric-card"><span>Processed</span><strong id="metric-processed">0</strong></article>
+          <article class="metric-card accepted"><span>Accepted</span><strong id="metric-accepted">0</strong></article>
+          <article class="metric-card rejected"><span>Rejected</span><strong id="metric-rejected">0</strong></article>
+          <article class="metric-card"><span>Skip</span><strong id="metric-skipped">0</strong></article>
+          <article class="metric-card rejected"><span>Validation errors</span><strong id="metric-errors">0</strong></article>
         </div>
 
-        <div class="result-actions">
-          <button
-            id="refresh-status-button"
-            class="secondary-button"
-            type="button"
-          >
-            Refresh status
-          </button>
+        <p id="status-message" class="form-message is-info" aria-live="polite">
+          Waiting for status information.
+        </p>
+      </section>
 
-          <button
-            id="reset-button"
-            class="secondary-button"
-            type="button"
-          >
-            Upload another file
-          </button>
-        </div>
-      </div>
-
-      <dl class="result-details">
-        <div>
-          <dt>Filename</dt>
-          <dd id="result-filename">—</dd>
+      <section id="typed-results-panel" class="panel result-panel" hidden>
+        <div class="result-heading">
+          <div>
+            <p class="step-label">Accepted data</p>
+            <h2>Typed PostgreSQL results</h2>
+          </div>
+          <span id="typed-result-count" class="limit-badge">0 records</span>
         </div>
 
-        <div>
-          <dt>Job ID</dt>
-          <dd id="result-job-id">—</dd>
-        </div>
-      </dl>
+        <p id="typed-result-message" class="form-message is-info" hidden></p>
 
-      <div class="metric-grid">
-        <article class="metric-card total">
-          <span>
-            Total records
-          </span>
-
-          <strong id="metric-total">
-            0
-          </strong>
-        </article>
-
-        <article class="metric-card">
-          <span>
-            Processed
-          </span>
-
-          <strong id="metric-processed">
-            0
-          </strong>
-        </article>
-
-        <article class="metric-card accepted">
-          <span>
-            Accepted
-          </span>
-
-          <strong id="metric-accepted">
-            0
-          </strong>
-        </article>
-
-        <article class="metric-card rejected">
-          <span>
-            Rejected
-          </span>
-
-          <strong id="metric-rejected">
-            0
-          </strong>
-        </article>
-
-        <article class="metric-card rejected">
-          <span>
-            Validation errors
-          </span>
-
-          <strong id="metric-errors">
-            0
-          </strong>
-        </article>
-      </div>
-
-      <p
-        id="status-message"
-        class="form-message is-info"
-        aria-live="polite"
-      >
-        Waiting for status information.
-      </p>
-    </section>
-
-    <section
-      id="rejection-panel"
-      class="panel result-panel"
-      hidden
-    >
-      <div class="result-heading">
-        <div>
-          <p class="step-label">
-            Rejection details
-          </p>
-
-          <h2>
-            Rejected records
-          </h2>
+        <div id="typed-result-table-wrapper" class="rejection-table-wrapper" hidden>
+          <table class="rejection-table typed-result-table">
+            <thead>
+              <tr>
+                <th scope="col">Record</th>
+                <th scope="col">Source line</th>
+                <th scope="col">Typed values</th>
+              </tr>
+            </thead>
+            <tbody id="typed-result-table-body"></tbody>
+          </table>
         </div>
 
-        <span
-          id="rejection-count"
-          class="limit-badge"
-        >
-          0 rejected
-        </span>
-      </div>
+        <div class="pagination-actions">
+          <button id="previous-typed-results-button" class="secondary-button" type="button" disabled>Previous</button>
+          <span id="typed-result-page-status">No typed data</span>
+          <button id="next-typed-results-button" class="secondary-button" type="button" disabled>Next</button>
+        </div>
+      </section>
 
-      <p
-        id="rejection-message"
-        class="form-message is-info"
-        hidden
-      ></p>
+      <section id="rejection-panel" class="panel result-panel" hidden>
+        <div class="result-heading">
+          <div>
+            <p class="step-label">Rejection details</p>
+            <h2>Rejected records</h2>
+          </div>
+          <span id="rejection-count" class="limit-badge">0 rejected</span>
+        </div>
 
-      <div
-        id="rejection-table-wrapper"
-        class="rejection-table-wrapper"
-        hidden
-      >
-        <table class="rejection-table">
-          <thead>
-            <tr>
-              <th scope="col">
-                Record
-              </th>
+        <p id="rejection-message" class="form-message is-info" hidden></p>
 
-              <th scope="col">
-                Source line
-              </th>
+        <div id="rejection-table-wrapper" class="rejection-table-wrapper" hidden>
+          <table class="rejection-table">
+            <thead>
+              <tr>
+                <th scope="col">Record</th>
+                <th scope="col">Source line</th>
+                <th scope="col">Field</th>
+                <th scope="col">Reason</th>
+                <th scope="col">Message</th>
+              </tr>
+            </thead>
+            <tbody id="rejection-table-body"></tbody>
+          </table>
+        </div>
 
-              <th scope="col">
-                Field
-              </th>
-
-              <th scope="col">
-                Reason
-              </th>
-
-              <th scope="col">
-                Message
-              </th>
-            </tr>
-          </thead>
-
-          <tbody id="rejection-table-body">
-          </tbody>
-        </table>
-      </div>
-
-      <div class="pagination-actions">
-        <button
-          id="previous-rejections-button"
-          class="secondary-button"
-          type="button"
-          disabled
-        >
-          Previous
-        </button>
-
-        <span id="rejection-page-status">
-          No rejection data
-        </span>
-
-        <button
-          id="next-rejections-button"
-          class="secondary-button"
-          type="button"
-          disabled
-        >
-          Next
-        </button>
-      </div>
+        <div class="pagination-actions">
+          <button id="previous-rejections-button" class="secondary-button" type="button" disabled>Previous</button>
+          <span id="rejection-page-status">No rejection data</span>
+          <button id="next-rejections-button" class="secondary-button" type="button" disabled>Next</button>
+        </div>
+      </section>
     </section>
   </main>
 
-  <footer>
-    Local MVP demonstration · Not intended for public deployment
-  </footer>
+  <footer>Local MVP demonstration · Not intended for public deployment</footer>
 </body>
 </html>
