@@ -17,7 +17,7 @@ from fastapi import (
     Response,
     UploadFile,
 )
-from pydantic import ValidationError
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -51,7 +51,14 @@ from app.services.file_security import (
     validate_uploaded_file,
 )
 from app.services.gene_annotation_processor import MAX_ANNOTATION_DOCUMENT_BYTES
+from app.services.google_drive_import_service import (
+    GoogleDriveImportError,
+    retrieve_store_and_queue_drive_file,
+)
 from app.services.huge_ndjson_mapper import HUGE_FIELD_MAPS
+from app.services.ingestion_submission_file_service import (
+    mark_submission_file_failure,
+)
 from app.services.meta_analysis_mapper import META_KINDS
 from app.services.s3_storage_service import (
     S3StorageService,
@@ -692,6 +699,143 @@ async def submit_local_files(
                 "action": action,
             }
         )
+    return {"parent_job_id": parent_id, "files": results}
+
+
+class DriveSubmissionFileRequest(BaseModel):
+    drive_file_id: str = Field(min_length=1, max_length=255, pattern=r"^[A-Za-z0-9_-]+$")
+    filename: str | None = Field(default=None, max_length=255)
+    schema_configuration_version_id: UUID
+    target_profile_version_id: UUID
+
+
+class DriveSubmissionRequest(BaseModel):
+    files: list[DriveSubmissionFileRequest] = Field(min_length=1)
+
+
+def get_drive_submission_access_token(
+    _principal: Principal = Depends(require_principal_role("ADMIN")),
+) -> str:
+    """Resolve Google authorization for the current application principal."""
+    raise HTTPException(
+        status_code=503,
+        detail="Google Drive authorization is not configured",
+    )
+
+
+@router.post("/submissions/drive", status_code=202)
+async def submit_drive_files(
+    submission: DriveSubmissionRequest,
+    database_session: Session = Depends(get_db),
+    principal: Principal = Depends(require_principal_role("ADMIN")),
+    storage_service: StorageBackend = Depends(get_storage_service),
+    target_profile_reader: TargetProfileReader = Depends(
+        get_target_profile_upload_reader
+    ),
+    access_token: str = Depends(get_drive_submission_access_token),
+):
+    parent_id = str(uuid4())
+    database_session.add(IngestionSubmission(id=parent_id, submitted_by=principal.sub))
+    database_session.flush()
+
+    item_ids = []
+    for selection in submission.files:
+        schema_id = str(selection.schema_configuration_version_id)
+        profile_id = str(selection.target_profile_version_id)
+        schema = database_session.get(SchemaConfigurationVersion, schema_id)
+        error_code = None
+
+        if schema is None:
+            schema_id = None
+            error_code = "CONFIGURATION_UNAVAILABLE"
+        elif not schema.is_active or not schema.configuration.is_active:
+            error_code = "CONFIGURATION_INACTIVE"
+
+        try:
+            target_profile_reader.resolve_active_version_for_upload(
+                principal.sub, selection.target_profile_version_id
+            )
+        except TargetProfileNotFoundError:
+            profile_id = None
+            error_code = "CONFIGURATION_UNAVAILABLE"
+        except TargetProfileInactiveError:
+            error_code = error_code or "CONFIGURATION_INACTIVE"
+
+        item_id = str(uuid4())
+        item_ids.append(item_id)
+        database_session.add(
+            IngestionSubmissionFile(
+                id=item_id,
+                submission_id=parent_id,
+                source="google_drive",
+                drive_file_id=selection.drive_file_id,
+                original_filename=selection.filename,
+                schema_configuration_version_id=schema_id,
+                target_profile_version_id=profile_id,
+                intake_status="failed" if error_code else "pending",
+                error_code=error_code,
+            )
+        )
+    database_session.commit()
+
+    results = []
+    scope_reader = SqlAlchemyDatasetScopeReader(database_session)
+    for item_id in item_ids:
+        item = database_session.get(IngestionSubmissionFile, item_id)
+        if item.error_code:
+            results.append({
+                "upload_item_id": item_id,
+                "file_id": None,
+                "job_id": None,
+                "filename": item.original_filename,
+                "source": item.source,
+                "status": item.intake_status,
+                "error": {"code": item.error_code},
+                "action": None,
+            })
+            continue
+
+        error_code = None
+        try:
+            imported = await retrieve_store_and_queue_drive_file(
+                database_session=database_session,
+                submission_file_id=item_id,
+                principal=principal,
+                access_token=access_token,
+                storage_service=storage_service,
+                scope_reader=scope_reader,
+            )
+            status = imported["status"]
+            filename = imported["original_filename"]
+            if status == "failed" and not imported["duplicate"]:
+                error_code = "QUEUE_SUBMISSION_FAILED"
+        except GoogleDriveImportError as error:
+            status = error.intake_status
+            error_code = error.error_code
+            filename = None
+        except FileSecurityError:
+            status = "failed"
+            error_code = "INVALID_FILE_CONFIGURATION"
+            filename = None
+            mark_submission_file_failure(
+                database_session=database_session,
+                submission_file_id=item_id,
+                intake_status=status,
+                error_code=error_code,
+            )
+
+        item = database_session.get(IngestionSubmissionFile, item_id)
+        results.append({
+            "upload_item_id": item_id,
+            "file_id": item.file_asset_id,
+            "job_id": item.ingestion_job_id,
+            "filename": filename or item.original_filename,
+            "source": item.source,
+            "status": status,
+            "error": {"code": error_code} if error_code else None,
+            "action": _submission_retry_action(status, item.ingestion_job_id),
+        })
+
     return {"parent_job_id": parent_id, "files": results}
 
 
