@@ -6,6 +6,7 @@ from typing import Any
 import httpx
 
 from app.services.file_security import (
+    FileSecurityError,
     validate_content_type,
     validate_extension,
 )
@@ -296,7 +297,6 @@ async def retrieve_store_and_queue_drive_file(
     )
     from app.services.ingestion_submission_file_service import (
         get_authorized_drive_submission_file,
-        link_submission_file_to_job,
         mark_submission_file_failure,
     )
 
@@ -309,6 +309,23 @@ async def retrieve_store_and_queue_drive_file(
             principal=principal,
         )
     )
+
+    # Repeated import of an already-linked submission item must
+    # preserve the original asset/job relationship and must not
+    # retrieve or queue the Drive file again.
+    if (
+        submission_file.file_asset_id is not None
+        and submission_file.ingestion_job_id is not None
+    ):
+        return {
+            "upload_item_id": str(submission_file.id),
+            "job_id": str(submission_file.ingestion_job_id),
+            "file_asset_id": submission_file.file_asset_id,
+            "status": submission_file.intake_status,
+            "duplicate": True,
+            "source": "google_drive",
+            "drive_file_id": str(submission_file.drive_file_id),
+        }
 
     drive_file_id = str(
         submission_file.drive_file_id
@@ -354,13 +371,7 @@ async def retrieve_store_and_queue_drive_file(
             target_profile_version_id=(
                 target_profile_version_id
             ),
-        )
-
-        submission_file = link_submission_file_to_job(
-            database_session=database_session,
-            submission_file_id=submission_file_id,
-            job_id=queue_result.job_id,
-            intake_status=queue_result.status,
+            submission_file=submission_file,
         )
 
         return {
@@ -396,5 +407,14 @@ async def retrieve_store_and_queue_drive_file(
             submission_file_id=submission_file_id,
             intake_status=error.intake_status,
             error_code=error.error_code,
+        )
+        raise
+
+    except FileSecurityError:
+        mark_submission_file_failure(
+            database_session=database_session,
+            submission_file_id=submission_file_id,
+            intake_status="failed",
+            error_code="INVALID_FILE_CONFIGURATION",
         )
         raise

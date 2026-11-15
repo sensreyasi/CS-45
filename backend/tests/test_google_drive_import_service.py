@@ -344,27 +344,22 @@ def test_drive_queue_adapter_uses_persisted_drive_id_and_versions(
 
     async def fake_queue(**kwargs):
         queue_captured.update(kwargs)
+
+        submission_file = kwargs["submission_file"]
+        submission_file.file_asset_id = 77
+        submission_file.ingestion_job_id = "job-drive-123"
+        submission_file.intake_status = "linked"
+
         return SimpleNamespace(
             job_id="job-drive-123",
             status="queued",
             duplicate=False,
         )
 
-    def fake_link(**kwargs):
-        persisted_item.file_asset_id = 77
-        persisted_item.ingestion_job_id = kwargs["job_id"]
-        return persisted_item
-
     monkeypatch.setattr(
         ingestion_submission_file_service,
         "get_authorized_drive_submission_file",
         fake_authorized,
-    )
-
-    monkeypatch.setattr(
-        ingestion_submission_file_service,
-        "link_submission_file_to_job",
-        fake_link,
     )
 
     monkeypatch.setattr(
@@ -567,3 +562,259 @@ def test_drive_queue_adapter_marks_access_failure(
         failure_captured["error_code"]
         == "FILE_ACCESS_DENIED"
     )
+
+
+
+def test_drive_queue_failure_preserves_child_link_for_retry(
+    tmp_path,
+    monkeypatch,
+):
+    from types import SimpleNamespace
+
+    from app.auth.authorization_contract import Principal
+    from app.services import async_upload_service, ingestion_submission_file_service
+    from app.services.google_drive_import_service import (
+        retrieve_store_and_queue_drive_file,
+    )
+
+    queue_calls = 0
+
+    persisted_item = SimpleNamespace(
+        id="submission-file-queue-failure",
+        drive_file_id="drive-file-queue-failure",
+        schema_configuration_version_id="schema-pinned-123",
+        target_profile_version_id="profile-pinned-456",
+        file_asset_id=None,
+        ingestion_job_id=None,
+        intake_status="pending",
+    )
+
+    def fake_authorized(**kwargs):
+        return persisted_item
+
+    async def fake_queue(**kwargs):
+        nonlocal queue_calls
+        queue_calls += 1
+
+        submission_file = kwargs["submission_file"]
+        submission_file.file_asset_id = 88
+        submission_file.ingestion_job_id = "job-failed-123"
+        submission_file.intake_status = "linked"
+
+        return SimpleNamespace(
+            job_id="job-failed-123",
+            status="failed",
+            duplicate=False,
+        )
+
+    monkeypatch.setattr(
+        ingestion_submission_file_service,
+        "get_authorized_drive_submission_file",
+        fake_authorized,
+    )
+
+    monkeypatch.setattr(
+        async_upload_service,
+        "create_and_queue_ingestion_scoped",
+        fake_queue,
+    )
+
+    client = make_client()
+    storage = LocalStorageService(tmp_path)
+
+    principal = Principal(
+        sub="user-123",
+        role="ADMIN",
+    )
+
+    first_result = asyncio.run(
+        retrieve_store_and_queue_drive_file(
+            database_session=object(),
+            submission_file_id=persisted_item.id,
+            principal=principal,
+            access_token="temporary-google-token",
+            storage_service=storage,
+            scope_reader=object(),
+            client=client,
+        )
+    )
+
+    assert first_result["job_id"] == "job-failed-123"
+    assert first_result["file_asset_id"] == 88
+    assert first_result["status"] == "failed"
+
+    retry_result = asyncio.run(
+        retrieve_store_and_queue_drive_file(
+            database_session=object(),
+            submission_file_id=persisted_item.id,
+            principal=principal,
+            access_token="temporary-google-token",
+            storage_service=storage,
+            scope_reader=object(),
+            client=client,
+        )
+    )
+
+    asyncio.run(client.aclose())
+
+    assert retry_result["job_id"] == "job-failed-123"
+    assert retry_result["file_asset_id"] == 88
+    assert retry_result["duplicate"] is True
+    assert queue_calls == 1
+
+
+def test_drive_queue_adapter_records_unsupported_file_failure(
+    tmp_path,
+    monkeypatch,
+):
+    from types import SimpleNamespace
+
+    from app.auth.authorization_contract import Principal
+    from app.services import ingestion_submission_file_service
+    from app.services.google_drive_import_service import (
+        retrieve_store_and_queue_drive_file,
+    )
+
+    failure_captured = {}
+
+    persisted_item = SimpleNamespace(
+        id="submission-file-unsupported",
+        drive_file_id="drive-file-unsupported",
+        schema_configuration_version_id="schema-pinned-123",
+        target_profile_version_id="profile-pinned-456",
+        file_asset_id=None,
+        ingestion_job_id=None,
+        intake_status="pending",
+    )
+
+    def fake_authorized(**kwargs):
+        return persisted_item
+
+    def fake_failure(**kwargs):
+        failure_captured.update(kwargs)
+        return persisted_item
+
+    monkeypatch.setattr(
+        ingestion_submission_file_service,
+        "get_authorized_drive_submission_file",
+        fake_authorized,
+    )
+
+    monkeypatch.setattr(
+        ingestion_submission_file_service,
+        "mark_submission_file_failure",
+        fake_failure,
+    )
+
+    client = make_client(
+        filename="malware.exe",
+        mime_type="application/octet-stream",
+        content=b"danger",
+    )
+
+    storage = LocalStorageService(tmp_path)
+
+    principal = Principal(
+        sub="user-123",
+        role="ADMIN",
+    )
+
+    with pytest.raises(FileSecurityError):
+        asyncio.run(
+            retrieve_store_and_queue_drive_file(
+                database_session=object(),
+                submission_file_id=persisted_item.id,
+                principal=principal,
+                access_token="temporary-google-token",
+                storage_service=storage,
+                scope_reader=object(),
+                client=client,
+            )
+        )
+
+    asyncio.run(client.aclose())
+
+    assert (
+        failure_captured["submission_file_id"]
+        == "submission-file-unsupported"
+    )
+    assert failure_captured["intake_status"] == "failed"
+    assert (
+        failure_captured["error_code"]
+        == "INVALID_FILE_CONFIGURATION"
+    )
+
+
+def test_repeat_drive_import_preserves_existing_asset_and_job(
+    tmp_path,
+    monkeypatch,
+):
+    from types import SimpleNamespace
+
+    from app.auth.authorization_contract import Principal
+    from app.services import async_upload_service, ingestion_submission_file_service
+    from app.services.google_drive_import_service import (
+        retrieve_store_and_queue_drive_file,
+    )
+
+    persisted_item = SimpleNamespace(
+        id="submission-file-existing",
+        drive_file_id="drive-file-existing",
+        schema_configuration_version_id="schema-pinned-123",
+        target_profile_version_id="profile-pinned-456",
+        file_asset_id=99,
+        ingestion_job_id="job-original-123",
+        intake_status="linked",
+    )
+
+    def fake_authorized(**kwargs):
+        return persisted_item
+
+    async def queue_must_not_run(**kwargs):
+        raise AssertionError(
+            "Already-linked Drive item must not be queued again"
+        )
+
+    monkeypatch.setattr(
+        ingestion_submission_file_service,
+        "get_authorized_drive_submission_file",
+        fake_authorized,
+    )
+
+    monkeypatch.setattr(
+        async_upload_service,
+        "create_and_queue_ingestion_scoped",
+        queue_must_not_run,
+    )
+
+    client = make_client(
+        content=b'{"changed":"content"}',
+    )
+
+    storage = LocalStorageService(tmp_path)
+
+    principal = Principal(
+        sub="user-123",
+        role="ADMIN",
+    )
+
+    result = asyncio.run(
+        retrieve_store_and_queue_drive_file(
+            database_session=object(),
+            submission_file_id=persisted_item.id,
+            principal=principal,
+            access_token="temporary-google-token",
+            storage_service=storage,
+            scope_reader=object(),
+            client=client,
+        )
+    )
+
+    asyncio.run(client.aclose())
+
+    assert result["file_asset_id"] == 99
+    assert result["job_id"] == "job-original-123"
+    assert result["duplicate"] is True
+
+    assert persisted_item.file_asset_id == 99
+    assert persisted_item.ingestion_job_id == "job-original-123"
