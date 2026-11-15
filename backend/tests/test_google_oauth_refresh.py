@@ -4,6 +4,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from app.services.google_oauth_service import (
+    GoogleOAuthConfigurationError,
     GoogleReconnectRequired,
     refresh_google_access_token,
 )
@@ -150,3 +151,33 @@ async def test_revoked_refresh_token_requires_reconnect(
 
     assert connection.is_active is False
     db.commit.assert_called_once()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("error_code", ["invalid_client", "unauthorized_client"])
+async def test_oauth_client_error_preserves_connection(monkeypatch, error_code):
+    db = MagicMock()
+    connection = SimpleNamespace(
+        encrypted_refresh_token="encrypted",
+        is_active=True,
+    )
+    monkeypatch.setenv("GOOGLE_OAUTH_CLIENT_ID", "client-id")
+    monkeypatch.setenv("GOOGLE_OAUTH_CLIENT_SECRET", "client-secret")
+    monkeypatch.setattr(
+        "app.services.google_oauth_service.get_user_google_connection",
+        lambda **kwargs: connection,
+    )
+    monkeypatch.setattr(
+        "app.services.google_oauth_service.decrypt_refresh_token",
+        lambda value: "google-refresh-token",
+    )
+
+    with pytest.raises(GoogleOAuthConfigurationError):
+        await refresh_google_access_token(
+            database_session=db,
+            subject="alice",
+            client=FakeClient(FakeResponse(401, {"error": error_code})),
+        )
+
+    assert connection.is_active is True
+    db.commit.assert_not_called()

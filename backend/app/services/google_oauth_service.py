@@ -176,21 +176,18 @@ async def refresh_google_access_token(
         except ValueError:
             pass
 
-        if error_name in {
-            "invalid_grant",
-            "invalid_client",
-            "unauthorized_client",
-        }:
+        if error_name in {"invalid_client", "unauthorized_client"}:
+            raise GoogleOAuthConfigurationError(
+                "Google OAuth client configuration was rejected"
+            )
+
+        if error_name == "invalid_grant":
             connection.is_active = False
             database_session.commit()
 
             raise GoogleReconnectRequired(
                 "Google account authorization has expired or been revoked"
             )
-
-        raise GoogleOAuthError(
-            "Google authorization service rejected the request"
-        )
 
     try:
         payload = response.json()
