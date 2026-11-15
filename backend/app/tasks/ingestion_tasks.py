@@ -785,32 +785,32 @@ def _run_ingestion_job(
                 validation_config
             )
 
-        with _prepare_processing_source(
-            source_path,
-            source_format,
-        ) as (
-            processing_path,
-            processing_format,
-        ):
-            process_file(
-                file_location=processing_path,
-                source_format=processing_format,
-                job_id=job_id,
-                validation_config=(
-                    validation_config.model_dump(
-                        mode="json"
-                    )
-                ),
-                validator=validator,
-                batch_writer=(
-                    _create_batch_writer(
-                        database_session
-                    )
-                ),
-                checkpoint_callback=None,
-                batch_size=BATCH_SIZE,
-                start_batch=start_batch,
-            )
+            with _prepare_processing_source(
+                source_path,
+                source_format,
+            ) as (
+                processing_path,
+                processing_format,
+            ):
+                process_file(
+                    file_location=processing_path,
+                    source_format=processing_format,
+                    job_id=job_id,
+                    validation_config=(
+                        validation_config.model_dump(
+                            mode="json"
+                        )
+                    ),
+                    validator=validator,
+                    batch_writer=(
+                        _create_batch_writer(
+                            database_session
+                        )
+                    ),
+                    checkpoint_callback=None,
+                    batch_size=BATCH_SIZE,
+                    start_batch=start_batch,
+                )
 
         job = get_ingestion_job(
             database_session=database_session,
