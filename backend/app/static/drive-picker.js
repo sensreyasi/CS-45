@@ -16,7 +16,7 @@
   let busy = false;
   // Proposed by Mayur; not mounted or confirmed yet. Never submit until
   // deployment config explicitly enables the confirmed endpoint.
-  const PROPOSED_DRIVE_ROUTE = "/api/files/submissions/drive";
+  const DRIVE_ROUTE = "/api/files/submissions/drive";
 
   function notice(value) { message.textContent = value; }
   function headers() {
@@ -66,7 +66,7 @@
     redrawSubmit();
   }
   function redrawSubmit() {
-    submit.disabled = busy || !config?.submission_endpoint || !selected.size ||
+    submit.disabled = busy || !selected.size ||
       Array.from(selected.values()).some(file => !file.schema_configuration_version_id || !file.target_profile_version_id);
   }
   function loadScript(src) {
@@ -119,13 +119,13 @@
   }
   choose.addEventListener("click", () => { void openPicker(); });
   submit.addEventListener("click", async () => {
-    if (submit.disabled || !config?.submission_endpoint) return;
+    if (submit.disabled) return;
     busy = true;
     redrawSubmit();
     try {
-      // Proposed request shape; verify with Mayur/Ankush before enabling route.
+      // Matches the DriveSubmissionRequest in PR #62. Google auth may still return 503.
       // Never send the Picker OAuth token to the ingestion endpoint.
-      const payload = await getJson(config.submission_endpoint, {
+      const payload = await getJson(DRIVE_ROUTE, {
         method: "POST",
         headers: {"Content-Type": "application/json"},
         body: JSON.stringify({files: Array.from(selected.values()).map(file => ({
@@ -141,7 +141,7 @@
       window.dispatchEvent(new CustomEvent("cs45:submission-created", {detail: payload}));
       notice(`Drive submission accepted: ${payload.parent_job_id}. Parent and file statuses are loading.`);
     } catch (error) {
-      notice(error.message || "Drive submission failed.");
+      notice(/503|not configured/i.test(error.message || "") ? "Google authorization is not connected yet. Please reconnect when the team enables Google access." : (error.message || "Drive submission failed."));
     } finally {
       busy = false;
       redrawSubmit();
@@ -152,13 +152,9 @@
       // This optional authenticated endpoint is not yet mounted in the integrated API.
       const value = await getJson("/api/v1/google-picker/config");
       if (!value?.api_key || !value?.app_id || !value?.token_endpoint) throw new Error("Incomplete Google Picker configuration");
-      // Do not treat the proposed route as mounted merely because it is known.
-      // Deployment must explicitly supply the confirmed submission endpoint.
-      config = {...value, submission_endpoint: value.submission_endpoint || null};
+      config = value;
       choose.disabled = false;
-      notice(config.submission_endpoint
-        ? "Google Picker ready."
-        : "Google Picker ready for selection; Drive submission API is not connected.");
+      notice("Google Picker ready. Drive submission requires a connected Google account.");
     } catch {
       notice("Google Picker awaits deployment configuration and an authenticated Google connection.");
     }
