@@ -1,11 +1,12 @@
 # FastAPI intentionally uses dependency calls in parameter defaults.
 # ruff: noqa: B008
 
+import json
 import logging
 import os
 import tempfile
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import (
     APIRouter,
@@ -17,12 +18,19 @@ from fastapi import (
     UploadFile,
 )
 from pydantic import ValidationError
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth.authorization_contract import Principal
 from app.auth.security import get_current_principal, require_principal_role
 from app.database.connection import get_db
-from app.models.database_models import SchemaConfigurationVersion
+from app.models.database_models import (
+    IngestionJob,
+    IngestionSubmission,
+    IngestionSubmissionFile,
+    SchemaConfigurationVersion,
+    TargetProfileVersionModel,
+)
 from app.schemas.async_ingestion import (
     QueuedIngestionResponse,
 )
@@ -203,6 +211,48 @@ async def upload_file(
     target_profile_reader: TargetProfileReader | None = Depends(
         get_target_profile_upload_reader
     ),
+):
+    queue_result = await _validate_store_and_queue_upload(
+        file=file,
+        validation_config=validation_config,
+        schema_configuration_version_id=schema_configuration_version_id,
+        target_profile_version_id=target_profile_version_id,
+        database_session=database_session,
+        principal=principal,
+        storage_service=storage_service,
+        target_profile_reader=target_profile_reader,
+    )
+
+    if queue_result.duplicate:
+        response.status_code = 200
+
+        return QueuedIngestionResponse(
+            job_id=queue_result.job_id,
+            status=queue_result.status,
+            message=(
+                "Identical ingestion "
+                "already exists"
+            ),
+        )
+
+    return QueuedIngestionResponse(
+        job_id=queue_result.job_id,
+        status="queued",
+        message="Ingestion queued",
+    )
+
+
+async def _validate_store_and_queue_upload(
+    *,
+    file: UploadFile,
+    validation_config: str | None,
+    schema_configuration_version_id: UUID | None,
+    target_profile_version_id: UUID | None,
+    database_session: Session,
+    principal: Principal,
+    storage_service: StorageBackend,
+    target_profile_reader: TargetProfileReader | None,
+    submission_file: IngestionSubmissionFile | None = None,
 ):
     parsed_validation_config = None
 
@@ -467,6 +517,11 @@ async def upload_file(
                 if target_profile_version_id is not None
                 else {}
             ),
+            **(
+                {"submission_file": submission_file}
+                if submission_file is not None
+                else {}
+            ),
         )
 
     except UploadLockUnavailableError as error:
@@ -517,23 +572,251 @@ async def upload_file(
             detail="Ingestion setup failed",
         ) from error
 
-    if queue_result.duplicate:
-        response.status_code = 200
+    return queue_result
 
-        return QueuedIngestionResponse(
-            job_id=queue_result.job_id,
-            status=queue_result.status,
-            message=(
-                "Identical ingestion "
-                "already exists"
-            ),
+
+@router.post("/submissions", status_code=202)
+async def submit_local_files(
+    files: list[UploadFile] = File(...),
+    file_options: str = Form(...),
+    database_session: Session = Depends(get_db),
+    principal: Principal = Depends(require_principal_role("ADMIN")),
+    storage_service: StorageBackend = Depends(get_storage_service),
+    target_profile_reader: TargetProfileReader | None = Depends(
+        get_target_profile_upload_reader
+    ),
+):
+    try:
+        options = json.loads(file_options)
+        if not isinstance(options, list) or not files or len(options) != len(files):
+            raise ValueError("Expected one options object per file")
+        if any(not isinstance(option, dict) for option in options):
+            raise ValueError("File options must be objects")
+
+        selections = [
+            (
+                UUID(str(option["schema_configuration_version_id"])),
+                UUID(str(option["target_profile_version_id"])),
+            )
+            for option in options
+        ]
+    except (KeyError, TypeError, ValueError) as error:
+        raise HTTPException(
+            status_code=422,
+            detail="Provide one schema and target-profile version per file",
+        ) from error
+
+    for schema_id, profile_id in selections:
+        if (
+            database_session.get(SchemaConfigurationVersion, str(schema_id)) is None
+            or database_session.get(TargetProfileVersionModel, str(profile_id)) is None
+        ):
+            raise HTTPException(
+                status_code=404,
+                detail="A selected configuration version is unavailable",
+            )
+
+    parent_id = str(uuid4())
+    database_session.add(
+        IngestionSubmission(id=parent_id, submitted_by=principal.sub)
+    )
+    database_session.flush()
+
+    item_ids = [str(uuid4()) for _ in files]
+    for file, item_id, (schema_id, profile_id) in zip(
+        files, item_ids, selections, strict=True
+    ):
+        database_session.add(
+            IngestionSubmissionFile(
+                id=item_id,
+                submission_id=parent_id,
+                source="local",
+                original_filename=Path(
+                    (file.filename or "").replace("\\", "/")
+                ).name[:255],
+                schema_configuration_version_id=str(schema_id),
+                target_profile_version_id=str(profile_id),
+            )
+        )
+    database_session.commit()
+
+    results = []
+    for file, item_id, (schema_id, profile_id) in zip(
+        files, item_ids, selections, strict=True
+    ):
+        item = database_session.get(IngestionSubmissionFile, item_id)
+        error_code = None
+        try:
+            queued = await _validate_store_and_queue_upload(
+                file=file,
+                validation_config=None,
+                schema_configuration_version_id=schema_id,
+                target_profile_version_id=profile_id,
+                database_session=database_session,
+                principal=principal,
+                storage_service=storage_service,
+                target_profile_reader=target_profile_reader,
+                submission_file=item,
+            )
+            status = queued.status
+            if status == "failed":
+                error_code = "QUEUE_SUBMISSION_FAILED"
+        except HTTPException as error:
+            database_session.rollback()
+            error_code = {
+                400: "INVALID_FILE",
+                404: "CONFIGURATION_UNAVAILABLE",
+                409: "CONFIGURATION_INACTIVE",
+                413: "FILE_TOO_LARGE",
+                415: "UNSUPPORTED_FILE_TYPE",
+                422: "INVALID_FILE_CONFIGURATION",
+            }.get(error.status_code, "UPLOAD_FAILED")
+            item = database_session.get(IngestionSubmissionFile, item_id)
+            if item.ingestion_job_id is None:
+                item.intake_status = "failed"
+                item.error_code = error_code
+                database_session.commit()
+            status = "failed"
+
+        action = _submission_retry_action(status, item.ingestion_job_id)
+
+        results.append(
+            {
+                "upload_item_id": item_id,
+                "file_id": item.file_asset_id,
+                "job_id": item.ingestion_job_id,
+                "filename": item.original_filename,
+                "source": item.source,
+                "status": status,
+                "error": {"code": error_code} if error_code else None,
+                "action": action,
+            }
+        )
+    return {"parent_job_id": parent_id, "files": results}
+
+
+def _submission_retry_action(
+    status: str, job_id: str | None
+) -> dict[str, str | bool] | None:
+    if status != "failed" or job_id is None:
+        return None
+
+    return {
+        "type": "retry_processing",
+        "label": "Retry processing",
+        "enabled": True,
+        "method": "POST",
+        "endpoint": f"/api/v1/ingestions/{job_id}/retry",
+    }
+
+
+@router.get("/submissions/{parent_job_id}")
+def get_local_submission_status(
+    parent_job_id: UUID,
+    database_session: Session = Depends(get_db),
+    principal: Principal = Depends(require_principal_role("ADMIN")),
+):
+    parent_id = str(parent_job_id)
+    submission = database_session.get(IngestionSubmission, parent_id)
+    if submission is None or submission.submitted_by != principal.sub:
+        raise HTTPException(status_code=404, detail="Submission not found")
+
+    rows = database_session.execute(
+        select(IngestionSubmissionFile, IngestionJob)
+        .outerjoin(
+            IngestionJob,
+            IngestionJob.job_id == IngestionSubmissionFile.ingestion_job_id,
+        )
+        .where(IngestionSubmissionFile.submission_id == parent_id)
+        .order_by(IngestionSubmissionFile.id)
+    ).all()
+
+    count_fields = (
+        "total_records",
+        "processed_records",
+        "accepted_records",
+        "rejected_records",
+        "skipped_records",
+        "error_count",
+    )
+    totals = dict.fromkeys(count_fields[1:], 0)
+    file_counts = {
+        "total": len(rows),
+        "completed": 0,
+        "failed": 0,
+        "pending": 0,
+        "processing": 0,
+    }
+    counted_jobs = set()
+    files = []
+
+    for item, job in rows:
+        item_status = job.status if job is not None else item.intake_status
+        counts = {
+            field: getattr(job, field) if job is not None else 0
+            for field in count_fields
+        }
+
+        if job is not None and job.job_id not in counted_jobs:
+            counted_jobs.add(job.job_id)
+            for field in totals:
+                totals[field] += counts[field]
+
+        if item_status in {"completed", "completed_with_errors"}:
+            file_counts["completed"] += 1
+        elif item_status in {"failed", "retrieval_failed", "storage_failed"}:
+            file_counts["failed"] += 1
+        elif item_status in {"received", "queued", "running", "processing"}:
+            file_counts["processing"] += 1
+        else:
+            file_counts["pending"] += 1
+
+        error_code = item.error_code
+        if job is not None and job.status == "failed":
+            error_code = (
+                "QUEUE_SUBMISSION_FAILED"
+                if job.error_message == "Queue submission failed"
+                else "PROCESSING_FAILED"
+            )
+
+        files.append(
+            {
+                "upload_item_id": item.id,
+                "file_id": item.file_asset_id,
+                "job_id": item.ingestion_job_id,
+                "filename": item.original_filename,
+                "source": item.source,
+                "status": item_status,
+                "counts": counts,
+                "error": {"code": error_code} if error_code else None,
+                "action": _submission_retry_action(
+                    item_status, item.ingestion_job_id
+                ),
+            }
         )
 
-    return QueuedIngestionResponse(
-        job_id=queue_result.job_id,
-        status="queued",
-        message="Ingestion queued",
-    )
+    completed = file_counts["completed"]
+    failed = file_counts["failed"]
+    if file_counts["processing"] or (
+        file_counts["pending"] and (completed or failed)
+    ):
+        status = "processing"
+    elif completed and failed:
+        status = "partially_failed"
+    elif failed:
+        status = "failed"
+    elif completed:
+        status = "completed"
+    else:
+        status = "pending"
+
+    return {
+        "parent_job_id": parent_id,
+        "status": status,
+        "file_counts": file_counts,
+        "totals": totals,
+        "files": files,
+    }
 
 
 @router.get("/upload-limits", summary="Get configured upload size limit")

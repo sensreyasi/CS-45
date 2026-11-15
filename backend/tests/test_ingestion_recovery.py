@@ -173,7 +173,6 @@ def test_recovery_refuses_active_worker_without_changing_job_state():
         "completed",
         "completed_with_errors",
         "failed",
-        "queued",
     ],
 )
 def test_recovery_refuses_jobs_that_are_not_processing(
@@ -501,3 +500,33 @@ def test_recovery_releases_lock_before_enqueueing():
     queue.assert_called_once_with(
         TEST_JOB_ID
     )
+
+
+@pytest.mark.parametrize("publish_fails", [False, True])
+def test_recovery_republishes_queued_child_without_resetting_it(publish_fails):
+    broker_error = ConnectionError("broker unavailable") if publish_fails else None
+    with (
+        patch("app.api.ingestions.get_ingestion_job", return_value=_job("queued")),
+        patch("app.api.ingestions.try_job_lock", _owned_lock),
+        patch("app.api.ingestions.update_job_status") as update_status,
+        patch("app.api.ingestions.prepare_job_retry") as prepare,
+        patch("app.api.ingestions.emit_ingestion_audit_event"),
+        patch(
+            "app.api.ingestions.process_ingestion_job.delay",
+            side_effect=broker_error,
+        ) as delay,
+    ):
+        response = client.post(
+            f"/api/v1/ingestions/{TEST_JOB_ID}/recover",
+            headers=ADMIN_HEADERS,
+        )
+
+    delay.assert_called_once_with(TEST_JOB_ID)
+    update_status.assert_not_called()
+    prepare.assert_not_called()
+    if publish_fails:
+        assert response.status_code == 503
+    else:
+        assert response.status_code == 200
+        assert response.json()["job_id"] == TEST_JOB_ID
+        assert response.json()["status"] == "queued"
