@@ -1,8 +1,21 @@
+import pytest
 from fastapi.testclient import TestClient
 
 from app.api.google_picker import get_current_principal
 from app.auth.authorization_contract import Principal
 from app.main import app
+
+
+@pytest.fixture(autouse=True)
+def preserve_dependency_overrides():
+    original = app.dependency_overrides.copy()
+
+    try:
+        yield
+    finally:
+        app.dependency_overrides.clear()
+        app.dependency_overrides.update(original)
+
 
 
 def test_picker_config_returns_expected_fields(monkeypatch):
