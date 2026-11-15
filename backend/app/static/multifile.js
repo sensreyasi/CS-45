@@ -12,6 +12,7 @@
   const results = panel.querySelector("#multi-results");
   const parent = panel.querySelector("#multi-parent");
   const refresh = panel.querySelector("#multi-refresh");
+  const summary = panel.querySelector("#multi-summary");
   const schema = document.querySelector("#source-schema-select");
   const profile = document.querySelector("#target-profile-version-select");
   const auth = document.querySelector("#api-access-token");
@@ -107,6 +108,15 @@
     results.replaceChildren();
     if (!current) return;
     parent.textContent = `Parent submission: ${current.parent_job_id}`;
+    if (summary) {
+      const c = current.file_counts;
+      const t = current.totals;
+      summary.textContent = [
+        current.status ? `Overall: ${current.status}` : "",
+        c ? `Files: ${c.completed || 0} completed, ${c.failed || 0} failed, ${c.processing || 0} processing, ${c.pending || 0} pending` : "",
+        t ? `Records: ${t.processed_records || 0} processed, ${t.accepted_records || 0} accepted, ${t.rejected_records || 0} rejected, ${t.skipped_records || 0} skipped` : ""
+      ].filter(Boolean).join(" · ");
+    }
     for (const file of current.files || []) {
       const item = document.createElement("li");
       const heading = document.createElement("strong");
@@ -134,7 +144,7 @@
             file.status = "queued";
             file.action = null;
             note(`Retry queued for ${file.filename}. Refresh to see progress.`);
-            render();
+            await refreshJobs();
           } catch (error) {
             note(error.message, true);
             button.disabled = false;
@@ -158,17 +168,16 @@
     refresh.hidden = false;
   }
   async function refreshJobs() {
-    if (!current) return;
+    if (!current?.parent_job_id) return;
     refresh.disabled = true;
     try {
-      for (const file of current.files || []) {
-        if (!file.job_id) continue;
-        const job = await request(`/api/v1/ingestions/${encodeURIComponent(file.job_id)}`);
-        file.status = job.status;
-        file.counts = job;
+      const updated = await request(`/api/files/submissions/${encodeURIComponent(current.parent_job_id)}`);
+      if (!updated || updated.parent_job_id !== current.parent_job_id || !Array.isArray(updated.files)) {
+        throw new Error("Unexpected parent submission status response");
       }
+      current = updated;
       render();
-      note("File statuses refreshed. Parent totals require the integrated parent status endpoint.");
+      note("Parent totals and all file statuses refreshed.");
     } catch (error) {
       note(error.message, true);
     } finally {
@@ -201,7 +210,7 @@
       if (!payload?.parent_job_id || !Array.isArray(payload.files)) throw new Error("Unexpected submission response");
       current = payload;
       render();
-      note("Submission accepted. Refresh to check each child job.");
+      await refreshJobs();
     } catch (error) {
       note(error.message, true);
     } finally {
