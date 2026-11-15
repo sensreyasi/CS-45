@@ -1,0 +1,159 @@
+"use strict";
+// Google Picker browser integration. Configuration and OAuth access tokens must
+// come from the authenticated server, never hard-coded into this bundle.
+(() => {
+  const panel = document.querySelector("#drive-picker-panel");
+  if (!panel) return;
+  const choose = panel.querySelector("#drive-picker-button");
+  const submit = panel.querySelector("#drive-submit-button");
+  const list = panel.querySelector("#drive-picker-files");
+  const message = panel.querySelector("#drive-picker-message");
+  const schema = document.querySelector("#source-schema-select");
+  const profile = document.querySelector("#target-profile-version-select");
+  const auth = document.querySelector("#api-access-token");
+  const selected = new Map();
+  let config = null;
+  let busy = false;
+
+  function notice(value) { message.textContent = value; }
+  function headers() {
+    const token = auth.value.trim();
+    return token ? {Authorization: `Bearer ${token}`, Accept: "application/json"} : {Accept: "application/json"};
+  }
+  async function getJson(url, options = {}) {
+    const response = await fetch(url, {...options, headers: {...headers(), ...(options.headers || {})}});
+    const payload = await response.json().catch(() => null);
+    if (!response.ok) throw new Error(typeof payload?.detail === "string" ? payload.detail : `HTTP ${response.status}`);
+    return payload;
+  }
+  function redraw() {
+    list.replaceChildren();
+    for (const file of selected.values()) {
+      const row = document.createElement("li");
+      const name = document.createElement("strong");
+      name.textContent = file.name;
+      row.append(name);
+      for (const [key, source, title] of [
+        ["schema_configuration_version_id", schema, "Source schema version"],
+        ["target_profile_version_id", profile, "Target-profile version"]
+      ]) {
+        const label = document.createElement("label");
+        label.textContent = title + ": ";
+        const select = document.createElement("select");
+        select.add(new Option("Choose version", ""));
+        for (const option of source.options) {
+          if (option.value) select.add(new Option(option.textContent, option.value));
+        }
+        select.value = file[key] || "";
+        select.addEventListener("change", () => {
+          file[key] = select.value;
+          redrawSubmit();
+        });
+        label.append(select);
+        row.append(label);
+      }
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "text-button";
+      remove.textContent = "Remove";
+      remove.addEventListener("click", () => { selected.delete(file.id); redraw(); });
+      row.append(remove);
+      list.append(row);
+    }
+    redrawSubmit();
+  }
+  function redrawSubmit() {
+    submit.disabled = busy || !config?.submission_endpoint || !selected.size ||
+      Array.from(selected.values()).some(file => !file.schema_configuration_version_id || !file.target_profile_version_id);
+  }
+  function loadScript(src) {
+    return new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = src;
+      script.async = true;
+      script.onload = resolve;
+      script.onerror = () => reject(new Error("Google Picker library could not be loaded"));
+      document.head.append(script);
+    });
+  }
+  async function openPicker() {
+    if (!config) return;
+    choose.disabled = true;
+    try {
+      if (!window.gapi) await loadScript("https://apis.google.com/js/api.js");
+      await new Promise((resolve, reject) => {
+        window.gapi.load("picker", {callback: resolve, onerror: () => reject(new Error("Google Picker unavailable"))});
+      });
+      const tokenResponse = await getJson(config.token_endpoint);
+      if (!tokenResponse?.access_token) throw new Error("Google authorization is missing. Reconnect your Google account.");
+      const picker = new window.google.picker.PickerBuilder()
+        .addView(window.google.picker.ViewId.DOCS)
+        .enableFeature(window.google.picker.Feature.MULTISELECT_ENABLED)
+        .setOAuthToken(tokenResponse.access_token)
+        .setDeveloperKey(config.api_key)
+        .setAppId(config.app_id)
+        .setCallback(data => {
+          if (data.action !== window.google.picker.Action.PICKED) return;
+          for (const doc of data.docs || []) {
+            if (!doc.id) continue;
+            selected.set(doc.id, {
+              id: doc.id, name: doc.name || doc.id,
+              mime_type: doc.mimeType || null,
+              schema_configuration_version_id: schema.value,
+              target_profile_version_id: profile.value
+            });
+          }
+          redraw();
+          notice(`${selected.size} Drive file(s) selected. Check each schema and target profile before submission.`);
+        })
+        .build();
+      picker.setVisible(true);
+    } catch (error) {
+      notice(error.message || "Unable to open Google Picker.");
+    } finally {
+      choose.disabled = false;
+    }
+  }
+  choose.addEventListener("click", () => { void openPicker(); });
+  submit.addEventListener("click", async () => {
+    if (submit.disabled || !config?.submission_endpoint) return;
+    busy = true;
+    redrawSubmit();
+    try {
+      // Request shape is configurable until Mayur/Ankush publish the mounted route.
+      // Never send the Picker OAuth token to the ingestion endpoint.
+      const payload = await getJson(config.submission_endpoint, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({files: Array.from(selected.values()).map(file => ({
+          drive_file_id: file.id,
+          filename: file.name,
+          schema_configuration_version_id: file.schema_configuration_version_id,
+          target_profile_version_id: file.target_profile_version_id
+        }))})
+      });
+      if (!payload?.parent_job_id) throw new Error("Drive API returned no parent submission ID.");
+      notice(`Drive submission accepted: ${payload.parent_job_id}. Refresh parent status in the ingestion panel.`);
+    } catch (error) {
+      notice(error.message || "Drive submission failed.");
+    } finally {
+      busy = false;
+      redrawSubmit();
+    }
+  });
+  async function initialize() {
+    try {
+      // This optional authenticated endpoint is not yet mounted in the integrated API.
+      const value = await getJson("/api/v1/google-picker/config");
+      if (!value?.api_key || !value?.app_id || !value?.token_endpoint) throw new Error("Incomplete Google Picker configuration");
+      config = value;
+      choose.disabled = false;
+      notice(config.submission_endpoint
+        ? "Google Picker ready."
+        : "Google Picker ready for selection; Drive submission API is not connected.");
+    } catch {
+      notice("Google Picker awaits deployment configuration and an authenticated Google connection.");
+    }
+  }
+  void initialize();
+})();
