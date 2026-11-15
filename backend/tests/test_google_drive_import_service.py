@@ -5,6 +5,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from app.services.file_security import FileSecurityError
 from app.services.google_drive_import_service import (
     GoogleDriveImportError,
     retrieve_and_store_drive_file,
@@ -129,7 +130,7 @@ def test_drive_import_rejects_unsupported_type(tmp_path):
 
     storage = LocalStorageService(tmp_path)
 
-    with pytest.raises(Exception):
+    with pytest.raises(FileSecurityError):
         asyncio.run(
             retrieve_and_store_drive_file(
                 file_id="drive-file-123",
@@ -322,8 +323,7 @@ def test_drive_queue_adapter_uses_persisted_drive_id_and_versions(
     from types import SimpleNamespace
 
     from app.auth.authorization_contract import Principal
-    from app.services import async_upload_service
-    from app.services import ingestion_submission_file_service
+    from app.services import async_upload_service, ingestion_submission_file_service
     from app.services.google_drive_import_service import (
         retrieve_store_and_queue_drive_file,
     )
@@ -423,8 +423,7 @@ def test_unauthorized_submission_stops_before_drive_or_queue(
     monkeypatch,
 ):
     from app.auth.authorization_contract import Principal
-    from app.services import async_upload_service
-    from app.services import ingestion_submission_file_service
+    from app.services import async_upload_service, ingestion_submission_file_service
     from app.services.google_drive_import_service import (
         retrieve_store_and_queue_drive_file,
     )

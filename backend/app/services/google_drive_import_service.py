@@ -18,7 +18,6 @@ from app.services.storage_service import (
     generate_storage_key,
 )
 
-
 GOOGLE_DRIVE_API_BASE = "https://www.googleapis.com/drive/v3/files"
 DOWNLOAD_CHUNK_SIZE = 1024 * 1024
 
@@ -223,12 +222,12 @@ async def retrieve_and_store_drive_file(
                         storage_key,
                     )
                 )
-            except Exception:
+            except Exception:  # noqa: BLE001
                 try:
                     storage_service.delete_object(
                         storage_key
                     )
-                except Exception:
+                except Exception:  # noqa: BLE001, S110
                     pass
 
                 raise GoogleDriveImportError(
