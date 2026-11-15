@@ -151,14 +151,16 @@
           }
         });
         item.append(button);
-      } else if (file.status === "retrieval_failed") {
+      } else if (["retrieval_failed", "storage_failed", "failed"].includes(file.status)) {
         const guidance = document.createElement("p");
         const labels = {
           AUTH_EXPIRED: "Reconnect Google",
           AUTH_REVOKED: "Reconnect Google",
           FILE_ACCESS_DENIED: "Request access or choose another file",
           FILE_NOT_FOUND: "Choose another file",
-          DOWNLOAD_TEMPORARY_FAILURE: "Retry retrieval after the Drive importer is connected"
+          DOWNLOAD_TEMPORARY_FAILURE: "Retry retrieval when the Drive API is available",
+          DRIVE_STORAGE_FAILED: "Storage failed; retry retrieval after storage is restored",
+          PROCESSING_FAILED: "Processing failed; contact an administrator if retry is unavailable"
         };
         guidance.textContent = file.action?.label || labels[file.error?.code] || "Review the file error";
         item.append(guidance);
@@ -166,6 +168,7 @@
       results.append(item);
     }
     refresh.hidden = false;
+    refresh.setAttribute("aria-label", "Refresh parent status, totals and every file outcome");
   }
   async function refreshJobs() {
     if (!current?.parent_job_id) return;
