@@ -347,6 +347,7 @@ async def retrieve_store_and_queue_drive_file(
             client=client,
         )
 
+        submission_file.original_filename = drive_metadata["original_filename"][:255]
         queue_result = await create_and_queue_ingestion_scoped(
             database_session=database_session,
             original_filename=drive_metadata[
