@@ -67,10 +67,6 @@ def upgrade() -> None:
             nullable=False,
             server_default=sa.func.now(),
         ),
-        sa.UniqueConstraint(
-            "user_account_id",
-            name="uq_google_oauth_connection_user",
-        ),
     )
 
     op.create_index(
