@@ -24,7 +24,6 @@ from app.auth.authorization_contract import Principal
 from app.auth.security import get_current_principal, require_principal_role
 from app.database.connection import get_db
 from app.models.database_models import (
-    IngestionJob,
     IngestionSubmission,
     IngestionSubmissionFile,
     SchemaConfigurationVersion,
@@ -251,6 +250,7 @@ async def _validate_store_and_queue_upload(
     principal: Principal,
     storage_service: StorageBackend,
     target_profile_reader: TargetProfileReader | None,
+    submission_file: IngestionSubmissionFile | None = None,
 ):
     parsed_validation_config = None
 
@@ -515,6 +515,11 @@ async def _validate_store_and_queue_upload(
                 if target_profile_version_id is not None
                 else {}
             ),
+            **(
+                {"submission_file": submission_file}
+                if submission_file is not None
+                else {}
+            ),
         )
 
     except UploadLockUnavailableError as error:
@@ -637,8 +642,8 @@ async def submit_local_files(
     for file, item_id, (schema_id, profile_id) in zip(
         files, item_ids, selections, strict=True
     ):
+        item = database_session.get(IngestionSubmissionFile, item_id)
         error_code = None
-        job = None
         try:
             queued = await _validate_store_and_queue_upload(
                 file=file,
@@ -649,11 +654,11 @@ async def submit_local_files(
                 principal=principal,
                 storage_service=storage_service,
                 target_profile_reader=target_profile_reader,
+                submission_file=item,
             )
-            job = database_session.get(IngestionJob, str(queued.job_id))
-            if job is None:
-                logger.error("Upload returned a missing ingestion job: %s", queued.job_id)
-                error_code = "UPLOAD_FAILED"
+            status = queued.status
+            if status == "failed":
+                error_code = "QUEUE_SUBMISSION_FAILED"
         except HTTPException as error:
             database_session.rollback()
             error_code = {
@@ -664,17 +669,24 @@ async def submit_local_files(
                 415: "UNSUPPORTED_FILE_TYPE",
                 422: "INVALID_FILE_CONFIGURATION",
             }.get(error.status_code, "UPLOAD_FAILED")
-
-        item = database_session.get(IngestionSubmissionFile, item_id)
-        if job is not None:
-            item.file_asset_id = job.file_id
-            item.ingestion_job_id = str(job.job_id)
-            item.intake_status = "linked"
-            status = job.status
-        else:
-            item.intake_status = "failed"
-            item.error_code = error_code
+            item = database_session.get(IngestionSubmissionFile, item_id)
+            if item.ingestion_job_id is None:
+                item.intake_status = "failed"
+                item.error_code = error_code
+                database_session.commit()
             status = "failed"
+
+        action = None
+        if status == "failed" and item.ingestion_job_id is not None:
+            action = {
+                "type": "retry_processing",
+                "label": "Retry processing",
+                "enabled": True,
+                "method": "POST",
+                "endpoint": (
+                    f"/api/v1/ingestions/{item.ingestion_job_id}/retry"
+                ),
+            }
 
         results.append(
             {
@@ -685,11 +697,9 @@ async def submit_local_files(
                 "source": item.source,
                 "status": status,
                 "error": {"code": error_code} if error_code else None,
-                "action": None,
+                "action": action,
             }
         )
-        database_session.commit()
-
     return {"parent_job_id": parent_id, "files": results}
 
 
