@@ -55,6 +55,12 @@ from app.services.google_drive_import_service import (
     GoogleDriveImportError,
     retrieve_store_and_queue_drive_file,
 )
+from app.services.google_oauth_service import (
+    GoogleOAuthConfigurationError,
+    GoogleOAuthError,
+    GoogleReconnectRequired,
+    refresh_google_access_token,
+)
 from app.services.huge_ndjson_mapper import HUGE_FIELD_MAPS
 from app.services.ingestion_submission_file_service import (
     mark_submission_file_failure,
@@ -713,14 +719,49 @@ class DriveSubmissionRequest(BaseModel):
     files: list[DriveSubmissionFileRequest] = Field(min_length=1)
 
 
-def get_drive_submission_access_token(
-    _principal: Principal = Depends(require_principal_role("ADMIN")),
+async def get_drive_submission_access_token(
+    database_session: Session = Depends(get_db),
+    principal: Principal = Depends(
+        require_principal_role("ADMIN")
+    ),
 ) -> str:
-    """Resolve Google authorization for the current application principal."""
-    raise HTTPException(
-        status_code=503,
-        detail="Google Drive authorization is not configured",
-    )
+    """Resolve Google authorization for the signed-in app user."""
+    try:
+        return await refresh_google_access_token(
+            database_session=database_session,
+            subject=principal.sub,
+        )
+    except GoogleReconnectRequired as error:
+        raise HTTPException(
+            status_code=401,
+            detail={
+                "code": "GOOGLE_RECONNECT_REQUIRED",
+                "message": (
+                    "Connect or reconnect your Google account "
+                    "before importing Drive files."
+                ),
+            },
+        ) from error
+    except GoogleOAuthConfigurationError as error:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "GOOGLE_AUTH_UNAVAILABLE",
+                "message": (
+                    "Google authorization is temporarily unavailable."
+                ),
+            },
+        ) from error
+    except GoogleOAuthError as error:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "GOOGLE_AUTH_UNAVAILABLE",
+                "message": (
+                    "Google authorization is temporarily unavailable."
+                ),
+            },
+        ) from error
 
 
 @router.post("/submissions/drive", status_code=202)
