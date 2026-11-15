@@ -78,3 +78,11 @@ Share with Pallavi and Yuze:
 - ravi_results_closeout.csv
 - ravi_gwas_closeout.tsv
 - ravi_closeout_manifest.md
+
+## Additional Closeout Verification
+Bounded cross-format processing: PASS - 8 tests passed
+Results CSV source-format detection: PASS - csv
+GWAS TSV source-format detection: PASS - tsv
+Schema/profile format compatibility validation: PRESENT
+Automatic schema detection from file contents: NOT PRESENT IN INSPECTED UPLOAD PATH
+The upload path requires an explicit schema_configuration_version_id and validates its format against the selected target profile.
