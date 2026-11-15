@@ -26,7 +26,16 @@
   async function getJson(url, options = {}) {
     const response = await fetch(url, {...options, headers: {...headers(), ...(options.headers || {})}});
     const payload = await response.json().catch(() => null);
-    if (!response.ok) throw new Error(typeof payload?.detail === "string" ? payload.detail : `HTTP ${response.status}`);
+    if (!response.ok) {
+      const detail = payload?.detail;
+      const code = typeof detail === "object" ? detail?.code : payload?.code;
+      const message = typeof detail === "string" ? detail : detail?.message;
+      if (response.status === 401 && (code === "GOOGLE_RECONNECT_REQUIRED" ||
+          JSON.stringify(detail || "").includes("GOOGLE_RECONNECT_REQUIRED"))) {
+        throw new Error("GOOGLE_RECONNECT_REQUIRED: Reconnect your Google account before importing Drive files.");
+      }
+      throw new Error(message || `HTTP ${response.status}`);
+    }
     return payload;
   }
   function redraw() {
