@@ -22,6 +22,7 @@
   let pollHandle = null;
   const POLL_INTERVAL_MS = 4000;
   const fileSelections = new Map();
+  let pollFailures = 0;
   const allowedExtensions = [".csv", ".tsv", ".json", ".ndjson"];
   const maxFileBytes = 10 * 1024 * 1024; // Conservative fallback until limits API is available.
   function fileKey(file) { return [file.name, file.size, file.lastModified].join(":"); }
@@ -189,11 +190,17 @@
       if (!updated || updated.parent_job_id !== current.parent_job_id || !Array.isArray(updated.files)) {
         throw new Error("Unexpected parent submission status response");
       }
+      pollFailures = 0;
       current = updated;
       render();
       if (!silent) note("Parent totals and all file statuses refreshed.");
     } catch (error) {
-      if (!silent) note(error.message, true);
+      pollFailures += 1;
+      if (pollFailures >= 3 && pollHandle !== null) {
+        clearInterval(pollHandle);
+        pollHandle = null;
+        note("Automatic refresh paused after repeated errors. Use Refresh to try again.", true);
+      } else if (!silent) note(error.message, true);
     } finally {
       refresh.disabled = false;
     }
@@ -203,6 +210,7 @@
     const payload = event.detail;
     if (!payload?.parent_job_id || !Array.isArray(payload.files)) return;
     current = payload;
+    pollFailures = 0;
     render();
     void refreshJobs();
   });
@@ -231,6 +239,7 @@
       const payload = await request("/api/files/submissions", {method: "POST", body: data});
       if (!payload?.parent_job_id || !Array.isArray(payload.files)) throw new Error("Unexpected submission response");
       current = payload;
+      pollFailures = 0;
       render();
       await refreshJobs();
     } catch (error) {
@@ -240,6 +249,6 @@
       selection();
     }
   });
-  refresh.addEventListener("click", () => { void refreshJobs(); });
+  refresh.addEventListener("click", () => { pollFailures = 0; void refreshJobs(); });
   selection();
 })();
