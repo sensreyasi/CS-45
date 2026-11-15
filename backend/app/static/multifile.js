@@ -18,6 +18,14 @@
   const session = document.querySelector("#authenticated-workflow");
   let current = null;
   let busy = false;
+  const fileSelections = new Map();
+  const allowedExtensions = [".csv", ".tsv", ".json", ".ndjson"];
+  const maxFileBytes = 10 * 1024 * 1024; // Conservative fallback until limits API is available.
+  function fileKey(file) { return [file.name, file.size, file.lastModified].join(":"); }
+  function validFile(file) {
+    return allowedExtensions.some(ext => file.name.toLowerCase().endsWith(ext))
+      && file.size > 0 && file.size <= maxFileBytes;
+  }
 
   function headers() {
     const token = auth.value.trim();
@@ -29,20 +37,45 @@
     message.hidden = false;
   }
   function options() {
-    return Array.from(picker.files || []).map(file => ({
-      filename: file.name,
-      schema_configuration_version_id: schema.value,
-      target_profile_version_id: profile.value,
-    }));
+    return Array.from(picker.files || []).map(file => {
+      const chosen = fileSelections.get(fileKey(file));
+      return {
+        filename: file.name,
+        schema_configuration_version_id: chosen?.schema || schema.value,
+        target_profile_version_id: chosen?.profile || profile.value,
+      };
+    });
   }
   function ready() {
-    return !busy && !session.hidden && picker.files.length > 0 && Boolean(schema.value && profile.value);
+    return !busy && !session.hidden && picker.files.length > 0 && Array.from(picker.files).every(validFile) && options().every(item => item.schema_configuration_version_id && item.target_profile_version_id);
   }
   function selection() {
     list.replaceChildren();
     for (const file of picker.files) {
+      const key = fileKey(file);
+      const chosen = fileSelections.get(key) || {schema: schema.value, profile: profile.value};
+      fileSelections.set(key, chosen);
       const item = document.createElement("li");
-      item.textContent = `${file.name} — schema ${schema.value || "not selected"}, target profile ${profile.value || "not selected"}`;
+      const name = document.createElement("strong");
+      name.textContent = file.name + (validFile(file) ? "" : " — unsupported, empty or over 10 MiB");
+      item.append(name);
+      for (const [field, source] of [["schema", schema], ["profile", profile]]) {
+        const label = document.createElement("label");
+        label.textContent = field === "schema" ? " Source schema version: " : " Target-profile version: ";
+        const select = document.createElement("select");
+        for (const option of source.options) {
+          if (!option.value) continue;
+          select.add(new Option(option.textContent, option.value));
+        }
+        select.value = chosen[field];
+        select.disabled = source.disabled;
+        select.addEventListener("change", () => {
+          chosen[field] = select.value;
+          submit.disabled = !ready();
+        });
+        label.append(select);
+        item.append(label);
+      }
       list.append(item);
     }
     submit.disabled = !ready();
@@ -142,11 +175,20 @@
       refresh.disabled = false;
     }
   }
-  picker.addEventListener("change", selection);
-  schema.addEventListener("change", selection);
-  profile.addEventListener("change", selection);
+  picker.addEventListener("change", () => { fileSelections.clear(); selection(); });
+  schema.addEventListener("change", () => {
+    for (const chosen of fileSelections.values()) chosen.schema = schema.value;
+    selection();
+  });
+  profile.addEventListener("change", () => {
+    for (const chosen of fileSelections.values()) chosen.profile = profile.value;
+    selection();
+  });
   submit.addEventListener("click", async () => {
-    if (!ready()) return;
+    if (!ready()) {
+      note("Choose supported files and a schema/profile version for each file.", true);
+      return;
+    }
     busy = true;
     submit.disabled = true;
     const data = new FormData();
