@@ -162,7 +162,9 @@
           FILE_NOT_FOUND: "Choose another file",
           DOWNLOAD_TEMPORARY_FAILURE: "Retry retrieval when the Drive API is available",
           DRIVE_STORAGE_FAILED: "Storage failed; retry retrieval after storage is restored",
-          PROCESSING_FAILED: "Processing failed; contact an administrator if retry is unavailable"
+          PROCESSING_FAILED: "Processing failed; contact an administrator if retry is unavailable",
+          CONFIGURATION_UNAVAILABLE: "Selected schema or target profile is unavailable; choose a valid configuration",
+          CONFIGURATION_INACTIVE: "Selected schema or target profile is inactive; choose an active version"
         };
         guidance.textContent = file.action?.label || labels[file.error?.code] || "Review the file error";
         item.append(guidance);
