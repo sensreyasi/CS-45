@@ -187,6 +187,14 @@
       refresh.disabled = false;
     }
   }
+  // Both local upload and Drive Picker publish the same parent response shape.
+  window.addEventListener("cs45:submission-created", event => {
+    const payload = event.detail;
+    if (!payload?.parent_job_id || !Array.isArray(payload.files)) return;
+    current = payload;
+    render();
+    void refreshJobs();
+  });
   picker.addEventListener("change", () => { fileSelections.clear(); selection(); });
   schema.addEventListener("change", () => {
     for (const chosen of fileSelections.values()) chosen.schema = schema.value;
