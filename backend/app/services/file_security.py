@@ -16,6 +16,7 @@ ALLOWED_EXTENSIONS = {
     ".tsv",
     ".json",
     ".ndjson",
+    ".json.zst",
 }
 
 ALLOWED_CONTENT_TYPES_BY_EXTENSION = {
@@ -41,6 +42,11 @@ ALLOWED_CONTENT_TYPES_BY_EXTENSION = {
         "application/json",
         "application/octet-stream",
         "text/plain",
+    },
+    ".json.zst": {
+        "application/zstd",
+        "application/x-zstd",
+        "application/octet-stream",
     },
 }
 
@@ -72,6 +78,11 @@ class FileSecurityError(Exception):
 
 
 def get_extension(filename: str) -> str:
+    lowered = filename.lower()
+
+    if lowered.endswith(".json.zst"):
+        return ".json.zst"
+
     return Path(filename).suffix.lower()
 
 
@@ -83,12 +94,14 @@ def detect_source_format(filename: str) -> str:
         ".tsv": "tsv",
         ".json": "json",
         ".ndjson": "ndjson",
+        ".json.zst": "json_zst",
     }
 
     if extension not in formats:
         raise FileSecurityError(
             "UPLOAD-002: Unsupported file extension. "
-            "Only .csv, .tsv, .json and .ndjson files are allowed."
+            "Only .csv, .tsv, .json, .ndjson and .json.zst "
+            "files are allowed."
         )
 
     return formats[extension]
@@ -105,7 +118,8 @@ def validate_extension(filename: str) -> None:
     if extension not in ALLOWED_EXTENSIONS:
         raise FileSecurityError(
             "UPLOAD-002: Unsupported file extension. "
-            "Only .csv, .tsv, .json and .ndjson files are allowed."
+            "Only .csv, .tsv, .json, .ndjson and .json.zst "
+            "files are allowed."
         )
 
 
@@ -486,6 +500,11 @@ async def validate_uploaded_file(
                     f"{MAX_FILE_SIZE_MB} MB."
                 )
 
+            if source_format == "json_zst":
+                checksum.update(chunk)
+                contains_text = True
+                continue
+
             if b"\x00" in chunk:
                 if source_format == "csv":
                     raise FileSecurityError(
@@ -552,17 +571,20 @@ async def validate_uploaded_file(
                         "configured maximum record size."
                     )
 
-        try:
-            final_text = decoder.decode(
-                b"",
-                final=True,
-            )
+        if source_format == "json_zst":
+            final_text = ""
+        else:
+            try:
+                final_text = decoder.decode(
+                    b"",
+                    final=True,
+                )
 
-        except UnicodeDecodeError as error:
-            raise FileSecurityError(
-                "UPLOAD-007: File must contain "
-                "valid UTF-8 text."
-            ) from error
+            except UnicodeDecodeError as error:
+                raise FileSecurityError(
+                    "UPLOAD-007: File must contain "
+                    "valid UTF-8 text."
+                ) from error
 
         if final_text.strip():
             contains_text = True

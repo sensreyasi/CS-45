@@ -611,3 +611,159 @@ def test_worker_failure_returns_safe_message():
 
     database_session.rollback.assert_called()
     database_session.close.assert_called_once()
+
+
+def test_detect_json_zst_source_format():
+    assert (
+        _detect_source_format(
+            "dataset.json.zst"
+        )
+        == "json_zst"
+    )
+
+
+def test_detect_uppercase_json_zst_source_format():
+    assert (
+        _detect_source_format(
+            "DATASET.JSON.ZST"
+        )
+        == "json_zst"
+    )
+
+
+def test_prepare_json_zst_processing_source(
+    tmp_path,
+):
+    import zstandard
+
+    from app.tasks.ingestion_tasks import (
+        _prepare_processing_source,
+    )
+
+    expected = (
+        b'[{"sample_id":"ANK-001","value":42}]'
+    )
+
+    compressed_source = (
+        tmp_path / "client.json.zst"
+    )
+
+    compressed_source.write_bytes(
+        zstandard.ZstdCompressor().compress(
+            expected
+        )
+    )
+
+    with _prepare_processing_source(
+        compressed_source,
+        "json_zst",
+    ) as (
+        processing_path,
+        processing_format,
+    ):
+        temporary_path = processing_path
+
+        assert processing_format == "json"
+        assert processing_path.exists()
+        assert (
+            processing_path.read_bytes()
+            == expected
+        )
+
+    assert temporary_path.exists() is False
+
+    # The downloaded compressed source belongs to
+    # the worker and must not be deleted here.
+    assert compressed_source.exists()
+
+
+def test_prepare_regular_processing_source(
+    tmp_path,
+):
+    from app.tasks.ingestion_tasks import (
+        _prepare_processing_source,
+    )
+
+    source = tmp_path / "client.json"
+
+    source.write_text(
+        '[{"value":1}]',
+        encoding="utf-8",
+    )
+
+    with _prepare_processing_source(
+        source,
+        "json",
+    ) as (
+        processing_path,
+        processing_format,
+    ):
+        assert processing_path == source
+        assert processing_format == "json"
+
+    assert source.exists()
+
+
+def test_prepare_corrupt_json_zst_fails_safely(
+    tmp_path,
+):
+    from app.services.zstd_json_service import (
+        ZstdInputError,
+    )
+    from app.tasks.ingestion_tasks import (
+        _prepare_processing_source,
+    )
+
+    source = tmp_path / "corrupt.json.zst"
+
+    source.write_bytes(
+        b"not-valid-zstandard"
+    )
+
+    with pytest.raises(
+        ZstdInputError,
+    ), _prepare_processing_source(
+        source,
+        "json_zst",
+    ):
+        pass
+
+    assert source.exists()
+
+
+def test_prepare_json_zst_enforces_worker_limit(
+    tmp_path,
+    monkeypatch,
+):
+    import zstandard
+
+    from app.services.zstd_json_service import (
+        ZstdDecompressedLimitError,
+    )
+    from app.tasks import ingestion_tasks
+
+    source = tmp_path / "oversized.json.zst"
+
+    source.write_bytes(
+        zstandard.ZstdCompressor().compress(
+            b'{"payload":"'
+            + (b"x" * 500)
+            + b'"}'
+        )
+    )
+
+    monkeypatch.setattr(
+        ingestion_tasks,
+        "MAX_DECOMPRESSED_SIZE_BYTES",
+        100,
+    )
+
+    with pytest.raises(
+        ZstdDecompressedLimitError,
+    ), ingestion_tasks._prepare_processing_source(
+        source,
+        "json_zst",
+    ):
+        pass
+
+    assert source.exists()
