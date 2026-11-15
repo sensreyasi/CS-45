@@ -98,14 +98,8 @@
     return `Processed ${c.processed_records ?? 0}, accepted ${c.accepted_records ?? 0}, rejected ${c.rejected_records ?? 0}, skipped ${c.skipped_records ?? 0}`;
   }
   function actionFor(file) {
-    if (file.action && file.action.enabled === false) return null;
-    if (file.action?.type === "retry_processing" && file.job_id) {
-      return {label: file.action.label || "Retry processing", endpoint: `/api/v1/ingestions/${encodeURIComponent(file.job_id)}/retry`};
-    }
-    if (file.status === "failed" && file.job_id) {
-      return {label: "Retry processing", endpoint: `/api/v1/ingestions/${encodeURIComponent(file.job_id)}/retry`};
-    }
-    return null;
+    const endpoint = window.CS45SubmissionUI.retryEndpoint(file);
+    return endpoint ? {label: file.action?.label || "Retry processing", endpoint} : null;
   }
   function render() {
     results.replaceChildren();
@@ -174,7 +168,7 @@
     }
     refresh.hidden = false;
     if (pollHandle !== null) { clearInterval(pollHandle); pollHandle = null; }
-    const active = (current.files || []).some(file => ["received", "queued", "running", "processing", "pending"].includes(file.status));
+    const active = window.CS45SubmissionUI.shouldPoll(current.files);
     if (active) {
       pollHandle = setInterval(() => {
         if (!document.hidden && !refresh.disabled) void refreshJobs(true);
@@ -187,7 +181,7 @@
     refresh.disabled = true;
     try {
       const updated = await request(`/api/files/submissions/${encodeURIComponent(current.parent_job_id)}`);
-      if (!updated || updated.parent_job_id !== current.parent_job_id || !Array.isArray(updated.files)) {
+      if (!window.CS45SubmissionUI.validParentResponse(updated) || updated.parent_job_id !== current.parent_job_id) {
         throw new Error("Unexpected parent submission status response");
       }
       pollFailures = 0;
@@ -208,7 +202,7 @@
   // Both local upload and Drive Picker publish the same parent response shape.
   window.addEventListener("cs45:submission-created", event => {
     const payload = event.detail;
-    if (!payload?.parent_job_id || !Array.isArray(payload.files)) return;
+    if (!window.CS45SubmissionUI.validParentResponse(payload)) return;
     current = payload;
     pollFailures = 0;
     render();
@@ -237,7 +231,7 @@
     }))));
     try {
       const payload = await request("/api/files/submissions", {method: "POST", body: data});
-      if (!payload?.parent_job_id || !Array.isArray(payload.files)) throw new Error("Unexpected submission response");
+      if (!window.CS45SubmissionUI.validParentResponse(payload)) throw new Error("Unexpected submission response");
       current = payload;
       pollFailures = 0;
       render();
