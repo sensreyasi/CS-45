@@ -1,0 +1,4 @@
+﻿alt	chromosome	phenotype	reference	varId	beta	n	pValue	stdErr	position
+G	1	Trait_A	A	rs200001	0.12345678901234567890	25000.5	0.00000001234567890123	0.00045	123456789
+T	2	Trait_B	C	rs200002		18000	0.0005	0.0012	234567890
+C	3	Trait_C	G	rs200003	-0.25	15000	not-a-number	0.002	345678901

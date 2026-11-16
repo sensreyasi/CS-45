@@ -363,3 +363,86 @@ def test_reject_octet_stream_for_tsv():
             "application/octet-stream",
             "dataset.tsv",
         )
+
+
+def test_accept_json_zst_extension():
+    validate_extension("dataset.json.zst")
+
+
+def test_accept_uppercase_json_zst_extension():
+    validate_extension("DATASET.JSON.ZST")
+
+
+def test_detect_json_zst_source_format():
+    assert (
+        detect_source_format("dataset.json.zst")
+        == "json_zst"
+    )
+
+
+@pytest.mark.parametrize(
+    "content_type",
+    [
+        "application/zstd",
+        "application/x-zstd",
+        "application/octet-stream",
+    ],
+)
+def test_accept_json_zst_content_type(
+    content_type,
+):
+    validate_content_type(
+        content_type,
+        "dataset.json.zst",
+    )
+
+
+def test_reject_json_content_type_for_json_zst():
+    with pytest.raises(
+        FileSecurityError,
+        match="UPLOAD-003",
+    ):
+        validate_content_type(
+            "application/json",
+            "dataset.json.zst",
+        )
+
+
+def test_validate_json_zst_binary_upload():
+    import zstandard
+
+    payload = b'[{"sample_id":"ANK-001","value":42}]'
+
+    compressed = (
+        zstandard.ZstdCompressor().compress(
+            payload
+        )
+    )
+
+    upload = UploadFile(
+        filename="dataset.json.zst",
+        file=io.BytesIO(compressed),
+        headers=Headers(
+            {
+                "content-type": (
+                    "application/zstd"
+                )
+            }
+        ),
+    )
+
+    result = asyncio.run(
+        file_security.validate_uploaded_file(
+            upload
+        )
+    )
+
+    assert result["valid"] is True
+    assert (
+        result["source_format"]
+        == "json_zst"
+    )
+    assert result["size_bytes"] == len(
+        compressed
+    )
+    assert upload.file.tell() == 0

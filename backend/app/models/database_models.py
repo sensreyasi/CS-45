@@ -1465,6 +1465,61 @@ class UserAccount(Base):
         ),
     )
 
+
+class GoogleOAuthConnection(Base):
+    """Per-user Google OAuth connection for Drive access."""
+
+    __tablename__ = "google_oauth_connections"
+
+    id = Column(Integer, primary_key=True)
+
+    user_account_id = Column(
+        Integer,
+        ForeignKey(
+            "user_accounts.id",
+            ondelete="CASCADE",
+        ),
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+
+    google_subject = Column(
+        String(255),
+        nullable=True,
+    )
+
+    encrypted_refresh_token = Column(
+        Text,
+        nullable=False,
+    )
+
+    scopes = Column(
+        Text,
+        nullable=False,
+    )
+
+    is_active = Column(
+        Boolean,
+        nullable=False,
+        server_default="true",
+    )
+
+    created_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+    updated_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
+
 class GwasSummaryRecord(TypedSourceRowMixin, Base):
     """One source GWAS summary-statistics observation."""
 

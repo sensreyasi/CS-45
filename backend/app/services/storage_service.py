@@ -22,6 +22,7 @@ ALLOWED_FORMATS = {
     ".tsv": "tsv",
     ".json": "json",
     ".ndjson": "ndjson",
+    ".json.zst": "json_zst",
 }
 
 
@@ -34,12 +35,19 @@ class UploadTooLargeError(StorageError):
 
 
 def detect_source_format(filename: str) -> str:
-    extension = Path(filename).suffix.lower()
+    lowered = filename.lower()
+
+    extension = (
+        ".json.zst"
+        if lowered.endswith(".json.zst")
+        else Path(filename).suffix.lower()
+    )
 
     if extension not in ALLOWED_FORMATS:
         raise StorageError(
             "Unsupported source format. "
-            "Only CSV, TSV, JSON and NDJSON are allowed."
+            "Only CSV, TSV, JSON, NDJSON and JSON Zstandard "
+            "are allowed."
         )
 
     return ALLOWED_FORMATS[extension]
@@ -53,6 +61,7 @@ def generate_storage_key(
         "tsv",
         "json",
         "ndjson",
+        "json_zst",
     }:
         raise StorageError(
             "Unsupported source format."
@@ -60,10 +69,16 @@ def generate_storage_key(
 
     unique_id = uuid.uuid4().hex
 
+    extension = (
+        "json.zst"
+        if source_format == "json_zst"
+        else source_format
+    )
+
     return (
         f"raw/"
         f"{unique_id}."
-        f"{source_format}"
+        f"{extension}"
     )
 
 def generate_result_storage_key(

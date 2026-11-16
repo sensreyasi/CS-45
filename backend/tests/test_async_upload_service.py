@@ -418,3 +418,79 @@ def test_upload_with_target_profile_bypasses_legacy_duplicate_lookup():
     assert result.job_id != existing_job.job_id
     assert create_job.call_args.kwargs["target_profile_version_id"] == profile_version_id
     queue_task.assert_called_once()
+
+@pytest.mark.parametrize("commit_fails", [True, False])
+def test_submission_link_is_committed_before_queue_dispatch(commit_fails):
+    service = "app.services.async_upload_service."
+    database_session = Mock()
+    database_session.get.return_value = SimpleNamespace(id=20)
+    database_session.scalars.return_value.first.return_value = None
+
+    submission_file = SimpleNamespace(
+        file_asset_id=None,
+        ingestion_job_id=None,
+        intake_status="pending",
+        error_code=None,
+    )
+    committed_links = []
+
+    def commit_job_and_link():
+        if commit_fails:
+            raise RuntimeError("job and link commit failed")
+
+        committed_links.append(
+            (submission_file.file_asset_id, submission_file.ingestion_job_id)
+        )
+
+    def fail_dispatch(job_id):
+        assert committed_links == [(20, job_id)]
+        raise ConnectionError("broker unavailable")
+
+    database_session.commit.side_effect = commit_job_and_link
+
+    with (
+        patch(service + "_find_existing_dataset", return_value=None),
+        patch(service + "_find_dataset_version", return_value=None),
+        patch(service + "create_dataset", return_value=SimpleNamespace(id=10)),
+        patch(service + "create_file_asset", return_value=SimpleNamespace(id=20)),
+        patch(
+            service + "create_dataset_version",
+            return_value=SimpleNamespace(id=30),
+        ),
+        patch(service + "attach_file_provenance"),
+        patch(service + "_cleanup_created_metadata"),
+        patch(service + "fail_job") as mark_failed,
+        patch(
+            service + "process_ingestion_job.delay",
+            side_effect=fail_dispatch,
+        ) as dispatch,
+    ):
+        upload_args = {
+            "database_session": database_session,
+            "original_filename": "sample.csv",
+            "stored_filename": "raw/sample.csv",
+            "file_size": 123,
+            "checksum_sha256": "a" * 64,
+            "submission_file": submission_file,
+        }
+
+        if commit_fails:
+            with pytest.raises(RuntimeError, match="job and link commit failed"):
+                create_and_queue_ingestion(**upload_args)
+
+            database_session.rollback.assert_called_once()
+            dispatch.assert_not_called()
+            mark_failed.assert_not_called()
+        else:
+            result = create_and_queue_ingestion(**upload_args)
+
+            assert result.status == "failed"
+            assert submission_file.ingestion_job_id == result.job_id
+            assert submission_file.file_asset_id == 20
+            assert submission_file.intake_status == "linked"
+            dispatch.assert_called_once_with(result.job_id)
+            mark_failed.assert_called_once_with(
+                database_session=database_session,
+                job_id=result.job_id,
+                error_message="Queue submission failed",
+            )

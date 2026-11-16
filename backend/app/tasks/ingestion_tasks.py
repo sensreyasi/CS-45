@@ -1,6 +1,7 @@
 import logging
 import os
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any, BinaryIO
@@ -69,6 +70,9 @@ from app.services.storage_service import (
 )
 from app.services.target_profile_repository import TargetProfileRepository
 from app.services.wes_ndjson_processor import process_wes_ndjson
+from app.services.zstd_json_service import (
+    decompress_json_zst_to_temporary_file,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -77,9 +81,26 @@ SUPPORTED_FORMATS = {
     ".tsv": "tsv",
     ".json": "json",
     ".ndjson": "ndjson",
+    ".json.zst": "json_zst",
 }
 
 BATCH_SIZE = 1000
+
+MAX_DECOMPRESSED_SIZE_MB = int(
+    os.getenv(
+        "MAX_DECOMPRESSED_SIZE_MB",
+        os.getenv(
+            "MAX_UPLOAD_SIZE_MB",
+            "10",
+        ),
+    )
+)
+
+MAX_DECOMPRESSED_SIZE_BYTES = (
+    MAX_DECOMPRESSED_SIZE_MB
+    * 1024
+    * 1024
+)
 
 
 def _resolve_job_validation_config(
@@ -144,9 +165,13 @@ def _resolve_job_validation_config(
 def _detect_source_format(
     original_filename: str,
 ) -> str:
-    extension = Path(
-        original_filename
-    ).suffix.lower()
+    lowered = original_filename.lower()
+
+    extension = (
+        ".json.zst"
+        if lowered.endswith(".json.zst")
+        else Path(original_filename).suffix.lower()
+    )
 
     source_format = SUPPORTED_FORMATS.get(
         extension
@@ -224,6 +249,32 @@ def _download_source_file(
             missing_ok=True
         )
         raise
+
+
+@contextmanager
+def _prepare_processing_source(
+    source_path: Path,
+    source_format: str,
+):
+    """
+    Prepare the local source used by the format reader.
+
+    Ordinary formats use the downloaded source directly.
+    JSON Zstandard sources are decompressed into a bounded
+    temporary JSON file and exposed to the existing JSON reader.
+    """
+
+    if source_format != "json_zst":
+        yield source_path, source_format
+        return
+
+    with decompress_json_zst_to_temporary_file(
+        source_path,
+        max_decompressed_bytes=(
+            MAX_DECOMPRESSED_SIZE_BYTES
+        ),
+    ) as decompressed_path:
+        yield decompressed_path, "json"
 
 
 def _normalise_record_data(
@@ -734,25 +785,32 @@ def _run_ingestion_job(
                 validation_config
             )
 
-            process_file(
-                file_location=source_path,
-                source_format=source_format,
-                job_id=job_id,
-                validation_config=(
-                    validation_config.model_dump(
-                        mode="json"
-                    )
-                ),
-                validator=validator,
-                batch_writer=(
-                    _create_batch_writer(
-                        database_session
-                    )
-                ),
-                checkpoint_callback=None,
-                batch_size=BATCH_SIZE,
-                start_batch=start_batch,
-            )
+            with _prepare_processing_source(
+                source_path,
+                source_format,
+            ) as (
+                processing_path,
+                processing_format,
+            ):
+                process_file(
+                    file_location=processing_path,
+                    source_format=processing_format,
+                    job_id=job_id,
+                    validation_config=(
+                        validation_config.model_dump(
+                            mode="json"
+                        )
+                    ),
+                    validator=validator,
+                    batch_writer=(
+                        _create_batch_writer(
+                            database_session
+                        )
+                    ),
+                    checkpoint_callback=None,
+                    batch_size=BATCH_SIZE,
+                    start_batch=start_batch,
+                )
 
         job = get_ingestion_job(
             database_session=database_session,
