@@ -33,3 +33,13 @@ Scope: frontend work in Draft PR #61. This checklist is **not** evidence of a co
 - Automated JS tests and live browser tests must be reported separately from backend CI.
 
 **Known limitations:** Live end-to-end acceptance is pending. Prior parent submissions are not restored after full page reload.
+
+## Browser OAuth handoff
+- Mode: Google Identity Services authorization-code popup (`google.accounts.oauth2.initCodeClient`, `ux_mode: "popup"`).
+- Exact code-exchange `redirect_uri`: `postmessage` (not a browser callback URL).
+- Requested scope: `https://www.googleapis.com/auth/drive.readonly`.
+- `GET /api/v1/google-picker/config` also supplies public `oauth_client_id` (added in PR #61) from `GOOGLE_OAUTH_CLIENT_ID`.
+- Browser posts `{authorization_code, redirect_uri: "postmessage"}` to `POST /api/auth/google/connection` with the signed-in app JWT. No refresh token is sent to or stored in the browser.
+- Google Connect/Reconnect status comes from `GET /api/auth/google/connection`. Reconnect-required errors disable Picker until reconnected.
+- Per-file local CSV/TSV target versions are fetched across all active profiles; changing the global single-upload profile does not overwrite file-specific selections.
+- Live Google Cloud popup behavior and combined-build ingestion are still unverified.
