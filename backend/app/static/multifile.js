@@ -66,10 +66,12 @@
       }));
       profileChoices.clear();
       for (const item of all.flat()) profileChoices.set(item.id, item.label);
-      selection();
     } catch (error) {
       note("Unable to load independent profile versions: " + error.message, true);
-    } finally { profilesLoading = false; }
+    } finally {
+      profilesLoading = false;
+    }
+    selection();
   }
   function ready() {
     return !busy && !session.hidden && !profilesLoading && picker.files.length > 0 && Array.from(picker.files).every(validFile) && options().every(item => item.schema_configuration_version_id && profileChoices.has(item.target_profile_version_id));
