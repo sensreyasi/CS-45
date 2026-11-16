@@ -11,6 +11,13 @@
   const schema = document.querySelector("#source-schema-select");
   const profile = document.querySelector("#target-profile-version-select");
   const auth = document.querySelector("#api-access-token");
+  const connect = panel.querySelector("#google-connect-button");
+  const disconnect = panel.querySelector("#google-disconnect-button");
+  const connectionStatus = panel.querySelector("#google-connection-status");
+  // GIS authorization-code popup mode sends "postmessage" in the token exchange.
+  const GOOGLE_REDIRECT_URI = "postmessage";
+  const GOOGLE_SCOPE = "https://www.googleapis.com/auth/drive.readonly";
+  let googleConnected = false;
   const selected = new Map();
   let config = null;
   let busy = false;
@@ -40,6 +47,77 @@
     }
     return payload;
   }
+  function showConnection(connected, text) {
+    googleConnected = connected;
+    connectionStatus.textContent = text;
+    connect.textContent = connected ? "Reconnect Google" : "Connect Google";
+    disconnect.hidden = !connected;
+    choose.disabled = !connected || !config;
+  }
+  async function connectionCheck() {
+    if (session?.hidden || !auth.value.trim()) return;
+    try {
+      const state = await getJson("/api/auth/google/connection");
+      showConnection(state.connected === true, state.connected ? "Google connected" : "Google not connected");
+    } catch (error) {
+      showConnection(false, error.message || "Unable to check Google connection");
+    }
+  }
+  async function connectGoogle() {
+    if (!config?.oauth_client_id) {
+      notice("Google OAuth client ID is not configured on the server.");
+      return;
+    }
+    connect.disabled = true;
+    try {
+      if (!window.google?.accounts?.oauth2) {
+        await loadScript("https://accounts.google.com/gsi/client");
+      }
+      const client = window.google.accounts.oauth2.initCodeClient({
+        client_id: config.oauth_client_id,
+        scope: GOOGLE_SCOPE,
+        ux_mode: "popup",
+        callback: async result => {
+          try {
+            if (!result?.code) throw new Error(result?.error || "Google authorization was cancelled");
+            await getJson("/api/auth/google/connection", {
+              method: "POST",
+              headers: {"Content-Type": "application/json"},
+              body: JSON.stringify({authorization_code: result.code, redirect_uri: GOOGLE_REDIRECT_URI})
+            });
+            await connectionCheck();
+            notice("Google connected. You can now open Picker.");
+          } catch (error) {
+            showConnection(false, "Google connection requires attention");
+            notice(error.message || "Google connection failed");
+          } finally {
+            connect.disabled = false;
+          }
+        },
+        error_callback: () => {
+          connect.disabled = false;
+          notice("Google authorization popup was closed or blocked.");
+        }
+      });
+      client.requestCode();
+    } catch (error) {
+      connect.disabled = false;
+      notice(error.message || "Unable to start Google authorization");
+    }
+  }
+  connect.addEventListener("click", () => { void connectGoogle(); });
+  disconnect.addEventListener("click", async () => {
+    disconnect.disabled = true;
+    try {
+      const response = await fetch("/api/auth/google/connection", {method: "DELETE", headers: headers()});
+      if (!response.ok) throw new Error("Unable to disconnect Google");
+      showConnection(false, "Google disconnected");
+      selected.clear();
+      redraw();
+    } catch (error) {
+      notice(error.message);
+    } finally { disconnect.disabled = false; }
+  });
   function redraw() {
     list.replaceChildren();
     for (const file of selected.values()) {
@@ -91,7 +169,7 @@
     });
   }
   async function openPicker() {
-    if (!config) return;
+    if (!config || !googleConnected) { notice("Connect Google before opening Picker."); return; }
     choose.disabled = true;
     try {
       if (!window.gapi) await loadScript("https://apis.google.com/js/api.js");
@@ -123,6 +201,7 @@
         .build();
       picker.setVisible(true);
     } catch (error) {
+      if (/GOOGLE_RECONNECT_REQUIRED/.test(error.message || "")) showConnection(false, "Google connection expired. Reconnect Google.");
       notice(error.message || "Unable to open Google Picker.");
     } finally {
       choose.disabled = false;
@@ -147,6 +226,7 @@
       window.dispatchEvent(new CustomEvent("cs45:submission-created", {detail: payload}));
       notice(`Drive submission accepted: ${payload.parent_job_id}. Parent and file statuses are loading.`);
     } catch (error) {
+      if (/GOOGLE_RECONNECT_REQUIRED/.test(error.message || "")) showConnection(false, "Google connection expired. Reconnect Google.");
       notice(error.message || "Drive submission failed.");
     } finally {
       busy = false;
@@ -159,10 +239,10 @@
     try {
       // Confirmed in PR #66 and merged into integration/final-closeout.
       const value = await getJson("/api/v1/google-picker/config");
-      if (!value?.api_key || !value?.app_id || !value?.token_endpoint) throw new Error("Incomplete Google Picker configuration");
+      if (!value?.api_key || !value?.app_id || !value?.token_endpoint || !value?.oauth_client_id) throw new Error("Incomplete Google Picker configuration");
       config = value;
-      choose.disabled = false;
-      notice("Google Picker ready. Drive submission requires a connected Google account.");
+      await connectionCheck();
+      notice(googleConnected ? "Google Picker ready." : "Connect Google to enable Picker.");
     } catch (error) {
       config = null;
       choose.disabled = true;
@@ -186,6 +266,7 @@
       if (session.hidden) {
         config = null;
         choose.disabled = true;
+        showConnection(false, "Sign in to connect Google");
         selected.clear();
         redraw();
       } else {
