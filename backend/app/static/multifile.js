@@ -15,6 +15,8 @@
   const summary = panel.querySelector("#multi-summary");
   const schema = document.querySelector("#source-schema-select");
   const profile = document.querySelector("#target-profile-version-select");
+  const profileChoices = new Map();
+  let profilesLoading = false;
   const auth = document.querySelector("#api-access-token");
   const session = document.querySelector("#authenticated-workflow");
   let current = null;
@@ -50,8 +52,27 @@
       };
     });
   }
+  async function loadAllProfiles() {
+    if (profilesLoading || session.hidden || !auth.value.trim()) return;
+    profilesLoading = true;
+    try {
+      const response = await request("/api/v1/target-profiles");
+      const active = (response.profiles || []).filter(p => p.is_active);
+      const all = await Promise.all(active.map(async p => {
+        const data = await request("/api/v1/target-profiles/" + encodeURIComponent(p.id) + "/versions");
+        return (data.versions || []).filter(v => v.is_active).map(v => ({
+          id: v.id, label: p.name + " — Version " + v.version
+        }));
+      }));
+      profileChoices.clear();
+      for (const item of all.flat()) profileChoices.set(item.id, item.label);
+      selection();
+    } catch (error) {
+      note("Unable to load independent profile versions: " + error.message, true);
+    } finally { profilesLoading = false; }
+  }
   function ready() {
-    return !busy && !session.hidden && picker.files.length > 0 && Array.from(picker.files).every(validFile) && options().every(item => item.schema_configuration_version_id && item.target_profile_version_id);
+    return !busy && !session.hidden && !profilesLoading && picker.files.length > 0 && Array.from(picker.files).every(validFile) && options().every(item => item.schema_configuration_version_id && profileChoices.has(item.target_profile_version_id));
   }
   function selection() {
     list.replaceChildren();
@@ -67,12 +88,16 @@
         const label = document.createElement("label");
         label.textContent = field === "schema" ? " Source schema version: " : " Target-profile version: ";
         const select = document.createElement("select");
-        for (const option of source.options) {
-          if (!option.value) continue;
-          select.add(new Option(option.textContent, option.value));
+        if (field === "profile") {
+          select.add(new Option("Choose target profile version", ""));
+          for (const [id, label] of profileChoices) select.add(new Option(label, id));
+        } else {
+          for (const option of source.options) {
+            if (option.value) select.add(new Option(option.textContent, option.value));
+          }
         }
         select.value = chosen[field];
-        select.disabled = source.disabled;
+        select.disabled = field === "profile" ? profilesLoading || !profileChoices.size : source.disabled;
         select.addEventListener("change", () => {
           chosen[field] = select.value;
           submit.disabled = !ready();
@@ -208,15 +233,12 @@
     render();
     void refreshJobs();
   });
-  picker.addEventListener("change", () => { fileSelections.clear(); selection(); });
+  picker.addEventListener("change", () => { fileSelections.clear(); selection(); void loadAllProfiles(); });
   schema.addEventListener("change", () => {
     for (const chosen of fileSelections.values()) chosen.schema = schema.value;
     selection();
   });
-  profile.addEventListener("change", () => {
-    for (const chosen of fileSelections.values()) chosen.profile = profile.value;
-    selection();
-  });
+  profile.addEventListener("change", () => { selection(); });
   submit.addEventListener("click", async () => {
     if (!ready()) {
       note("Choose supported files and a schema/profile version for each file.", true);
@@ -244,5 +266,7 @@
     }
   });
   refresh.addEventListener("click", () => { pollFailures = 0; void refreshJobs(); });
+  if (session) new MutationObserver(() => { if (!session.hidden) void loadAllProfiles(); }).observe(session, {attributes: true, attributeFilter: ["hidden"]});
   selection();
+  void loadAllProfiles();
 })();
