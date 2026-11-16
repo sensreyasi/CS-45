@@ -159,7 +159,7 @@
             <h2 id="multi-file-title">Submit local files together</h2>
           </div>
         </div>
-        <p>Choose the approved source schema and target-profile version above before selecting files. The same selected versions will be pinned to each file in this submission.</p>
+        <p>Choose the approved source schema and target-profile version above before selecting files. Choose an independent source schema and target-profile version for each file below, including mixed CSV and TSV.</p>
         <label for="multi-local-files">Select multiple local files</label>
         <input id="multi-local-files" type="file" multiple accept=".csv,.tsv,.json,.ndjson">
         <ul id="multi-selected-files" aria-live="polite"></ul>
@@ -175,6 +175,9 @@
       <section id="drive-picker-panel" class="panel result-panel">
         <h2>Google Drive files</h2>
         <p>Choose files using Google Picker. Drive submission requires the team's authenticated API endpoint and deployment settings.</p>
+        <p id="google-connection-status" role="status">Checking Google connection…</p>
+        <button id="google-connect-button" type="button" class="secondary-button">Connect Google</button>
+        <button id="google-disconnect-button" type="button" class="secondary-button" hidden>Disconnect Google</button>
         <button id="drive-picker-button" class="secondary-button" type="button" disabled>Choose from Google Drive</button>
         <p id="drive-picker-message" class="form-message is-info" role="status"></p>
         <ul id="drive-picker-files" aria-live="polite"></ul>
