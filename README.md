@@ -9,7 +9,7 @@ This repository contains the integrated local MVP for the CS-45 capstone project
 ```text
 CSV, JSON or NDJSON upload
 → authentication and file security validation
-→ secure raw-file storage in MinIO
+→ secure raw-file storage in RustFS
 → SHA-256 duplicate and version checks
 → ingestion job queued through Redis
 → Celery worker processes records in batches
@@ -62,7 +62,7 @@ Automatic audit-event emission across all API and worker actions is not yet conn
 
 ### Object Storage and Asynchronous Runtime
 
-* MinIO for local S3-compatible object storage
+* RustFS for local S3-compatible object storage
 * Redis as the Celery message broker
 * Celery background ingestion worker
 * Raw-upload verification
@@ -84,7 +84,7 @@ Automatic audit-event emission across all API and worker actions is not yet conn
 
 ### Local Operations
 
-* Dockerized FastAPI, PostgreSQL, Redis, Celery and MinIO services
+* Dockerized FastAPI, PostgreSQL, Redis, Celery and RustFS services
 * Container health checks
 * Services restricted to local development interfaces
 * Backend container runs as a non-root user
@@ -113,7 +113,7 @@ AUTH_ADMIN_TOKEN=<first-generated-token>
 AUTH_VIEWER_TOKEN=<second-generated-token>
 ```
 
-Replace all example PostgreSQL, MinIO and object-storage credentials before starting Docker. The authentication tokens must be non-empty and different.
+Replace the example PostgreSQL credentials and set `RUSTFS_ACCESS_KEY` and `RUSTFS_SECRET_KEY` in `.env`. Compose passes the RustFS credentials to both the API and the worker. The authentication tokens must be non-empty and different. The RustFS API and console bind to loopback on ports `9000` and `9001` by default. Set `RUSTFS_API_PORT` or `RUSTFS_CONSOLE_PORT` to change the host ports.
 
 Build and start the local services:
 
@@ -122,7 +122,45 @@ docker compose up -d --build --wait
 docker compose ps
 ```
 
-Confirm that PostgreSQL, the backend, Redis, the Celery worker and MinIO are running. Services with configured health checks should report as healthy.
+Confirm that PostgreSQL, the backend, Redis, the Celery worker and RustFS are running. Services with configured health checks should report as healthy.
+
+### Upgrade an Existing MinIO Installation
+
+A fresh installation can use the setup above. For an existing deployment, the
+new Compose file uses a new named volume, `rustfs_data`. PostgreSQL jobs can
+still reference objects stored in the old `minio_data` volume.
+
+1. Pause new submissions and let active ingestion and retry jobs finish. From
+   the old checkout, stop the application and worker with
+   `docker compose stop backend celery_worker`. Record the old release and
+   bucket settings. Back up PostgreSQL and the MinIO data before switching.
+2. Inventory the application buckets and keys through the old MinIO S3
+   endpoint, including raw uploads and accepted and rejected results. Keep the
+   old Compose file, its environment configuration and the `minio_data`
+   volume for recovery. Avoid `docker compose down -v`, which removes named
+   volumes, including the database volume.
+3. Stop the old MinIO service before reusing its ports. In the new checkout,
+   retain the existing Compose project name so the application continues to
+   use the same PostgreSQL volume. Set `RUSTFS_ACCESS_KEY` and
+   `RUSTFS_SECRET_KEY` in place of `MINIO_ROOT_USER` and
+   `MINIO_ROOT_PASSWORD`. If you changed the host port settings, carry them
+   over to `RUSTFS_API_PORT` and `RUSTFS_CONSOLE_PORT`. Keep the existing
+   `OBJECT_STORAGE_BUCKET` value. Start just the new store with
+   `docker compose up -d --wait rustfs`.
+4. If the inventory contains application objects, bring the preserved MinIO
+   data online as a migration source on a separate loopback port using the old
+   runtime. With an S3-compatible client, create the same buckets in RustFS and
+   copy the objects while preserving their keys and metadata. Compare the
+   bucket/key inventories and sizes, and verify object contents by checksum or
+   readback before starting the application. Copy through the S3 API so each
+   server manages its own on-disk format. If the inventory is empty, proceed
+   directly to startup.
+5. Start the full stack using the command above. Check that prior jobs can
+   retrieve their raw and result objects, then run a new ingestion and retrieve
+   its results before reopening submissions. If verification fails, keep
+   submissions paused, stop the new stack without deleting volumes, and
+   restart the old release with its original configuration and MinIO volume.
+   Retain the backups until the upgrade is accepted.
 
 ## Access the Application
 
@@ -180,7 +218,7 @@ The automated suite covers:
 * Batch-based processing
 * Record validation
 * PostgreSQL persistence
-* MinIO-compatible object-storage integration
+* S3-compatible object-storage integration
 * Duplicate and version detection
 * Asynchronous ingestion status and retry behaviour
 * Failure cleanup and checkpoint behaviour
