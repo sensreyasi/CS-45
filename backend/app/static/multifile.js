@@ -149,6 +149,8 @@
         `Item: ${file.upload_item_id || "—"}`,
         `File ID: ${file.file_id ?? "not created"}`,
         `Job ID: ${file.job_id ?? "not created"}`,
+        file.target_profile_version_id ? `Target profile version: ${file.target_profile_version_id}` : "",
+        file.schema_configuration_version_id ? `Schema version: ${file.schema_configuration_version_id}` : "",
         countText(file.counts),
         file.error?.message || file.error?.code || ""
       ].filter(Boolean).join(" · ");
