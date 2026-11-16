@@ -971,6 +971,8 @@ def get_local_submission_status(
                 "job_id": item.ingestion_job_id,
                 "filename": item.original_filename,
                 "source": item.source,
+                "schema_configuration_version_id": item.schema_configuration_version_id,
+                "target_profile_version_id": item.target_profile_version_id,
                 "status": item_status,
                 "counts": counts,
                 "error": {"code": error_code} if error_code else None,

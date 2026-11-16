@@ -29,8 +29,9 @@ def get_google_picker_config(
 ) -> dict:
     api_key = (os.getenv("GOOGLE_PICKER_API_KEY") or "").strip()
     app_id = (os.getenv("GOOGLE_PICKER_APP_ID") or "").strip()
+    client_id = (os.getenv("GOOGLE_OAUTH_CLIENT_ID") or "").strip()
 
-    if not api_key or not app_id:
+    if not api_key or not app_id or not client_id:
         raise HTTPException(
             status_code=503,
             detail={
@@ -42,6 +43,7 @@ def get_google_picker_config(
     return {
         "api_key": api_key,
         "app_id": app_id,
+        "oauth_client_id": client_id,
         "token_endpoint": "/api/v1/google-picker/token",
     }
 

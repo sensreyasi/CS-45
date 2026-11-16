@@ -21,6 +21,7 @@ def preserve_dependency_overrides():
 def test_picker_config_returns_expected_fields(monkeypatch):
     monkeypatch.setenv("GOOGLE_PICKER_API_KEY", "test-api-key")
     monkeypatch.setenv("GOOGLE_PICKER_APP_ID", "test-app-id")
+    monkeypatch.setenv("GOOGLE_OAUTH_CLIENT_ID", "test-client-id.apps.googleusercontent.com")
 
     app.dependency_overrides[get_current_principal] = lambda: Principal(
         sub="ankush",
@@ -35,6 +36,7 @@ def test_picker_config_returns_expected_fields(monkeypatch):
         assert response.json() == {
             "api_key": "test-api-key",
             "app_id": "test-app-id",
+            "oauth_client_id": "test-client-id.apps.googleusercontent.com",
             "token_endpoint": "/api/v1/google-picker/token",
         }
     finally:
@@ -134,6 +136,7 @@ def test_picker_token_reconnect_required(monkeypatch):
 def test_picker_config_does_not_expose_backend_secrets(monkeypatch):
     monkeypatch.setenv("GOOGLE_PICKER_API_KEY", "public-picker-key")
     monkeypatch.setenv("GOOGLE_PICKER_APP_ID", "picker-app-id")
+    monkeypatch.setenv("GOOGLE_OAUTH_CLIENT_ID", "test-client-id.apps.googleusercontent.com")
     monkeypatch.setenv("GOOGLE_OAUTH_CLIENT_SECRET", "super-secret")
     monkeypatch.setenv(
         "GOOGLE_OAUTH_TOKEN_ENCRYPTION_KEY",
