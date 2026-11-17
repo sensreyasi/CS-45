@@ -8,6 +8,8 @@ from app.api.auth import router as auth_router
 from app.api.files import router as files_router
 from app.api.google_auth import (
     callback_router as google_callback_router,
+)
+from app.api.google_auth import (
     router as google_auth_router,
 )
 from app.api.google_picker import router as google_picker_router
