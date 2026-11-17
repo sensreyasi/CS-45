@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, status
+import os
+from urllib.parse import urlencode
+
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -17,12 +21,18 @@ from app.services.google_oauth_service import (
     GoogleOAuthConfigurationError,
     GoogleOAuthError,
     GoogleReconnectRequired,
+    consume_google_oauth_state,
+    create_google_oauth_state,
     encrypt_refresh_token,
     exchange_google_authorization_code,
 )
 
 router = APIRouter(
     prefix="/api/auth/google",
+    tags=["Google authorization"],
+)
+
+callback_router = APIRouter(
     tags=["Google authorization"],
 )
 
@@ -55,6 +65,189 @@ def _get_account(
         )
 
     return account
+
+
+GOOGLE_AUTHORIZATION_ENDPOINT = (
+    "https://accounts.google.com/o/oauth2/v2/auth"
+)
+
+GOOGLE_DRIVE_SCOPE = (
+    "https://www.googleapis.com/auth/drive.readonly"
+)
+
+
+@router.post("/authorize")
+def start_google_authorization(
+    request: Request,
+    principal: Principal = Depends(get_current_principal),
+    db: Session = Depends(get_db),
+) -> dict:
+    if principal.role != "ADMIN":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Insufficient permissions",
+        )
+
+    account = _get_account(db, principal)
+
+    client_id = (
+        os.getenv("GOOGLE_OAUTH_CLIENT_ID")
+        or ""
+    ).strip()
+
+    if not client_id:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "GOOGLE_AUTH_UNAVAILABLE",
+                "message": (
+                    "Google authorization is temporarily unavailable."
+                ),
+            },
+        )
+
+    state_value = create_google_oauth_state(
+        database_session=db,
+        user_account_id=account.id,
+    )
+
+    redirect_uri = str(
+        request.url_for("google_oauth_callback")
+    )
+
+    authorization_url = (
+        GOOGLE_AUTHORIZATION_ENDPOINT
+        + "?"
+        + urlencode(
+            {
+                "client_id": client_id,
+                "redirect_uri": redirect_uri,
+                "response_type": "code",
+                "scope": GOOGLE_DRIVE_SCOPE,
+                "access_type": "offline",
+                "prompt": "consent",
+                "include_granted_scopes": "true",
+                "state": state_value,
+            }
+        )
+    )
+
+    return {
+        "authorization_url": authorization_url,
+    }
+
+
+@callback_router.get(
+    "/oauth/google/callback",
+    name="google_oauth_callback",
+)
+async def google_oauth_callback(
+    request: Request,
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+    db: Session = Depends(get_db),
+):
+    if error or not code or not state:
+        return RedirectResponse(
+            url="/?google_oauth=error",
+            status_code=status.HTTP_303_SEE_OTHER,
+        )
+
+    try:
+        user_account_id = consume_google_oauth_state(
+            database_session=db,
+            raw_state=state,
+        )
+
+        account = (
+            db.query(UserAccount)
+            .filter(
+                UserAccount.id == user_account_id,
+                UserAccount.is_active.is_(True),
+            )
+            .first()
+        )
+
+        if account is None:
+            raise GoogleReconnectRequired(
+                "Google OAuth account is unavailable"
+            )
+
+        redirect_uri = str(
+            request.url_for("google_oauth_callback")
+        )
+
+        token_result = await exchange_google_authorization_code(
+            authorization_code=code,
+            redirect_uri=redirect_uri,
+        )
+
+        refresh_token = str(
+            token_result["refresh_token"]
+        )
+
+        scopes = [
+            str(scope)
+            for scope in token_result.get("scopes", [])
+        ]
+
+        encrypted_refresh_token = encrypt_refresh_token(
+            refresh_token
+        )
+
+        scope_text = " ".join(
+            sorted(
+                {
+                    scope.strip()
+                    for scope in scopes
+                    if scope.strip()
+                }
+            )
+        )
+
+        connection = (
+            db.query(GoogleOAuthConnection)
+            .filter(
+                GoogleOAuthConnection.user_account_id
+                == account.id
+            )
+            .first()
+        )
+
+        if connection is None:
+            connection = GoogleOAuthConnection(
+                user_account_id=account.id,
+                google_subject=None,
+                encrypted_refresh_token=encrypted_refresh_token,
+                scopes=scope_text,
+                is_active=True,
+            )
+            db.add(connection)
+        else:
+            connection.encrypted_refresh_token = (
+                encrypted_refresh_token
+            )
+            connection.scopes = scope_text
+            connection.is_active = True
+
+        db.commit()
+
+    except (
+        GoogleReconnectRequired,
+        GoogleOAuthConfigurationError,
+        GoogleOAuthError,
+    ):
+        db.rollback()
+        return RedirectResponse(
+            url="/?google_oauth=error",
+            status_code=status.HTTP_303_SEE_OTHER,
+        )
+
+    return RedirectResponse(
+        url="/?google_oauth=connected",
+        status_code=status.HTTP_303_SEE_OTHER,
+    )
 
 
 @router.post("/connection")

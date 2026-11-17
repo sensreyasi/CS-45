@@ -6,7 +6,10 @@ from fastapi.staticfiles import StaticFiles
 
 from app.api.auth import router as auth_router
 from app.api.files import router as files_router
-from app.api.google_auth import router as google_auth_router
+from app.api.google_auth import (
+    callback_router as google_callback_router,
+    router as google_auth_router,
+)
 from app.api.google_picker import router as google_picker_router
 from app.api.ingestions import router as ingestions_router
 from app.api.schema_configurations_contract import (
@@ -39,6 +42,7 @@ app.include_router(target_profiles_router)
 app.include_router(scientific_relationships_router)
 app.include_router(auth_router)
 app.include_router(google_auth_router)
+app.include_router(google_callback_router)
 app.include_router(google_picker_router)
 
 
