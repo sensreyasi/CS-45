@@ -26,7 +26,23 @@
   const fileSelections = new Map();
   let pollFailures = 0;
   const allowedExtensions = [".csv", ".tsv", ".json", ".ndjson"];
-  const maxFileBytes = 10 * 1024 * 1024; // Conservative fallback until limits API is available.
+  const MIB = 1024 * 1024;
+  let maxFileBytes = 10 * MIB;
+
+  async function loadUploadLimit() {
+    try {
+      const response = await fetch("/api/files/upload-limits", {cache: "no-store"});
+      if (!response.ok) return;
+      const {max_file_size_bytes: limit} = await response.json();
+      if (Number.isSafeInteger(limit) && limit > 0) {
+        maxFileBytes = limit;
+        selection();
+      }
+    } catch {
+      // Keep the default limit if the server limit is unavailable.
+    }
+  }
+
   function fileKey(file) { return [file.name, file.size, file.lastModified].join(":"); }
   function validFile(file) {
     return allowedExtensions.some(ext => file.name.toLowerCase().endsWith(ext))
@@ -84,7 +100,7 @@
       fileSelections.set(key, chosen);
       const item = document.createElement("li");
       const name = document.createElement("strong");
-      name.textContent = file.name + (validFile(file) ? "" : " — unsupported, empty or over 10 MiB");
+      name.textContent = file.name + (validFile(file) ? "" : ` — unsupported, empty or over ${maxFileBytes / MIB} MiB`);
       item.append(name);
       for (const [field, source] of [["schema", schema], ["profile", profile]]) {
         const label = document.createElement("label");
@@ -272,5 +288,6 @@
   refresh.addEventListener("click", () => { pollFailures = 0; void refreshJobs(); });
   if (session) new MutationObserver(() => { if (!session.hidden) void loadAllProfiles(); }).observe(session, {attributes: true, attributeFilter: ["hidden"]});
   selection();
+  void loadUploadLimit();
   void loadAllProfiles();
 })();

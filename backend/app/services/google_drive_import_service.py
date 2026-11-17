@@ -162,7 +162,7 @@ async def retrieve_and_store_drive_file(
         )
 
         with SpooledTemporaryFile(
-            max_size=max_file_bytes
+            max_size=DOWNLOAD_CHUNK_SIZE
         ) as temporary_file:
             async with client.stream(
                 "GET",
