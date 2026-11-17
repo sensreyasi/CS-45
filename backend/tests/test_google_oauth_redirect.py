@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 from urllib.parse import parse_qs, urlparse
@@ -152,7 +152,7 @@ def test_valid_state_is_consumed_once():
         user_account_id=7,
         used_at=None,
         expires_at=(
-            datetime.now(timezone.utc)
+            datetime.now(UTC)
             + timedelta(minutes=5)
         ),
     )
@@ -176,9 +176,9 @@ def test_replayed_state_is_rejected():
 
     state_row = SimpleNamespace(
         user_account_id=7,
-        used_at=datetime.now(timezone.utc),
+        used_at=datetime.now(UTC),
         expires_at=(
-            datetime.now(timezone.utc)
+            datetime.now(UTC)
             + timedelta(minutes=5)
         ),
     )
@@ -204,7 +204,7 @@ def test_expired_state_is_rejected():
         user_account_id=7,
         used_at=None,
         expires_at=(
-            datetime.now(timezone.utc)
+            datetime.now(UTC)
             - timedelta(seconds=1)
         ),
     )

@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import os
 import secrets
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import httpx
 from cryptography.fernet import Fernet, InvalidToken
@@ -127,7 +127,7 @@ def create_google_oauth_state(
     ).hexdigest()
 
     expires_at = (
-        datetime.now(timezone.utc)
+        datetime.now(UTC)
         + timedelta(minutes=GOOGLE_OAUTH_STATE_TTL_MINUTES)
     )
 
@@ -178,7 +178,7 @@ def consume_google_oauth_state(
             "Google OAuth state has already been used"
         )
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     if state_row.expires_at <= now:
         raise GoogleReconnectRequired(
