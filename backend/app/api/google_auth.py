@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import os
+import secrets
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -18,6 +19,7 @@ from app.models.database_models import (
     UserAccount,
 )
 from app.services.google_oauth_service import (
+    GOOGLE_OAUTH_STATE_TTL_MINUTES,
     GoogleOAuthConfigurationError,
     GoogleOAuthError,
     GoogleReconnectRequired,
@@ -76,9 +78,14 @@ GOOGLE_DRIVE_SCOPE = (
 )
 
 
+GOOGLE_OAUTH_CALLBACK_PATH = "/oauth/google/callback"
+GOOGLE_OAUTH_BROWSER_COOKIE = "cs45_google_oauth_browser"
+
+
 @router.post("/authorize")
 def start_google_authorization(
     request: Request,
+    response: Response,
     principal: Principal = Depends(get_current_principal),
     db: Session = Depends(get_db),
 ) -> dict:
@@ -106,9 +113,11 @@ def start_google_authorization(
             },
         )
 
+    browser_nonce = secrets.token_urlsafe(32)
     state_value = create_google_oauth_state(
         database_session=db,
         user_account_id=account.id,
+        browser_nonce=browser_nonce,
     )
 
     redirect_uri = str(
@@ -132,13 +141,21 @@ def start_google_authorization(
         )
     )
 
-    return {
-        "authorization_url": authorization_url,
-    }
+    response.headers["Cache-Control"] = "no-store"
+    response.set_cookie(
+        GOOGLE_OAUTH_BROWSER_COOKIE,
+        browser_nonce,
+        max_age=GOOGLE_OAUTH_STATE_TTL_MINUTES * 60,
+        path=GOOGLE_OAUTH_CALLBACK_PATH,
+        secure=request.url.scheme == "https",
+        httponly=True,
+        samesite="lax",
+    )
+    return {"authorization_url": authorization_url}
 
 
 @callback_router.get(
-    "/oauth/google/callback",
+    GOOGLE_OAUTH_CALLBACK_PATH,
     name="google_oauth_callback",
 )
 async def google_oauth_callback(
@@ -158,6 +175,7 @@ async def google_oauth_callback(
         user_account_id = consume_google_oauth_state(
             database_session=db,
             raw_state=state,
+            browser_nonce=request.cookies.get(GOOGLE_OAUTH_BROWSER_COOKIE, ""),
         )
 
         account = (
@@ -165,6 +183,7 @@ async def google_oauth_callback(
             .filter(
                 UserAccount.id == user_account_id,
                 UserAccount.is_active.is_(True),
+                UserAccount.role == "ADMIN",
             )
             .first()
         )
@@ -244,10 +263,18 @@ async def google_oauth_callback(
             status_code=status.HTTP_303_SEE_OTHER,
         )
 
-    return RedirectResponse(
+    response = RedirectResponse(
         url="/?google_oauth=connected",
         status_code=status.HTTP_303_SEE_OTHER,
     )
+    response.delete_cookie(
+        GOOGLE_OAUTH_BROWSER_COOKIE,
+        path=GOOGLE_OAUTH_CALLBACK_PATH,
+        secure=request.url.scheme == "https",
+        httponly=True,
+        samesite="lax",
+    )
+    return response
 
 
 @router.post("/connection")

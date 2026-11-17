@@ -1,18 +1,25 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from threading import Barrier
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 from urllib.parse import parse_qs, urlparse
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, update
+from sqlalchemy.orm import Session
 
+from app.api.google_auth import GOOGLE_OAUTH_BROWSER_COOKIE
 from app.auth.authorization_contract import Principal
 from app.auth.security import get_current_principal
 from app.database.connection import get_db
 from app.main import app
+from app.models.database_models import GoogleOAuthConnection, GoogleOAuthState, UserAccount
 from app.services.google_oauth_service import (
     GoogleReconnectRequired,
     consume_google_oauth_state,
+    create_google_oauth_state,
 )
 
 
@@ -73,6 +80,11 @@ def test_admin_can_start_google_oauth(monkeypatch):
     )
 
     assert response.status_code == 200
+    cookie = response.headers["set-cookie"]
+    assert "HttpOnly" in cookie
+    assert "SameSite=lax" in cookie
+    assert "Path=/oauth/google/callback" in cookie
+    assert "Max-Age=600" in cookie
 
     authorization_url = response.json()[
         "authorization_url"
@@ -145,99 +157,109 @@ def test_missing_oauth_client_id_returns_503(monkeypatch):
     )
 
 
-def test_valid_state_is_consumed_once():
-    db = MagicMock()
-
-    state_row = SimpleNamespace(
-        user_account_id=7,
-        used_at=None,
-        expires_at=(
-            datetime.now(UTC)
-            + timedelta(minutes=5)
-        ),
-    )
-
-    db.query.return_value.filter.return_value.first.return_value = (
-        state_row
-    )
-
-    user_id = consume_google_oauth_state(
-        database_session=db,
-        raw_state="valid-state",
-    )
-
-    assert user_id == 7
-    assert state_row.used_at is not None
-    db.commit.assert_called_once()
+@pytest.fixture
+def oauth_engine(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'oauth.db'}")
+    for model in (UserAccount, GoogleOAuthState, GoogleOAuthConnection):
+        model.__table__.create(engine)
+    with Session(engine) as db:
+        db.add(UserAccount(
+            id=7, username="ankush", password_hash="unused", role="ADMIN", is_active=True
+        ))
+        db.commit()
+    try:
+        yield engine
+    finally:
+        engine.dispose()
 
 
-def test_replayed_state_is_rejected():
-    db = MagicMock()
-
-    state_row = SimpleNamespace(
-        user_account_id=7,
-        used_at=datetime.now(UTC),
-        expires_at=(
-            datetime.now(UTC)
-            + timedelta(minutes=5)
-        ),
-    )
-
-    db.query.return_value.filter.return_value.first.return_value = (
-        state_row
-    )
-
-    with pytest.raises(
-        GoogleReconnectRequired,
-        match="already been used",
-    ):
-        consume_google_oauth_state(
-            database_session=db,
-            raw_state="replayed-state",
+def test_state_validation_and_replay(oauth_engine):
+    with Session(oauth_engine) as db:
+        state = create_google_oauth_state(
+            database_session=db, user_account_id=7, browser_nonce="browser-a"
         )
+        for invalid_state, nonce in ((state, "browser-b"), ("unknown", "browser-a")):
+            with pytest.raises(GoogleReconnectRequired, match="invalid"):
+                consume_google_oauth_state(
+                    database_session=db, raw_state=invalid_state, browser_nonce=nonce
+                )
+        assert consume_google_oauth_state(
+            database_session=db, raw_state=state, browser_nonce="browser-a"
+        ) == 7
+        with pytest.raises(GoogleReconnectRequired, match="used"):
+            consume_google_oauth_state(
+                database_session=db, raw_state=state, browser_nonce="browser-a"
+            )
 
 
-def test_expired_state_is_rejected():
-    db = MagicMock()
-
-    state_row = SimpleNamespace(
-        user_account_id=7,
-        used_at=None,
-        expires_at=(
-            datetime.now(UTC)
-            - timedelta(seconds=1)
-        ),
-    )
-
-    db.query.return_value.filter.return_value.first.return_value = (
-        state_row
-    )
-
-    with pytest.raises(
-        GoogleReconnectRequired,
-        match="expired",
-    ):
-        consume_google_oauth_state(
-            database_session=db,
-            raw_state="expired-state",
+def test_expired_state_is_rejected(oauth_engine):
+    with Session(oauth_engine) as db:
+        state = create_google_oauth_state(
+            database_session=db, user_account_id=7, browser_nonce="browser-a"
         )
+        db.execute(update(GoogleOAuthState).values(
+            expires_at=datetime.now(UTC) - timedelta(seconds=1)
+        ))
+        db.commit()
+        with pytest.raises(GoogleReconnectRequired, match="expired"):
+            consume_google_oauth_state(
+                database_session=db, raw_state=state, browser_nonce="browser-a"
+            )
 
 
-def test_invalid_state_is_rejected():
-    db = MagicMock()
+def test_callback_browser_binding_and_concurrent_replay(oauth_engine, monkeypatch):
+    def get_test_db():
+        with Session(oauth_engine) as db:
+            yield db
 
-    db.query.return_value.filter.return_value.first.return_value = (
-        None
+    app.dependency_overrides[get_db] = get_test_db
+    app.dependency_overrides[get_current_principal] = _admin
+    monkeypatch.setenv("GOOGLE_OAUTH_CLIENT_ID", "test-client.apps.googleusercontent.com")
+    exchanged_codes = []
+
+    async def fake_exchange(**kwargs):
+        exchanged_codes.append(kwargs["authorization_code"])
+        return {"refresh_token": "test-token", "scopes": []}
+
+    monkeypatch.setattr(
+        "app.api.google_auth.exchange_google_authorization_code", fake_exchange
+    )
+    monkeypatch.setattr(
+        "app.api.google_auth.encrypt_refresh_token", lambda value: "encrypted-test-token"
     )
 
-    with pytest.raises(
-        GoogleReconnectRequired,
-        match="invalid",
-    ):
-        consume_google_oauth_state(
-            database_session=db,
-            raw_state="unknown-state",
-        )
+    with TestClient(app, follow_redirects=False) as initiating_browser:
+        started = initiating_browser.post("/api/auth/google/authorize")
+        assert started.status_code == 200
+        nonce = initiating_browser.cookies[GOOGLE_OAUTH_BROWSER_COOKIE]
+        state = parse_qs(urlparse(started.json()["authorization_url"]).query)["state"][0]
+    params = {"state": state, "code": "test-code"}
+    callback = "/oauth/google/callback"
+    with TestClient(app, follow_redirects=False) as other_browser:
+        denied = other_browser.get(callback, params=params)
+    assert denied.headers["location"] == "/?google_oauth=error"
+    assert exchanged_codes == []
+
+    simultaneous = Barrier(2)
+
+    def concurrent_consume(**kwargs):
+        simultaneous.wait(timeout=5)
+        return consume_google_oauth_state(**kwargs)
+
+    monkeypatch.setattr("app.api.google_auth.consume_google_oauth_state", concurrent_consume)
+
+    def send_callback():
+        with TestClient(app, follow_redirects=False) as browser:
+            browser.cookies.set(GOOGLE_OAUTH_BROWSER_COOKIE, nonce, path=callback)
+            return browser.get(callback, params=params).headers["location"]
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        first = executor.submit(send_callback)
+        second = executor.submit(send_callback)
+        assert sorted((first.result(), second.result())) == [
+            "/?google_oauth=connected", "/?google_oauth=error"
+        ]
+    assert exchanged_codes == ["test-code"]
 
 
 def test_callback_saves_connection_and_returns_safe_url(

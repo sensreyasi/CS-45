@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 from cryptography.fernet import Fernet, InvalidToken
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from app.models.database_models import (
@@ -113,18 +114,21 @@ def get_user_google_connection(
 GOOGLE_OAUTH_STATE_TTL_MINUTES = 10
 
 
+def _browser_bound_state_digest(raw_state: str, browser_nonce: str) -> str:
+    return hashlib.sha256(f"{raw_state}:{browser_nonce}".encode()).hexdigest()
+
+
 def create_google_oauth_state(
     *,
     database_session: Session,
     user_account_id: int,
+    browser_nonce: str,
 ) -> str:
-    """Create an opaque single-use OAuth state bound to one user."""
+    """Create single-use OAuth state bound to the user and browser."""
 
     raw_state = secrets.token_urlsafe(32)
 
-    digest = hashlib.sha256(
-        raw_state.encode("utf-8")
-    ).hexdigest()
+    digest = _browser_bound_state_digest(raw_state, browser_nonce)
 
     expires_at = (
         datetime.now(UTC)
@@ -148,47 +152,30 @@ def consume_google_oauth_state(
     *,
     database_session: Session,
     raw_state: str,
+    browser_nonce: str,
 ) -> int:
-    """Validate and consume one OAuth state exactly once."""
-
-    if not raw_state or not raw_state.strip():
-        raise GoogleReconnectRequired(
-            "Google OAuth state is missing"
-        )
-
-    digest = hashlib.sha256(
-        raw_state.encode("utf-8")
-    ).hexdigest()
-
-    state_row = (
-        database_session.query(GoogleOAuthState)
-        .filter(
-            GoogleOAuthState.state_digest == digest
-        )
-        .first()
-    )
-
-    if state_row is None:
-        raise GoogleReconnectRequired(
-            "Google OAuth state is invalid"
-        )
-
-    if state_row.used_at is not None:
-        raise GoogleReconnectRequired(
-            "Google OAuth state has already been used"
-        )
+    """Atomically claim an unexpired state for its initiating browser."""
+    if not raw_state or not browser_nonce:
+        raise GoogleReconnectRequired("Google OAuth state or browser cookie is missing")
 
     now = datetime.now(UTC)
-
-    if state_row.expires_at <= now:
-        raise GoogleReconnectRequired(
-            "Google OAuth state has expired"
+    user_account_id = database_session.execute(
+        update(GoogleOAuthState)
+        .where(
+            GoogleOAuthState.state_digest
+            == _browser_bound_state_digest(raw_state, browser_nonce),
+            GoogleOAuthState.used_at.is_(None),
+            GoogleOAuthState.expires_at > now,
         )
+        .values(used_at=now)
+        .returning(GoogleOAuthState.user_account_id)
+    ).scalar_one_or_none()
+    if user_account_id is None:
+        raise GoogleReconnectRequired("Google OAuth state is invalid, expired, or used")
 
-    state_row.used_at = now
+    # Commit before contacting Google so another request cannot claim this state.
     database_session.commit()
-
-    return int(state_row.user_account_id)
+    return user_account_id
 
 
 async def refresh_google_access_token(
