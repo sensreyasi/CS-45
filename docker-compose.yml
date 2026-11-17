@@ -63,7 +63,11 @@ services:
 
     container_name: cs45-backend
 
+    # OAuth callback query strings contain a short-lived authorization code.
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+
     environment:
+      MAX_UPLOAD_SIZE_MB: ${MAX_UPLOAD_SIZE_MB:-10}
       POSTGRES_HOST: postgres
       POSTGRES_PORT: "5432"
       POSTGRES_DB: ${POSTGRES_DB:-genengine}
@@ -133,6 +137,7 @@ services:
     command: celery -A app.celery_app.celery_app worker --loglevel=info
 
     environment:
+      MAX_UPLOAD_SIZE_MB: ${MAX_UPLOAD_SIZE_MB:-10}
       POSTGRES_HOST: postgres
       POSTGRES_PORT: "5432"
       POSTGRES_DB: ${POSTGRES_DB:-genengine}

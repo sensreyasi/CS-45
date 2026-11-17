@@ -1520,6 +1520,48 @@ class GoogleOAuthConnection(Base):
 
 
 
+class GoogleOAuthState(Base):
+    """Single-use server-side state for Google OAuth redirects."""
+
+    __tablename__ = "google_oauth_states"
+
+    id = Column(Integer, primary_key=True)
+
+    user_account_id = Column(
+        Integer,
+        ForeignKey(
+            "user_accounts.id",
+            ondelete="CASCADE",
+        ),
+        nullable=False,
+        index=True,
+    )
+
+    state_digest = Column(
+        String(64),
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+
+    expires_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        index=True,
+    )
+
+    used_at = Column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
+    created_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+
 class GwasSummaryRecord(TypedSourceRowMixin, Base):
     """One source GWAS summary-statistics observation."""
 

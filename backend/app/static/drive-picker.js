@@ -14,8 +14,10 @@
   const connect = panel.querySelector("#google-connect-button");
   const disconnect = panel.querySelector("#google-disconnect-button");
   const connectionStatus = panel.querySelector("#google-connection-status");
-  // GIS authorization-code popup mode sends "postmessage" in the token exchange.
-  const GOOGLE_REDIRECT_URI = "postmessage";
+  // The callback consumes an opaque, server-issued, single-use OAuth state.
+  // Authorization codes must never be handled by the browser.
+  const GOOGLE_CALLBACK_PATH = "/oauth/google/callback";
+  const GOOGLE_START_ENDPOINT = "/api/auth/google/authorize";
   const GOOGLE_SCOPE = "https://www.googleapis.com/auth/drive.readonly";
   let googleConnected = false;
   const selected = new Map();
@@ -57,52 +59,40 @@
   async function connectionCheck() {
     if (session?.hidden || !auth.value.trim()) return;
     try {
-      const state = await getJson("/api/auth/google/connection");
+      const state = await getJson("/api/auth/google/connection", {cache: "no-store"});
       showConnection(state.connected === true, state.connected ? "Google connected" : "Google not connected");
     } catch (error) {
       showConnection(false, error.message || "Unable to check Google connection");
     }
   }
   async function connectGoogle() {
-    if (!config?.oauth_client_id) {
-      notice("Google OAuth client ID is not configured on the server.");
-      return;
-    }
+    // The authenticated backend validates ADMIN access, generates and binds a
+    // one-time state to this session, and returns a Google authorization URL.
+    // Use full-page navigation rather than the GIS popup/postmessage flow.
     connect.disabled = true;
     try {
-      if (!window.google?.accounts?.oauth2) {
-        await loadScript("https://accounts.google.com/gsi/client");
+      if (!auth.value.trim() || session?.hidden) {
+        throw new Error("Sign in before connecting Google.");
       }
-      const client = window.google.accounts.oauth2.initCodeClient({
-        client_id: config.oauth_client_id,
-        scope: GOOGLE_SCOPE,
-        ux_mode: "popup",
-        callback: async result => {
-          try {
-            if (!result?.code) throw new Error(result?.error || "Google authorization was cancelled");
-            await getJson("/api/auth/google/connection", {
-              method: "POST",
-              headers: {"Content-Type": "application/json"},
-              body: JSON.stringify({authorization_code: result.code, redirect_uri: GOOGLE_REDIRECT_URI})
-            });
-            await connectionCheck();
-            notice("Google connected. You can now open Picker.");
-          } catch (error) {
-            showConnection(false, "Google connection requires attention");
-            notice(error.message || "Google connection failed");
-          } finally {
-            connect.disabled = false;
-          }
-        },
-        error_callback: () => {
-          connect.disabled = false;
-          notice("Google authorization popup was closed or blocked.");
-        }
+      const response = await getJson(GOOGLE_START_ENDPOINT, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"}
       });
-      client.requestCode();
+      const authorizationUrl = response?.authorization_url;
+      if (typeof authorizationUrl !== "string") {
+        throw new Error("Google authorization is not configured for same-tab redirect.");
+      }
+      const target = new URL(authorizationUrl);
+      if (target.protocol !== "https:" || target.hostname !== "accounts.google.com" ||
+          target.pathname !== "/o/oauth2/v2/auth") {
+        throw new Error("Unexpected Google authorization destination.");
+      }
+      // Browser history and sessionStorage remain in the same tab. The backend
+      // consumes the callback, never exposing codes/tokens to frontend JS.
+      window.location.assign(target.href);
     } catch (error) {
       connect.disabled = false;
-      notice(error.message || "Unable to start Google authorization");
+      notice(error.message || "Unable to start Google authorization.");
     }
   }
   connect.addEventListener("click", () => { void connectGoogle(); });
@@ -233,6 +223,28 @@
       redrawSubmit();
     }
   });
+  function handleOAuthReturn() {
+    // The server callback redirects back to / with only a non-sensitive result
+    // indicator. Clear it from browser history and refresh status from the API;
+    // never trust a URL parameter as evidence of a successful connection.
+    const url = new URL(window.location.href);
+    const outcome = url.searchParams.get("google_oauth");
+    if (!outcome) return;
+    url.searchParams.delete("google_oauth");
+    window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+    if (outcome === "error") {
+      notice("Google authorization did not finish. You can reconnect.");
+    } else if (outcome === "connected") {
+      notice("Google authorization returned. Checking connection status…");
+    }
+  }
+  window.addEventListener("pageshow", () => {
+    if (!session?.hidden && auth.value.trim()) void connectionCheck();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && !session?.hidden && auth.value.trim()) void connectionCheck();
+  });
+  handleOAuthReturn();
   async function initialize() {
     if (configLoading || session?.hidden || !auth.value.trim()) return;
     configLoading = true;
