@@ -15,7 +15,11 @@ from app.auth.authorization_contract import Principal
 from app.auth.security import get_current_principal
 from app.database.connection import get_db
 from app.main import app
-from app.models.database_models import GoogleOAuthConnection, GoogleOAuthState, UserAccount
+from app.models.database_models import (
+    GoogleOAuthConnection,
+    GoogleOAuthState,
+    UserAccount,
+)
 from app.services.google_oauth_service import (
     GoogleReconnectRequired,
     consume_google_oauth_state,
